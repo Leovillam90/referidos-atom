@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Motivo } from "@/components/campo-motivo";
 import { ESTADOS_BONO, ESTADOS_MANUALES, type EstadoBono, type Plan } from "@/lib/estados";
 import { formatoPesos } from "@/lib/formato";
-import { editarReferido, volverAUsarHoja, type EstadoEdicion } from "../../acciones";
+import { editarReferido, revisarRiesgoPago, volverAUsarHoja, type EstadoEdicion } from "../../acciones";
 
 const inicial: EstadoEdicion = { ok: false };
 const selectClase =
@@ -145,6 +145,29 @@ export function BotonVolverAHoja({ id }: { id: string }) {
       <Motivo id="motivo-volver" error={estado.errores?.motivo} ayuda="Ej. La excepción ya no aplica." />
       <Button type="submit" variant="outline" disabled={enviando} className="justify-self-start">
         {enviando ? "Actualizando…" : "Volver a seguir las reglas"}
+      </Button>
+      {estado.mensaje && (
+        <p role={estado.ok ? "status" : "alert"} className={estado.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
+          {estado.mensaje}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** Cerrar la alerta «pagado con riesgo» escribiendo qué se decidió. */
+export function BotonRevisarRiesgo({ id }: { id: string }) {
+  const [estado, accion, enviando] = useActionState(revisarRiesgoPago, inicial);
+  return (
+    <form action={accion} className="grid gap-2">
+      <input type="hidden" name="id" value={id} />
+      <Motivo
+        id="motivo-riesgo"
+        error={estado.errores?.motivo}
+        ayuda="Qué se decidió. Ej. Se compensa con el próximo bono del referente · Volvió a estar activo · No se compensa."
+      />
+      <Button type="submit" variant="outline" disabled={enviando} className="justify-self-start">
+        {enviando ? "Guardando…" : "Marcar la alerta como revisada"}
       </Button>
       {estado.mensaje && (
         <p role={estado.ok ? "status" : "alert"} className={estado.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>

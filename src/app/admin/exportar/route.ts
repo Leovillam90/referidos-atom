@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const vista = sp.get("vista") ?? "referidos";
   const estado = sp.get("estado") ?? "todos";
-  const filtro: FiltroReferidos = esEstadoBono(estado) || estado === "sin_cruce" ? (estado as FiltroReferidos) : "todos";
+  const filtro: FiltroReferidos = esEstadoBono(estado) || estado === "sin_cruce" || estado === "pagado_con_riesgo" ? (estado as FiltroReferidos) : "todos";
 
   let filas: Celda[][];
   let nombre: string;
@@ -82,7 +82,7 @@ export async function GET(request: NextRequest) {
         "Bono", "Estado del bono", "Editado a mano", "Fecha de pago", "Último cruce",
         "Autorizó datos el", "Versión política",
         "Confirmó por correo el", "Vence el", "Venció el", "Ya era cliente", "Fecha de activación",
-        "Origen fecha activación", "Bono fijado el", "Pasa a por pagar el",
+        "Origen fecha activación", "Bono fijado el", "Pasa a por pagar el", "Pagado con riesgo desde", "Riesgo revisado el",
       ],
       ...referidos.map((r) => [
         formatoFechaHoraIso(r.created_at),
@@ -99,6 +99,7 @@ export async function GET(request: NextRequest) {
         r.cliente_previo ? "Sí" : "No", formatoFechaHoraIso(r.fecha_activacion),
         r.fecha_activacion_origen === "hoja" ? "Hoja" : r.fecha_activacion_origen === "cruce" ? "Detectada por el cruce" : "",
         formatoFechaHoraIso(r.bono_fijado_en), formatoFechaHoraIso(r.por_pagar_desde ?? r.fecha_por_pagar),
+        formatoFechaHoraIso(r.pagado_con_riesgo_en), formatoFechaHoraIso(r.riesgo_revisado_en),
       ]),
     ];
   }

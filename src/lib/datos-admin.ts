@@ -40,6 +40,9 @@ export type ReferidoAdmin = {
   por_pagar_desde: string | null;
   es_referente: boolean;
   revision: "posible_auto_referido" | "afiliado_duplicado" | null;
+  /** Pagado y dejó de estar ACTIVE antes de 30 días desde la activación (alerta, no descuenta nada) */
+  pagado_con_riesgo_en: string | null;
+  riesgo_revisado_en: string | null;
   created_at: string;
   referente: { nombre: string; correo: string; codigo: string; suspendido: boolean } | null;
   pago: { id: string; fecha_pago: string; valor_pagado: number | string } | null;
@@ -156,11 +159,16 @@ const COLUMNAS_REFERIDO =
   "afiliado_atom, cruce_por, bono, estado_bono, editado_manual, cruce_actualizado_en, autorizado_en, " +
   "version_politica, requiere_confirmacion, confirmado_en, vence_en, vencido_en, en_hoja, cliente_previo, " +
   "fecha_activacion, fecha_activacion_origen, activo_desde, bono_fijado_en, fecha_por_pagar, por_pagar_desde, " +
-  "es_referente, revision, " +
+  "es_referente, revision, pagado_con_riesgo_en, riesgo_revisado_en, " +
   "created_at, referente:referentes(nombre, correo, codigo, suspendido), pago:pagos(id, fecha_pago, valor_pagado)";
 
-/** Filtro de la vista de referidos: un estado del bono o "sin_cruce". */
-export type FiltroReferidos = EstadoBono | "sin_cruce" | "todos";
+/** Filtro de la vista de referidos: un estado del bono, "sin_cruce" o "pagado_con_riesgo". */
+export type FiltroReferidos = EstadoBono | "sin_cruce" | "pagado_con_riesgo" | "todos";
+
+/** ¿Tiene la alerta «pagado con riesgo» sin revisar? */
+export function conRiesgoPendiente(r: Pick<ReferidoAdmin, "pagado_con_riesgo_en" | "riesgo_revisado_en">) {
+  return Boolean(r.pagado_con_riesgo_en) && !r.riesgo_revisado_en;
+}
 
 export function traerReferidos(
   supabase: ClienteSuperAdmin,
@@ -175,6 +183,7 @@ export function traerReferidos(
     const filtro = opciones.filtro ?? "todos";
     // "Sin cruce" = no aparece en la hoja o todavía no se ha revisado
     if (filtro === "sin_cruce") q = q.or("afiliado_atom.is.null,afiliado_atom.eq.false");
+    else if (filtro === "pagado_con_riesgo") q = q.not("pagado_con_riesgo_en", "is", null).is("riesgo_revisado_en", null);
     else if (filtro !== "todos") q = q.eq("estado_bono", filtro);
     if (opciones.referenteId) q = q.eq("referente_id", opciones.referenteId);
     return q.returns<ReferidoAdmin[]>();

@@ -102,7 +102,7 @@ test("solo el super_admin edita, suspende, cambia reglas y registra pagos (las f
     [`select public.volver_a_usar_hoja($1, 'motivo de prueba')`, [referidoDeAna]],
     [`select public.suspender_referente($1, 'motivo de prueba')`, [beto.id]],
     [`select public.reactivar_referente($1, 'motivo de prueba')`, [beto.id]],
-    [`select public.actualizar_reglas(30, 0, false, '', 1000)`, []],
+    [`select public.actualizar_reglas(30, 0, false, '', 1000, 1750905)`, []],
     [`select public.registrar_pago($1::uuid, array[$2]::uuid[], current_date, 1, null, $1::text || '/x.pdf')`, [ana.id, referidoDeAna]],
   ] as const;
   for (const [consulta, params] of llamadas) {
@@ -171,4 +171,13 @@ test("errores del sistema y ejecuciones del cruce: solo el super_admin los ve", 
   await b.sql(`insert into public.errores_sistema (origen, mensaje) values ('correo', 'prueba')`);
   assert.deepEqual(await b.como(sesion(ana.id), `select * from public.errores_sistema`), []);
   assert.equal((await b.como(sesion(adminId), `select * from public.errores_sistema`)).length, 1);
+});
+
+test("resúmenes diarios de pagos: solo el super_admin los ve", async () => {
+  await b.sql(
+    `insert into public.resumenes_admin (estado, prueba, destinatarios) values ('enviado', true, '{admin@empresa-prueba.co}')`,
+  );
+  assert.deepEqual(await b.como(sesion(ana.id), `select * from public.resumenes_admin`), []);
+  assert.equal((await b.como(sesion(adminId), `select * from public.resumenes_admin`)).length, 1);
+  await assert.rejects(b.como(sesion(ana.id), `select * from public.destinatarios_resumen_admin()`), /permission denied/);
 });

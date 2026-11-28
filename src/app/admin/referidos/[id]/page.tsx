@@ -16,7 +16,7 @@ import { nombrePlan, SIN_BONO, tituloEstado, type Plan } from "@/lib/estados";
 import { formatoFecha, formatoFechaHoraIso, formatoPesos } from "@/lib/formato";
 import { traerPlanes } from "@/lib/planes";
 import { EncabezadoAdmin } from "../../encabezado";
-import { BotonVolverAHoja, FormularioEdicion } from "./formulario-edicion";
+import { BotonRevisarRiesgo, BotonVolverAHoja, FormularioEdicion } from "./formulario-edicion";
 
 export const metadata: Metadata = { title: "Referido · Administración · Referidos ATOM" };
 
@@ -44,6 +44,7 @@ async function Contenido({ id }: { id: string }) {
   ]);
   if (!r) return <NoEncontrado />;
   const sospechoso = sospechosos.find((s) => s.referidos.includes(r.id));
+  const riesgoPendiente = Boolean(r.pagado_con_riesgo_en) && !r.riesgo_revisado_en;
 
   return (
     <>
@@ -57,6 +58,27 @@ async function Contenido({ id }: { id: string }) {
           registrado el {formatoFecha(r.created_at)}
         </p>
       </div>
+
+      {r.pagado_con_riesgo_en && (
+        <div
+          role={riesgoPendiente ? "alert" : "status"}
+          className={
+            riesgoPendiente
+              ? "grid gap-3 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm"
+              : "grid gap-1 rounded-3xl border bg-dark-gunmetal/40 p-4 text-sm text-muted-foreground"
+          }
+        >
+          <p>
+            <span className="font-bold">Pagado con riesgo:</span> el bono ya se pagó, pero el{" "}
+            {formatoFecha(r.pagado_con_riesgo_en)} el cruce lo encontró sin estar activo en ATOM, antes de cumplir 30 días
+            desde su activación{r.fecha_activacion ? ` (${formatoFecha(r.fecha_activacion)})` : ""}. Según los Términos
+            (7.1), ATOM puede compensar el bono contra bonos futuros del referente o pedir su restitución. No se descontó
+            nada automáticamente.
+            {r.riesgo_revisado_en && <> Revisado el {formatoFecha(r.riesgo_revisado_en)} (la decisión está en el historial).</>}
+          </p>
+          {riesgoPendiente && <BotonRevisarRiesgo id={r.id} />}
+        </div>
+      )}
 
       {(r.revision || r.es_referente || sospechoso) && (
         <div role="alert" className="grid gap-1 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm">
@@ -225,9 +247,13 @@ const CAMPOS: Record<string, string> = {
   fecha_activacion: "Fecha de activación",
   bono_fijado_en: "Bono fijado",
   revision: "En revisión",
+  pagado_con_riesgo_en: "Pagado con riesgo",
+  riesgo_revisado_en: "Alerta de riesgo revisada",
 };
 
-const CAMPOS_FECHA = ["confirmado_en", "vence_en", "vencido_en", "fecha_activacion", "bono_fijado_en"];
+const CAMPOS_FECHA = [
+  "confirmado_en", "vence_en", "vencido_en", "fecha_activacion", "bono_fijado_en", "pagado_con_riesgo_en", "riesgo_revisado_en",
+];
 
 function valorLegible(campo: string, v: unknown, planes: Plan[]) {
   if (v === null || v === undefined) return "—";

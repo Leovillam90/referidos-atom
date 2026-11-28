@@ -11,6 +11,7 @@ import { formatoFecha } from "@/lib/formato";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { ejemploCelular, esPaisPermitido, formatoEstandarPosible, formatoTelefono } from "@/lib/telefono";
 import { logError, ocultarDatos, registrarError, textoError } from "@/lib/registro";
+import { enviarResumenPrueba } from "@/lib/resumen-admin";
 import {
   erroresPorCampo,
   esquemaEdicionReferido,
@@ -68,11 +69,43 @@ export async function actualizarCruce(): Promise<EstadoCruce> {
           : "") +
         (r.enRevision
           ? ` Atención: ${r.enRevision} referidos están en revisión (posible auto-referido o afiliado que ya generó bono): no generan bono hasta que los revises.`
+          : "") +
+        (r.pagadosConRiesgo
+          ? ` Atención: ${r.pagadosConRiesgo} bonos ya pagados están «con riesgo» (el referido dejó de estar activo antes de 30 días): revísalos.`
           : ""),
     };
   } catch (e) {
     await registrarError("cruce (admin)", e, { guardar: true });
     return { ok: false, mensaje: `No se pudo hacer el cruce. ${ocultarDatos(textoError(e))}` };
+  }
+}
+
+// ---------------------------------------------------------------------
+// Correo diario de pagos pendientes
+// ---------------------------------------------------------------------
+
+/** Cada super_admin activa o desactiva SU resumen diario. */
+export async function cambiarResumenAdmin(formData: FormData): Promise<void> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return;
+  const activo = formData.get("activo") === "si";
+  const { error } = await supabase.rpc("cambiar_resumen_admin", { p_activo: activo });
+  if (error) logError("[admin] resumen diario:", error.code, error.message);
+  refresh();
+}
+
+/** Modo prueba: envía el resumen de hoy solo a quien lo pide (aunque no haya pendientes). */
+export async function probarResumenAdmin(): Promise<EstadoCruce> {
+  const { usuario, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin || !usuario?.email) return { ok: false, mensaje: SIN_PERMISO };
+  try {
+    const r = await enviarResumenPrueba(usuario.email);
+    refresh();
+    if (r.estado === "enviado") return { ok: true, mensaje: `Listo: te enviamos la prueba a ${usuario.email}.` };
+    return { ok: false, mensaje: r.estado === "error" ? r.mensaje : "No se envió." };
+  } catch (e) {
+    await registrarError("resumen diario (prueba)", e, { guardar: true });
+    return { ok: false, mensaje: `No se pudo enviar la prueba. ${ocultarDatos(textoError(e))}` };
   }
 }
 
@@ -151,6 +184,23 @@ export async function volverAUsarHoja(_anterior: EstadoEdicion, formData: FormDa
   return { ok: true, mensaje: "Listo: el referido volvió a seguir las reglas y la hoja de afiliados." };
 }
 
+/** Marca como revisada la alerta «pagado con riesgo» (con lo que se decidió). */
+export async function revisarRiesgoPago(_anterior: EstadoEdicion, formData: FormData): Promise<EstadoEdicion> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+
+  const resultado = esquemaMotivo.safeParse({ id: leer(formData, "id"), motivo: leer(formData, "motivo") });
+  if (!resultado.success) return { ok: false, errores: erroresPorCampo(resultado.error) };
+  const { id, motivo } = resultado.data;
+  const { error } = await supabase.rpc("revisar_riesgo_pago", { p_id: id, p_motivo: motivo });
+  if (error) {
+    logError("[admin] revisar riesgo de pago:", error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  refresh();
+  return { ok: true, mensaje: "Alerta revisada. La decisión quedó en el historial." };
+}
+
 // ---------------------------------------------------------------------
 // Suspensión de referentes
 // ---------------------------------------------------------------------
@@ -194,6 +244,7 @@ export async function guardarReglas(_anterior: EstadoEdicion, formData: FormData
     confirmacion_referido_por_correo: leer(formData, "confirmacion_referido_por_correo"),
     dominios_excluidos: leer(formData, "dominios_excluidos"),
     max_registros_por_link_por_hora: leer(formData, "max_registros_por_link_por_hora"),
+    valor_smmlv: leer(formData, "valor_smmlv").replace(/[$.s]/g, ""),
   });
   if (!resultado.success) return { ok: false, errores: erroresPorCampo(resultado.error) };
   const d = resultado.data;
@@ -204,6 +255,7 @@ export async function guardarReglas(_anterior: EstadoEdicion, formData: FormData
     p_confirmacion: d.confirmacion_referido_por_correo,
     p_dominios: d.dominios_excluidos,
     p_max_por_hora: d.max_registros_por_link_por_hora,
+    p_smmlv: d.valor_smmlv,
   });
   if (error) {
     logError("[admin] reglas:", error.code, error.message);

@@ -33,6 +33,7 @@ const NOMBRES: Record<string, string> = {
   confirmacion_referido_por_correo: "Confirmación por correo",
   dominios_excluidos: "Dominios excluidos",
   max_registros_por_link_por_hora: "Máximo por hora",
+  valor_smmlv: "Valor del SMMLV",
 };
 
 function legible(v: unknown) {

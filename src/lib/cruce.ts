@@ -29,10 +29,15 @@ export type ResumenCruce = {
   vencidos: number; // pasaron a "vencido" en esta revisión
   posiblesAutoReferidos: number; // su fila de la hoja coincide con su referente (bono 0, en revisión)
   enRevision: number; // total en revisión del super_admin (auto-referidos y afiliados con bono doble)
+  pagadosVigilados: number; // pagados en sus primeros 30 días desde la activación (se revisa si siguen ACTIVE)
+  pagadosConRiesgo: number; // alertas "pagado con riesgo" sin revisar (dejaron de estar ACTIVE antes de 30 días)
 };
 
 const TAMANO_PAGINA = 1000;
 const TAMANO_LOTE = 500;
+
+/** Días desde la activación en que un bono YA PAGADO se sigue vigilando (Términos, 7.1 d). */
+export const DIAS_RIESGO_PAGADO = 30;
 
 /**
  * Cruza los referidos con la Google Sheet de afiliados usando TODOS los
@@ -52,6 +57,9 @@ const TAMANO_LOTE = 500;
  * supabase/schema.sql).
  *
  * Sin `referidoId` revisa todos y al final revisa los vencimientos.
+ * También revisa los bonos YA PAGADOS en sus primeros 30 días desde la
+ * activación: si el referido deja de estar ACTIVE, la base deja la alerta
+ * "pagado con riesgo" (no cambia el pago ni descuenta nada).
  */
 export async function cruzarReferidos(opciones: { referidoId?: string } = {}): Promise<ResumenCruce> {
   const supabase = crearClienteAdmin();
@@ -76,6 +84,27 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
     if (!data || data.length < TAMANO_PAGINA) break;
   }
 
+  // 1b. Pagados que todavía se vigilan (solo en el cruce completo)
+  const pagados: ReferidoParaCruce[] = [];
+  if (!opciones.referidoId) {
+    const desdeFecha = new Date(Date.now() - DIAS_RIESGO_PAGADO * 86_400_000).toISOString();
+    for (let desde = 0; ; desde += TAMANO_PAGINA) {
+      const { data, error } = await supabase
+        .from("referidos")
+        .select("id, identificadores, referente:referentes(identificadores), en_hoja, afiliado_atom, cruce_por, plan_hoja")
+        .eq("estado_bono", "pagado")
+        .is("pagado_con_riesgo_en", null)
+        .eq("afiliado_atom", true)
+        .or(`fecha_activacion.gte.${desdeFecha},and(fecha_activacion.is.null,bono_fijado_en.gte.${desdeFecha})`)
+        .order("created_at", { ascending: true })
+        .range(desde, desde + TAMANO_PAGINA - 1)
+        .returns<ReferidoParaCruce[]>();
+      if (error) throw new Error(`No se pudieron leer los referidos pagados: ${error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
+      pagados.push(...(data ?? []));
+      if (!data || data.length < TAMANO_PAGINA) break;
+    }
+  }
+
   const { count: total } = await supabase
     .from("referidos")
     .select("id", { count: "exact", head: true })
@@ -92,11 +121,13 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
     porTelefono: 0,
     sinCruce: 0,
     cambios: 0,
-    omitidos: Math.max(0, (total ?? referidos.length) - referidos.length),
+    omitidos: Math.max(0, (total ?? referidos.length) - referidos.length - pagados.length),
     sinPlan: 0,
     vencidos: 0,
     posiblesAutoReferidos: 0,
     enRevision: 0,
+    pagadosVigilados: pagados.length,
+    pagadosConRiesgo: 0,
   };
 
   const resultados = referidos.map((r) => {
@@ -141,6 +172,21 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
     return nuevo;
   });
 
+  // Los pagados solo se envían para saber si siguen ACTIVE (no cuentan en el resumen)
+  for (const r of pagados) {
+    const afiliado = buscarEnHoja(r.identificadores ?? [], indice)?.afiliado;
+    resultados.push({
+      id: r.id,
+      en_hoja: Boolean(afiliado),
+      activo: afiliado?.activo ?? false,
+      cruce_por: null,
+      plan_hoja: afiliado?.plan ?? null,
+      fecha_hoja: afiliado?.fechaActivacion ?? null,
+      correo_hoja: afiliado?.correo ?? null,
+      telefono_hoja: afiliado?.telefono ?? null,
+    });
+  }
+
   // 3. Guardar en lotes (también actualiza la fecha del último cruce)
   for (let i = 0; i < resultados.length; i += TAMANO_LOTE) {
     const { error } = await supabase.rpc("aplicar_cruce", {
@@ -158,7 +204,7 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
     const { error } = await supabase.rpc("revisar_vencimientos");
     if (error) throw new Error(`No se pudieron revisar los vencimientos: ${error.message}`);
 
-    const [{ count: vencidos }, { count: sinPlan }, { count: enRevision }] = await Promise.all([
+    const [{ count: vencidos }, { count: sinPlan }, { count: enRevision }, { count: conRiesgo }] = await Promise.all([
       supabase.from("referidos").select("id", { count: "exact", head: true }).gte("vencido_en", inicio),
       // 5. Con bono fijado pero el plan de la hoja no se reconoció (quedan sin bono)
       supabase
@@ -172,10 +218,17 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
         .from("referidos")
         .select("id", { count: "exact", head: true })
         .in("estado_bono", ["posible_auto_referido", "afiliado_duplicado"]),
+      // 7. Pagados con riesgo sin revisar
+      supabase
+        .from("referidos")
+        .select("id", { count: "exact", head: true })
+        .not("pagado_con_riesgo_en", "is", null)
+        .is("riesgo_revisado_en", null),
     ]);
     resumen.vencidos = vencidos ?? 0;
     resumen.sinPlan = sinPlan ?? 0;
     resumen.enRevision = enRevision ?? 0;
+    resumen.pagadosConRiesgo = conRiesgo ?? 0;
   }
 
   return resumen;

@@ -318,6 +318,7 @@ type ReglasBD = {
   confirmacion_referido_por_correo: boolean;
   dominios_excluidos: string;
   max_registros_por_link_por_hora: number;
+  valor_smmlv?: number | string;
 };
 
 type Diagnostico = {
@@ -432,7 +433,8 @@ async function revisarBaseDeDatos(admin: SupabaseClient | null): Promise<{ grupo
     const resumen =
       `Vigencia ${r.dias_vigencia_registro} días · permanencia ${r.dias_permanencia_para_pagar} días · ` +
       `confirmación por correo: ${r.confirmacion_referido_por_correo ? "sí" : "no"} · ` +
-      `máximo ${r.max_registros_por_link_por_hora} registros por hora`;
+      `máximo ${r.max_registros_por_link_por_hora} registros por hora` +
+      (r.valor_smmlv !== undefined ? ` · SMMLV ${pesosCOP(Number(r.valor_smmlv))}` : "");
     datos.push(ok("Reglas del programa configuradas", `${resumen}. Se editan en /admin/reglas.`));
     datos.push(
       r.dominios_excluidos.trim()
@@ -1132,6 +1134,64 @@ function revisarCron(): Grupo {
 }
 
 // ---------------------------------------------------------------------
+// 11. Correo diario de pagos pendientes (super_admin)
+// ---------------------------------------------------------------------
+async function revisarResumenAdmin(admin: SupabaseClient | null): Promise<Grupo> {
+  const resultados: Resultado[] = [];
+  const crons = (configVercel as { crons?: { path: string; schedule: string }[] }).crons ?? [];
+  const resumen = crons.find((c) => c.path === "/api/resumen-admin");
+  resultados.push(
+    resumen
+      ? ok(
+          "Correo diario de pagos configurado en vercel.json",
+          resumen.schedule === "0 14 * * *" ? "Todos los días a las 9:00 a. m. hora Colombia." : `Horario (UTC): ${resumen.schedule}`,
+        )
+      : error(
+          "vercel.json no tiene el correo diario de pagos",
+          'Agrega en "crons": { "path": "/api/resumen-admin", "schedule": "0 14 * * *" }',
+        ),
+  );
+
+  if (!leer("SMTP_HOST")) {
+    resultados.push(aviso("Sin SMTP configurado: el correo diario de pagos no se puede enviar", "Configura SMTP_* (ver Correo)."));
+  }
+
+  if (admin) {
+    try {
+      const { data, error: e } = await conLimite(admin.rpc("destinatarios_resumen_admin"));
+      if (e)
+        resultados.push(
+          error(
+            "No se pudo revisar quién recibe el correo diario",
+            "Ejecuta de nuevo todo supabase/schema.sql en Supabase → SQL Editor.",
+            limpiar(e.message),
+          ),
+        );
+      else {
+        const n = ((data ?? []) as unknown[]).length;
+        resultados.push(
+          n > 0
+            ? ok(`${n} super_admin${n === 1 ? "" : "s"} recibe${n === 1 ? "" : "n"} el correo diario de pagos`, "Cada uno lo activa o desactiva en /admin.")
+            : aviso("Ningún super_admin tiene activado el correo diario de pagos", "Actívalo en /admin (tarjeta «Correo diario de pagos pendientes»)."),
+        );
+      }
+    } catch (e) {
+      resultados.push(aviso("No se pudo revisar quién recibe el correo diario", "Revisa tu conexión a internet.", mensaje(e)));
+    }
+  }
+
+  if (leer("RESUMEN_ADMIN_MODO_PRUEBA").toLowerCase() === "true") {
+    resultados.push(
+      aviso(
+        "Modo prueba del correo diario activo (RESUMEN_ADMIN_MODO_PRUEBA=true)",
+        "Muestra en /admin el botón «Enviarme una prueba ahora». Quítalo cuando termines de probar.",
+      ),
+    );
+  }
+  return { titulo: "Correo diario de pagos (super_admin)", resultados };
+}
+
+// ---------------------------------------------------------------------
 export async function verificarConfiguracion(): Promise<Grupo[]> {
   const variables = revisarVariables();
   const { grupo: supabase, admin } = await revisarSupabase();
@@ -1144,7 +1204,8 @@ export async function verificarConfiguracion(): Promise<Grupo[]> {
     revisarTurnstile(),
   ]);
   const hoja = await revisarHoja(planes);
-  return [variables, supabase, ...bd, celular, hoja, correo, gracias, turnstile, sitio, revisarCron()];
+  const resumenAdmin = await revisarResumenAdmin(admin);
+  return [variables, supabase, ...bd, celular, hoja, correo, gracias, turnstile, sitio, revisarCron(), resumenAdmin];
 }
 
 export function contar(grupos: Grupo[]) {
