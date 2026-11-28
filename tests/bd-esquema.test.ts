@@ -18,6 +18,18 @@ test("schema.sql se puede ejecutar dos veces seguidas sin errores", async () => 
   await b.cerrar();
 });
 
+test("re-ejecutar schema.sql no cambia las reglas que editó el super_admin (permanencia, SMMLV)", async () => {
+  const b = await crearBasePrueba();
+  await b.sql(`update public.reglas_programa set dias_permanencia_para_pagar = 20, valor_smmlv = 2000000`);
+  await b.db.exec(leerEsquema());
+  const [r] = await b.sql<{ d: number; s: string }>(
+    `select dias_permanencia_para_pagar as d, valor_smmlv as s from public.reglas_programa`,
+  );
+  assert.equal(r.d, 20);
+  assert.equal(Number(r.s), 2000000);
+  await b.cerrar();
+});
+
 test("schema.sql actualiza una base creada con la versión anterior (la del último commit)", async (t) => {
   let anterior: string;
   try {
@@ -34,6 +46,11 @@ test("schema.sql actualiza una base creada con la versión anterior (la del últ
   await vieja.exec(leerEsquema());
   const r = await vieja.query<{ n: number }>(`select count(*)::int as n from public.referentes`);
   assert.equal(r.rows[0].n, 1);
+  if (!anterior.includes("valor_smmlv")) {
+    // Al pasar a la versión con SMMLV, la permanencia de operación queda en 10 días (una sola vez)
+    const p = await vieja.query<{ d: number }>(`select dias_permanencia_para_pagar as d from public.reglas_programa`);
+    assert.equal(p.rows[0].d, 10);
+  }
   await vieja.close();
 });
 
@@ -133,7 +150,7 @@ test("funciones de super_admin y del servidor: authenticated no ejecuta las del 
     "reglas()", "aplicar_cruce(jsonb)", "revisar_vencimientos()", "registrar_intento_referido(text, inet)",
     "registrar_intento(text, inet, integer)", "confirmar_referido(text)", "estado_identidad_referente(text, text, text)",
     "iniciar_cruce(text)", "terminar_cruce(bigint, boolean, jsonb, text)", "diagnostico()", "problema_telefono(text, text)",
-    "identidad_ocupada(text[], uuid, boolean)", "dominio_excluido(text)", "buscar_plan_id(text)",
+    "identidad_ocupada(text[], uuid, boolean)", "dominio_excluido(text)", "buscar_plan_id(text)", "destinatarios_resumen_admin()",
   ];
   for (const f of soloServidor) {
     const [r] = await b.sql<{ puede: boolean }>(

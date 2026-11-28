@@ -14,7 +14,9 @@ export const metadata: Metadata = { title: "Términos del programa de referidos 
  *
  * Los plazos (30 días) y los valores de los bonos están escritos tal como los
  * fija el documento legal. Si cambias la tabla reglas_programa o planes,
- * actualiza también este texto (y su versión).
+ * actualiza también este texto (y su versión). Excepción: la permanencia de
+ * operación (reglas_programa.dias_permanencia_para_pagar, 10 días) puede ser
+ * MENOR que los 30 días del texto: lo permite el párrafo final de la 7.1.
  */
 
 const VERSION_DOCUMENTO = process.env.TERMINOS_VERSION?.trim() || "1.0";
@@ -271,6 +273,12 @@ export default function PaginaTerminos() {
             </li>
             <li>Que no exista incumplimiento de estos Términos ni indicios de fraude o manipulación.</li>
           </ol>
+          <p>
+            ATOM podrá, a su discreción, reducir el período de verificación o anticipar el pago del Bono antes de que se
+            cumplan los treinta (30) días de permanencia. En ese caso, si el Referido cancela su plan, obtiene un
+            reembolso o realiza un contracargo antes de completar dicho período, ATOM podrá compensar el valor del Bono
+            pagado contra Bonos futuros del Referente o solicitar su restitución.
+          </p>
 
           <h3>7.2 Valor del Bono</h3>
           <p>
@@ -303,8 +311,7 @@ export default function PaginaTerminos() {
               informativo, no constituye obligación de pago).
             </li>
             <li>
-              <strong>En verificación:</strong> Referido activo, transcurriendo el período de permanencia de 30 días
-              calendario.
+              <strong>En verificación:</strong> Referido activo, transcurriendo el período de verificación.
             </li>
             <li>
               <strong>Por pagar:</strong> Bono confirmado tras superar el período de verificación.

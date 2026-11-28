@@ -137,6 +137,7 @@ export const esquemaReglas = z.object({
     )
     .transform((l) => [...new Set(l)].join(",")),
   max_registros_por_link_por_hora: entero(1, 1000, "el límite por hora"),
+  valor_smmlv: entero(100_000, 100_000_000, "el valor del SMMLV"),
 });
 
 /** Registro de un pago (super_admin). */

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Activo, EstadoBonoEtiqueta } from "@/components/estado-bono";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { ReferidoAdmin } from "@/lib/datos-admin";
+import { conRiesgoPendiente, type ReferidoAdmin } from "@/lib/datos-admin";
 import { nombrePlan, SIN_BONO, type PlanBasico } from "@/lib/estados";
 import { formatoFecha, formatoPesos } from "@/lib/formato";
 
@@ -69,7 +69,7 @@ export function TablaReferidos({
               {SIN_BONO.includes(r.estado_bono) ? "—" : formatoPesos(r.bono)}
             </TableCell>
             <TableCell data-label="Estado">
-              <EstadoBonoEtiqueta estado={r.estado_bono} pago={r.pago} plazo={r} />
+              <EstadoBonoEtiqueta estado={r.estado_bono} pago={r.pago} plazo={r} riesgo={conRiesgoPendiente(r)} />
             </TableCell>
           </TableRow>
         ))}

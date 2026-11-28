@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import {
   calcularTotales,
+  conRiesgoPendiente,
   contarRecientes,
   exigirSuperAdmin,
   traerReferidos,
@@ -30,6 +31,7 @@ import { formatoTelefono } from "@/lib/telefono";
 import { cn } from "@/lib/utils";
 import { BotonCruce } from "./boton-cruce";
 import { SaludSistema } from "./salud-sistema";
+import { ResumenDiario } from "./resumen-diario";
 import { TablaReferidos } from "./tabla-referidos";
 import { EncabezadoAdmin } from "./encabezado";
 
@@ -43,6 +45,7 @@ const FILTROS: { id: FiltroReferidos; titulo: string }[] = [
   { id: "todos", titulo: "Todos" },
   ...ESTADOS_BONO.map((e) => ({ id: e.id, titulo: e.titulo })),
   { id: "sin_cruce", titulo: "Sin cruce con la hoja" },
+  { id: "pagado_con_riesgo", titulo: "Pagado con riesgo" },
 ];
 
 type Vista = "referentes" | "referidos";
@@ -87,7 +90,7 @@ async function Contenido({
   filtro: FiltroReferidos;
   soloSuspendidos: boolean;
 }) {
-  const { supabase, datos } = await exigirSuperAdmin();
+  const { supabase, datos, usuario } = await exigirSuperAdmin();
   const [todos, planes, sospechosos] = await Promise.all([
     traerReferidos(datos),
     traerPlanes(supabase),
@@ -104,6 +107,8 @@ async function Contenido({
   // Referidos en revisión (posible auto-referido o afiliado que ya generó bono)
   const enRevision = todos.filter((r) => EN_REVISION.includes(r.estado_bono)).length;
   const autoReferidos = todos.filter((r) => r.estado_bono === "posible_auto_referido").length;
+  // Pagados que dejaron de estar activos antes de 30 días (posible compensación)
+  const conRiesgo = todos.filter(conRiesgoPendiente).length;
 
   const totales = calcularTotales(todos);
   const sinCruce = todos.filter((r) => r.afiliado_atom !== true).length;
@@ -118,7 +123,9 @@ async function Contenido({
       ? todos
       : filtro === "sin_cruce"
         ? todos.filter((r) => r.afiliado_atom !== true)
-        : todos.filter((r) => r.estado_bono === filtro);
+        : filtro === "pagado_con_riesgo"
+          ? todos.filter(conRiesgoPendiente)
+          : todos.filter((r) => r.estado_bono === filtro);
 
   const exportar =
     vista === "referentes" ? "/admin/exportar?vista=referentes" : `/admin/exportar?vista=referidos&estado=${filtro}`;
@@ -135,6 +142,8 @@ async function Contenido({
 
       <SaludSistema supabase={supabase} />
 
+      <ResumenDiario supabase={supabase} usuarioId={usuario.id} />
+
       {enRevision > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm">
           <p>
@@ -148,6 +157,22 @@ async function Contenido({
             href={`/admin?vista=referidos&estado=${autoReferidos > 0 ? "posible_auto_referido" : "afiliado_duplicado"}`}
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
+            Revisarlos
+          </Link>
+        </div>
+      )}
+
+      {conRiesgo > 0 && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm">
+          <p>
+            <span className="font-bold">
+              {conRiesgo === 1 ? "1 bono pagado está con riesgo" : `${conRiesgo} bonos pagados están con riesgo`}
+            </span>
+            : el referido dejó de estar activo en ATOM antes de cumplir 30 días desde su activación. Revisa si hay que
+            compensar el bono contra bonos futuros del referente o pedir su restitución (Términos, 7.1). No se descontó
+            nada automáticamente.
+          </p>
+          <Link href="/admin?vista=referidos&estado=pagado_con_riesgo" className={buttonVariants({ variant: "outline", size: "sm" })}>
             Revisarlos
           </Link>
         </div>

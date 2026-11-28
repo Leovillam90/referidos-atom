@@ -16,12 +16,14 @@ export type Reglas = {
   confirmacion_referido_por_correo: boolean;
   dominios_excluidos: string;
   max_registros_por_link_por_hora: number;
+  /** Salario mínimo mensual (COP). Con 1 SMMLV o más al mes se piden RUT, cuenta de cobro y PILA. */
+  valor_smmlv: number;
   updated_at: string;
 };
 
 const COLUMNAS =
   "dias_vigencia_registro, dias_permanencia_para_pagar, confirmacion_referido_por_correo, dominios_excluidos, " +
-  "max_registros_por_link_por_hora, updated_at";
+  "max_registros_por_link_por_hora, valor_smmlv, updated_at";
 
 /** Lee las reglas con el cliente indicado (RLS: solo el super_admin) o con la clave secreta. */
 export async function leerReglas(supabase: SupabaseClient = crearClienteAdmin()): Promise<Reglas> {
@@ -31,7 +33,7 @@ export async function leerReglas(supabase: SupabaseClient = crearClienteAdmin())
       `No se pudieron leer las reglas del programa${error ? `: ${error.message}` : ""}. ¿Ejecutaste de nuevo supabase/schema.sql?`,
     );
   }
-  return data;
+  return { ...data, valor_smmlv: Number(data.valor_smmlv) };
 }
 
 /**

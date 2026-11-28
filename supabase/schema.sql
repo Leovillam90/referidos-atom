@@ -18,6 +18,7 @@
 --    registros_intentos   → intentos de los formularios públicos (límite por IP)
 --    ejecuciones_cruce    → cada cruce completo con la hoja (inicio, fin, resultado)
 --    errores_sistema      → fallas de correo, hoja o anti-robots (se ven en /admin)
+--    resumenes_admin      → cada correo diario de pagos pendientes a los super_admin
 --    telefonos_bloqueados → celulares que no se aceptan (/admin/reglas)
 --    Storage "soportes-pagos" → comprobantes de pago (bucket PRIVADO)
 --
@@ -481,6 +482,10 @@ create table if not exists public.super_admins (
   created_at timestamptz not null default now()
 );
 
+-- ¿Recibe el correo diario de pagos pendientes? Cada super_admin lo
+-- activa o desactiva en /admin (por defecto, activado).
+alter table public.super_admins add column if not exists recibe_resumen boolean not null default true;
+
 -- ¿El usuario que hace la consulta es super_admin?
 -- "security definer" permite consultarlo sin abrir la tabla a todos.
 create or replace function public.es_super_admin()
@@ -501,7 +506,7 @@ $$;
 create table if not exists public.reglas_programa (
   id boolean primary key default true check (id),  -- garantiza una sola fila
   dias_vigencia_registro          int not null default 30 check (dias_vigencia_registro between 1 and 365),
-  dias_permanencia_para_pagar     int not null default 30 check (dias_permanencia_para_pagar between 0 and 365),
+  dias_permanencia_para_pagar     int not null default 10 check (dias_permanencia_para_pagar between 0 and 365),
   confirmacion_referido_por_correo boolean not null default false,
   dominios_excluidos              text not null default '',  -- ej: atomsolutionsdata.com,atomapp.com.co
   max_registros_por_link_por_hora int not null default 10 check (max_registros_por_link_por_hora between 1 and 1000),
@@ -509,6 +514,22 @@ create table if not exists public.reglas_programa (
 );
 
 insert into public.reglas_programa (id) values (true) on conflict (id) do nothing;
+
+-- Valor del SMMLV (salario mínimo mensual) para el resumen diario de
+-- pagos: si un referente acumula 1 SMMLV o más en el mes, se le piden RUT,
+-- cuenta de cobro y PILA (Términos, 7.6). Se cambia en /admin/reglas.
+-- La PRIMERA vez que se agrega esta columna, la permanencia pasa a 10
+-- días (decisión de operación; los Términos fijan 30 como máximo y
+-- permiten reducirla). Al re-ejecutar el archivo no se vuelve a cambiar.
+do $$ begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'reglas_programa' and column_name = 'valor_smmlv') then
+    alter table public.reglas_programa
+      add column valor_smmlv numeric(14, 2) not null default 1750905 check (valor_smmlv > 0);
+    update public.reglas_programa set dias_permanencia_para_pagar = 10 where id;
+  end if;
+end $$;
+alter table public.reglas_programa alter column dias_permanencia_para_pagar set default 10;
 
 drop trigger if exists reglas_updated_at on public.reglas_programa;
 create trigger reglas_updated_at
@@ -998,7 +1019,17 @@ alter table public.referidos
   -- País del celular (CO, MX, AR…). El teléfono va en el formato estándar.
   add column if not exists telefono_pais text check (telefono_pais is null or telefono_pais ~ '^[A-Z]{2}$'),
   -- Lo único del contacto que ve el referente en su panel ('an•••@gmail.com')
-  add column if not exists correo_oculto text generated always as (public.ocultar_correo(correo)) stored;
+  add column if not exists correo_oculto text generated always as (public.ocultar_correo(correo)) stored,
+  -- Pagado con riesgo: el bono ya se pagó, pero el referido dejó de estar
+  -- ACTIVE antes de cumplir 30 días desde su activación (la permanencia
+  -- de operación es más corta que la de los Términos). Es una ALERTA para
+  -- revisar una posible compensación (Términos, 7.1): no descuenta nada y
+  -- el estado sigue siendo "pagado". El super_admin la marca como revisada.
+  add column if not exists pagado_con_riesgo_en timestamptz,
+  add column if not exists riesgo_revisado_en   timestamptz;
+
+create index if not exists referidos_riesgo_idx on public.referidos (pagado_con_riesgo_en)
+  where pagado_con_riesgo_en is not null and riesgo_revisado_en is null;
 
 alter table public.referidos drop constraint if exists referidos_estado_valido;
 alter table public.referidos add constraint referidos_estado_valido check (estado_bono in (
@@ -1459,7 +1490,7 @@ declare
   campos constant text[] := array[
     'afiliado_atom', 'en_hoja', 'plan_hoja', 'plan_afiliado_id', 'bono', 'estado_bono', 'editado_manual',
     'pago_id', 'confirmado_en', 'vence_en', 'vencido_en', 'cliente_previo', 'fecha_activacion', 'bono_fijado_en',
-    'revision'
+    'revision', 'pagado_con_riesgo_en', 'riesgo_revisado_en'
   ];
   campo text;
   antes jsonb := to_jsonb(old);
@@ -1564,6 +1595,19 @@ begin
      and not r.editado_manual
      and r.estado_bono not in ('pagado', 'vencido', 'ya_cliente');
   get diagnostics n = row_count;
+
+  -- Bonos YA PAGADOS en sus primeros 30 días desde la activación: si el
+  -- referido deja de estar ACTIVE (o ya no aparece en la hoja), queda la
+  -- alerta "pagado con riesgo". No cambia el estado, el bono ni el pago.
+  update public.referidos r
+     set pagado_con_riesgo_en = now()
+    from jsonb_to_recordset(datos) as d(id uuid, activo boolean)
+   where r.id = d.id
+     and r.estado_bono = 'pagado'
+     and r.pagado_con_riesgo_en is null
+     and r.afiliado_atom
+     and not coalesce(d.activo, false)
+     and now() < coalesce(r.fecha_activacion, r.bono_fijado_en) + interval '30 days';
   return n;
 end;
 $$;
@@ -1681,6 +1725,31 @@ create table if not exists public.errores_sistema (
 
 create index if not exists errores_sistema_idx on public.errores_sistema (created_at desc);
 
+-- Correo diario de pagos pendientes para los super_admin (ver
+-- src/lib/resumen-admin.ts). Cada día queda una fila: a quién se envió y
+-- las cifras (sin datos personales de referidos). El índice único impide
+-- enviarlo dos veces el mismo día; los envíos de PRUEBA no cuentan.
+--   enviando       = reservado, enviándose
+--   enviado        = enviado
+--   sin_pendientes = no había pagos ni alertas: no se envió
+--   error          = falló (se puede volver a intentar ese día)
+create table if not exists public.resumenes_admin (
+  id             bigint generated always as identity primary key,
+  fecha          date not null default ((now() at time zone 'America/Bogota')::date),
+  prueba         boolean not null default false,
+  estado         text not null default 'enviando'
+                   check (estado in ('enviando', 'enviado', 'sin_pendientes', 'error')),
+  destinatarios  text[] not null default '{}',
+  cifras         jsonb,
+  error          text check (error is null or length(error) <= 1000),
+  created_at     timestamptz not null default now(),
+  terminado_en   timestamptz
+);
+
+create unique index if not exists resumenes_admin_un_envio_por_dia
+  on public.resumenes_admin (fecha) where not prueba and estado <> 'error';
+create index if not exists resumenes_admin_idx on public.resumenes_admin (created_at desc);
+
 -- Devuelve el id de la ejecución, o null si ya hay otra en curso.
 create or replace function public.iniciar_cruce(p_origen text)
 returns bigint
@@ -1704,6 +1773,7 @@ begin
   -- Limpieza: ejecuciones de más de 180 días y errores de más de 90
   delete from public.ejecuciones_cruce where iniciado_en < now() - interval '180 days';
   delete from public.errores_sistema where created_at < now() - interval '90 days';
+  delete from public.resumenes_admin where created_at < now() - interval '365 days';
   return v_id;
 end;
 $$;
@@ -1951,12 +2021,14 @@ end;
 $$;
 
 -- Cambiar las reglas del programa desde /admin/reglas
+drop function if exists public.actualizar_reglas(int, int, boolean, text, int);
 create or replace function public.actualizar_reglas(
   p_dias_vigencia int,
   p_dias_permanencia int,
   p_confirmacion boolean,
   p_dominios text,
-  p_max_por_hora int
+  p_max_por_hora int,
+  p_smmlv numeric
 )
 returns void
 language plpgsql
@@ -1984,12 +2056,70 @@ begin
          dias_permanencia_para_pagar      = p_dias_permanencia,
          confirmacion_referido_por_correo = p_confirmacion,
          dominios_excluidos               = v_dominios,
-         max_registros_por_link_por_hora  = p_max_por_hora
+         max_registros_por_link_por_hora  = p_max_por_hora,
+         valor_smmlv                      = p_smmlv
    where id;
 exception
   when check_violation then
     raise exception 'Algún valor está fuera del rango permitido' using errcode = '22023';
 end;
+$$;
+
+-- Marcar como revisada la alerta "pagado con riesgo" (con motivo: ej. se
+-- compensará contra el próximo bono, o el referido volvió a estar activo).
+create or replace function public.revisar_riesgo_pago(p_id uuid, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede revisar alertas de pago' using errcode = '42501';
+  end if;
+  if length(trim(coalesce(p_motivo, ''))) < 5 then
+    raise exception 'Escribe qué se decidió (mínimo 5 caracteres)' using errcode = '22023';
+  end if;
+
+  perform set_config('app.accion', 'Alerta de pago con riesgo revisada', true);
+  perform set_config('app.motivo', trim(p_motivo), true);
+  update public.referidos
+     set riesgo_revisado_en = now()
+   where id = p_id and pagado_con_riesgo_en is not null and riesgo_revisado_en is null;
+  if not found then
+    raise exception 'El referido no tiene una alerta de pago pendiente' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+-- Cada super_admin activa o desactiva SU correo diario de pagos pendientes.
+create or replace function public.cambiar_resumen_admin(p_activo boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cambiar esto' using errcode = '42501';
+  end if;
+  update public.super_admins set recibe_resumen = coalesce(p_activo, true) where user_id = auth.uid();
+end;
+$$;
+
+-- Correos de los super_admin que reciben el resumen diario (solo el servidor).
+create or replace function public.destinatarios_resumen_admin()
+returns table (user_id uuid, correo text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select a.user_id, lower(trim(u.email))
+  from public.super_admins a
+  join auth.users u on u.id = a.user_id
+  where a.recibe_resumen and coalesce(trim(u.email), '') <> ''
+  order by 2;
 $$;
 
 -- Registrar un pago que cubre uno o varios referidos "por_pagar" de un
@@ -2100,6 +2230,7 @@ alter table public.registros_intentos   enable row level security;
 alter table public.telefonos_bloqueados enable row level security;
 alter table public.ejecuciones_cruce    enable row level security;
 alter table public.errores_sistema      enable row level security;
+alter table public.resumenes_admin      enable row level security;
 
 -- Limpieza de políticas previas (para poder re-ejecutar el archivo)
 drop policy if exists "super_admin ve super_admins"       on public.super_admins;
@@ -2117,6 +2248,7 @@ drop policy if exists "super_admin agrega bloqueados"     on public.telefonos_bl
 drop policy if exists "super_admin quita bloqueados"      on public.telefonos_bloqueados;
 drop policy if exists "super_admin ve ejecuciones"        on public.ejecuciones_cruce;
 drop policy if exists "super_admin ve errores"            on public.errores_sistema;
+drop policy if exists "super_admin ve resumenes"          on public.resumenes_admin;
 
 -- La función del rol anterior ya no se usa
 drop function if exists public.es_admin();
@@ -2207,6 +2339,11 @@ create policy "super_admin ve errores"
   to authenticated
   using (public.es_super_admin());
 
+create policy "super_admin ve resumenes"
+  on public.resumenes_admin for select
+  to authenticated
+  using (public.es_super_admin());
+
 -- No hay políticas de INSERT / UPDATE / DELETE en referidos, pagos,
 -- reglas ni historiales: nadie puede cambiarlos desde el navegador. Los
 -- cambios se hacen con las funciones de arriba (que verifican el rol) o
@@ -2218,10 +2355,10 @@ create policy "super_admin ve errores"
 revoke all on public.super_admins, public.reglas_programa, public.reglas_historial, public.referentes,
               public.referentes_historial, public.planes, public.referidos, public.pagos,
               public.referidos_historial, public.registros_intentos, public.telefonos_bloqueados,
-              public.ejecuciones_cruce, public.errores_sistema from anon;
+              public.ejecuciones_cruce, public.errores_sistema, public.resumenes_admin from anon;
 
 revoke all on public.registros_intentos from authenticated;
-revoke insert, update, delete on public.ejecuciones_cruce, public.errores_sistema from authenticated;
+revoke insert, update, delete on public.ejecuciones_cruce, public.errores_sistema, public.resumenes_admin from authenticated;
 revoke insert, update, delete on public.super_admins, public.reglas_programa, public.reglas_historial,
               public.referentes, public.referentes_historial, public.planes, public.referidos,
               public.pagos, public.referidos_historial from authenticated;
@@ -2238,7 +2375,7 @@ grant usage on schema public to authenticated, service_role;
 grant select, insert, delete on public.telefonos_bloqueados to authenticated;
 grant select on public.super_admins, public.reglas_programa, public.reglas_historial, public.referentes,
                 public.referentes_historial, public.planes, public.pagos, public.referidos_historial,
-                public.ejecuciones_cruce, public.errores_sistema
+                public.ejecuciones_cruce, public.errores_sistema, public.resumenes_admin
   to authenticated;
 
 -- referidos: con sesión NO se leen los datos de contacto (correo,
@@ -2268,7 +2405,7 @@ grant select, insert, update, delete
   on public.super_admins, public.reglas_programa, public.reglas_historial, public.referentes,
      public.referentes_historial, public.planes, public.referidos, public.pagos,
      public.referidos_historial, public.registros_intentos, public.telefonos_bloqueados,
-     public.ejecuciones_cruce, public.errores_sistema
+     public.ejecuciones_cruce, public.errores_sistema, public.resumenes_admin
   to service_role;
 
 -- Funciones: por defecto Postgres deja ejecutarlas a todos; se restringe.
@@ -2291,7 +2428,10 @@ revoke all on function public.editar_referido(uuid, text, boolean, numeric, text
 revoke all on function public.volver_a_usar_hoja(uuid, text)                         from public, anon;
 revoke all on function public.suspender_referente(uuid, text)                        from public, anon;
 revoke all on function public.reactivar_referente(uuid, text)                        from public, anon;
-revoke all on function public.actualizar_reglas(int, int, boolean, text, int)        from public, anon;
+revoke all on function public.actualizar_reglas(int, int, boolean, text, int, numeric) from public, anon;
+revoke all on function public.revisar_riesgo_pago(uuid, text)                      from public, anon;
+revoke all on function public.cambiar_resumen_admin(boolean)                       from public, anon;
+revoke all on function public.destinatarios_resumen_admin()                        from public, anon, authenticated;
 revoke all on function public.registrar_pago(uuid, uuid[], date, numeric, text, text) from public, anon;
 revoke all on function public.problema_telefono(text, text)                         from public, anon, authenticated;
 revoke all on function public.telefonos_sospechosos()                               from public, anon;
@@ -2314,7 +2454,10 @@ grant execute on function public.editar_referido(uuid, text, boolean, numeric, t
 grant execute on function public.volver_a_usar_hoja(uuid, text)  to authenticated;
 grant execute on function public.suspender_referente(uuid, text) to authenticated;
 grant execute on function public.reactivar_referente(uuid, text) to authenticated;
-grant execute on function public.actualizar_reglas(int, int, boolean, text, int) to authenticated;
+grant execute on function public.actualizar_reglas(int, int, boolean, text, int, numeric) to authenticated;
+grant execute on function public.revisar_riesgo_pago(uuid, text) to authenticated;
+grant execute on function public.cambiar_resumen_admin(boolean)  to authenticated;
+grant execute on function public.destinatarios_resumen_admin()   to service_role;
 grant execute on function public.registrar_pago(uuid, uuid[], date, numeric, text, text) to authenticated;
 grant execute on function public.problema_telefono(text, text) to service_role;
 grant execute on function public.telefonos_sospechosos()      to authenticated, service_role;
@@ -2343,7 +2486,7 @@ as $$
       ) order by t.orden)
       from unnest(array['super_admins','reglas_programa','reglas_historial','referentes','referentes_historial',
                         'planes','referidos','pagos','referidos_historial','registros_intentos',
-                        'telefonos_bloqueados','ejecuciones_cruce','errores_sistema'])
+                        'telefonos_bloqueados','ejecuciones_cruce','errores_sistema','resumenes_admin'])
            with ordinality as t(nombre, orden)
       left join pg_class c on c.relname = t.nombre and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
     ),
@@ -2357,7 +2500,9 @@ as $$
         'referidos.activo_desde','referidos.bono_fijado_en','referidos.fecha_por_pagar',
         'referidos_historial.motivo','referentes.identificadores','referidos.identificadores',
         'referidos.hoja_identificadores','referidos.revision','referidos.es_referente',
-        'referentes.telefono_pais','referidos.telefono_pais','referidos.correo_oculto','registros_intentos.tipo'
+        'referentes.telefono_pais','referidos.telefono_pais','referidos.correo_oculto','registros_intentos.tipo',
+        'referidos.pagado_con_riesgo_en','referidos.riesgo_revisado_en','super_admins.recibe_resumen',
+        'reglas_programa.valor_smmlv'
       ]) as x(col)
       where not exists (
         select 1 from information_schema.columns ic
@@ -2381,7 +2526,8 @@ as $$
         'suspender_referente','reactivar_referente','actualizar_reglas','registrar_pago',
         'normalizar_dropi_telefono','identificadores_persona','validar_identidad_referente','estado_identidad_referente',
         'celular_pais','telefono_es_falso','problema_telefono','validar_telefono','telefonos_sospechosos',
-        'ocultar_correo','registrar_intento','iniciar_cruce','terminar_cruce'
+        'ocultar_correo','registrar_intento','iniciar_cruce','terminar_cruce',
+        'revisar_riesgo_pago','cambiar_resumen_admin','destinatarios_resumen_admin'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (

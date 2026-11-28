@@ -138,7 +138,8 @@ Una *cuenta de servicio* es un "usuario robot" de Google que la app usa para lee
 | `LINK_DROPI_ATOM` | Link de registro en ATOM dentro de Dropi (paso 1 de la página de gracias) |
 | `LINK_VIDEOS_ACTIVACION`, `WHATSAPP_CAPACITACION` | Videos y números de WhatsApp de la página de gracias (ya traen valores) |
 | `POLITICA_DATOS_URL` | Link del documento oficial de la política de datos (PDF). El link del formulario lleva ahí. Vacía = página interna `/politica-datos` |
-| `CRON_SECRET` | Una clave larga inventada por ti (ver cómo generarla en `.env.example`). Protege el cruce automático diario |
+| `CRON_SECRET` | Una clave larga inventada por ti (ver cómo generarla en `.env.example`). Protege el cruce automático diario y el correo diario de pagos |
+| `RESUMEN_ADMIN_MODO_PRUEBA` | (Opcional) `true` = botón en /admin para enviarte una prueba del correo diario de pagos |
 
 > **Importante:** `.env.local` **nunca** se sube a GitHub (ya está excluido en `.gitignore`). Si alguna vez una clave secreta se filtra, genérala de nuevo en Supabase o Google.
 
@@ -230,7 +231,7 @@ El plan de la hoja se reconoce sin importar mayúsculas, tildes ni la palabra "P
 | **Estimado** | Registro vigente, aún no activo en ATOM. Bono según el plan que le interesa. El referente ve "vence en N días" |
 | **En verificación** | Se activó en ATOM dentro del plazo: el bono ya quedó **fijo**, y está cumpliendo los días de permanencia. Se ve la fecha en que pasa a *por pagar* |
 | **Por pagar** | Cumplió la permanencia. Hay que pagarle al referente |
-| **Pagado** | El super_admin registró el pago |
+| **Pagado** | El super_admin registró el pago. Si el referido deja de estar activo antes de 30 días desde su activación, queda la alerta **pagado con riesgo** (ver [Permanencia](#reglas-del-programa)) |
 | **Vencido** | Pasó el plazo sin activarse. Bono 0 y la persona queda libre |
 | **Ya era cliente** | Ya estaba en la hoja de afiliados al registrarse. Bono 0 |
 | **No aplica** | El referente está suspendido, o el super_admin lo anuló |
@@ -242,10 +243,11 @@ Se configuran en **/admin/reglas** (o en Supabase → **Table Editor → reglas_
 | Regla | Valor inicial | Qué hace |
 |---|---|---|
 | `dias_vigencia_registro` | 30 | Días que tiene el referido para activarse |
-| `dias_permanencia_para_pagar` | 30 | Días que debe seguir activo antes de pagar (0 = se paga apenas se activa) |
+| `dias_permanencia_para_pagar` | 10 | Días que debe seguir activo antes de pagar (0 = se paga apenas se activa). Los Términos fijan 30 como máximo y permiten pagar antes (7.1) |
 | `confirmacion_referido_por_correo` | No | Si el referido debe confirmar por correo quién lo invitó |
 | `dominios_excluidos` | (vacío) | Dominios de correo que no pueden ser referentes, ej. `atomsolutionsdata.com,atomapp.com.co` |
 | `max_registros_por_link_por_hora` | 10 | Límite de registros por link y por conexión (IP) en una hora |
+| `valor_smmlv` | 1.750.905 | Salario mínimo mensual (SMMLV) del año. El correo diario de pagos avisa qué referentes llegan a 1 SMMLV en el mes (se les piden RUT, cuenta de cobro y PILA). **Actualízalo cada enero** |
 
 Cada cambio de reglas queda en un historial (también los hechos desde el Table Editor) y los referidos en curso se recalculan. La vigencia nueva aplica a los registros que se hagan desde ese momento.
 
@@ -259,7 +261,8 @@ Cada cambio de reglas queda en un historial (también los hechos desde el Table 
 4. **Vigencia.** El registro es del primer referente durante los días de vigencia. Si en ese plazo no se activa, pasa a *vencido* (bono 0) y la persona queda libre: el mismo referente u otro la pueden registrar con un plazo nuevo. Los vencimientos se revisan en el cruce diario y con el botón **Actualizar cruce**. Para no perjudicar a nadie por el cruce diario, un registro solo vence después de un cruce posterior al plazo, y una activación que el cruce ve por primera vez justo después del plazo se acepta si el cruce anterior fue dentro del plazo.
 5. **Ya era cliente.** Si al registrarse la persona ya aparece en la hoja (con cualquier estado), queda como *ya era cliente* con bono 0 y el super_admin ve un aviso en /admin. Si la hoja tiene fecha de activación anterior al registro, pasa lo mismo.
 6. **Activación después del registro.** El bono solo aplica si la activación ocurre después del registro y dentro de la vigencia. Se usa la columna `SHEET_COL_FECHA_ACTIVACION` si existe; si no, la fecha en que el cruce vio por primera vez `ACTIVE` (se guarda en `fecha_activacion_detectada`).
-7. **Permanencia.** Al activarse pasa a *en verificación*. Cuando cumple los días de permanencia sin dejar de estar `ACTIVE`, pasa a *por pagar* (y ahí se queda). Si deja de estar activo antes, vuelve a *estimado*; si se vuelve a activar, la permanencia empieza de nuevo.
+7. **Permanencia.** Al activarse pasa a *en verificación*. Cuando cumple los días de permanencia (10 días calendario desde la activación) sin dejar de estar `ACTIVE`, pasa a *por pagar* (y ahí se queda). Se revisa en el cruce diario y con el botón **Actualizar cruce**. Si deja de estar activo antes, vuelve a *estimado*; si se vuelve a activar, la permanencia empieza de nuevo. El referente ve en su panel la fecha en que pasa a *por pagar*.
+   - **Pagado con riesgo.** Como se paga antes de los 30 días de los Términos, el cruce sigue revisando los bonos ya pagados hasta 30 días después de la activación. Si el referido deja de estar `ACTIVE` (o ya no aparece en la hoja) en ese lapso, el referido queda con la alerta *pagado con riesgo*: aviso en /admin, filtro propio y en el correo diario, para decidir una posible compensación contra bonos futuros (Términos, 7.1). **No se descuenta nada automáticamente** y el estado sigue siendo *pagado*. En la página del referido se marca como revisada, con lo que se decidió (queda en el historial).
 8. **Bono único y fijo.** Se fija con el plan que tenga al activarse y no se recalcula si cambia de plan, cancela o se vuelve a activar, ni si cambias el bono del plan después. Una persona genera bono una sola vez en la vida del programa.
 9. **Confirmación por correo** (si está activa). El referido recibe un correo de `notificaciones@atomapp.com.co` para confirmar que lo invitó ese referente. Mientras no confirme queda *pendiente* y no ocupa a la persona: otro referente la puede registrar, y gana quien confirme primero. El plazo de vigencia empieza al confirmar. Si no confirma en los días de vigencia, vence.
 10. **Anti-abuso.** Máximo de registros por hora por link y por IP. Verificación anti-robots con Cloudflare Turnstile si configuras sus dos claves. Si no, los formularios funcionan igual y la verificación lo muestra como aviso. Además, un campo trampa invisible.
@@ -298,6 +301,8 @@ Todas las reglas se validan en la base de datos (funciones y disparadores de `su
 - **Aviso de clientes existentes**: si en los últimos 30 días se registraron personas que ya eran clientes, aparece un aviso con el link para revisarlas.
 - **Reglas** (botón en la barra): los valores de las reglas del programa, su historial y la lista de **números de celular bloqueados** (agregar y quitar).
 - **Celulares sospechosos**: los celulares que aparecen en 3 o más registros, con el link a cada uno.
+- **Pagado con riesgo**: aviso y filtro con los bonos pagados cuyo referido dejó de estar activo antes de 30 días.
+- **Correo diario de pagos pendientes**: cada super_admin lo activa o desactiva para sí mismo (ver [abajo](#correo-diario-de-pagos-pendientes-super_admin)) y ve el último envío.
 - El celular de cada referente y referido se ve como `+57 310 482 7756` y abre WhatsApp.
 - **Exportar a Excel**: la vista que estés viendo, o todos los pagos.
 
@@ -313,7 +318,7 @@ El cruce se hace:
 2. Cuando el super_admin presiona **Actualizar cruce con la hoja**.
 3. Automáticamente una vez al día (6:00 a. m. hora Colombia) cuando la app está en Vercel. Ver `vercel.json` y la variable `CRON_SECRET`.
 
-El cruce **no cambia** los referidos pagados, vencidos, ya clientes ni los editados a mano. Después del cruce diario y del botón se revisan los vencimientos y las permanencias cumplidas.
+El cruce **no cambia** los referidos pagados, vencidos, ya clientes ni los editados a mano. Después del cruce diario y del botón se revisan los vencimientos y las permanencias cumplidas. De los pagados solo revisa, durante 30 días desde la activación, si siguen activos (alerta *pagado con riesgo*).
 
 ### Correos al referente
 
@@ -322,6 +327,19 @@ Se envían desde `notificaciones@atomapp.com.co` usando las variables `SMTP_*`:
 - Cuando un referido se registra con su link (o cuando confirma, si la confirmación está activa): nombre, plan de interés, bono estimado y el plazo para activarse. Si ya era cliente, se lo dice.
 - Al referido, si la confirmación por correo está activa: link para confirmar quién lo invitó.
 - Cuando se registra un pago: valor, fecha y botón para ver el soporte en su panel.
+
+### Correo diario de pagos pendientes (super_admin)
+
+Todos los días a las **9:00 a. m. hora Colombia** (`/api/resumen-admin`, segundo cron de `vercel.json`, protegido con `CRON_SECRET`) se envía desde `notificaciones@atomapp.com.co`, con la marca de los demás correos:
+
+- **Solo si hay algo**: bonos *por pagar* o alertas. Si no, no se envía.
+- **A cada super_admin que lo tenga activado** (por defecto, activado; se cambia en /admin, tarjeta «Correo diario de pagos pendientes»).
+- **Asunto**: `💰 [N] pagos pendientes · $[total] · Programa de Referidos ATOM`.
+- **Contenido**: total por pagar, número de bonos y de referentes; **urgentes** primero (más de 20 días hábiles en *por pagar*, con los días hábiles que faltan para el plazo de 30 de los Términos; cuenta fines de semana y festivos de Colombia); tabla por referente (bonos, total, si tiene cuenta/Wallet Dropi registrada y si en el mes llega a 1 SMMLV: lo ya pagado este mes más lo pendiente); alertas (posibles auto-referidos, celulares sospechosos, referidos con más de 7 días de registrados que siguen sin cruce con la hoja y bonos *pagado con riesgo*); botón **Ir a pagos pendientes** (/admin filtrado en *por pagar*).
+- **Privacidad**: sin correos, celulares ni cuentas Dropi; solo nombres parciales ("Ana P.") y cifras.
+- **Registro**: cada envío queda en la tabla `resumenes_admin` (fecha, destinatarios, cifras) y la base impide enviarlo dos veces el mismo día. Si falla, se ve en /admin y se puede volver a intentar ese día.
+- **Modo prueba**: con `RESUMEN_ADMIN_MODO_PRUEBA=true` aparece en /admin el botón **Enviarme una prueba ahora**: lo envía solo al super_admin que lo presiona, aunque no haya pendientes, y no cuenta como el envío del día.
+- En el plan Hobby de Vercel los cron se ejecutan dentro de la hora indicada (entre 9:00 y 9:59 a. m.).
 
 > **Siempre que actualices el proyecto:** vuelve a ejecutar todo `supabase/schema.sql` en el SQL Editor. Se puede ejecutar varias veces sin problema y no borra datos.
 
@@ -349,6 +367,7 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - Enlaces de la página de gracias
 - Site URL de Supabase Auth
 - Cruce diario
+- Correo diario de pagos: el cron en `vercel.json`, cuántos super_admin lo reciben y si el modo prueba está activo
 
 **Nunca muestra el valor de una clave.** Revisa la Site URL de Supabase Auth de forma automática solo si agregas el token opcional `SUPABASE_ACCESS_TOKEN` (ver `.env.example`); si no, te dice qué revisar a mano. En la terminal, el comando termina con código de error si hay algo ❌, así que también sirve antes de publicar.
 
@@ -364,7 +383,7 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 
 | Comando | Qué prueba | Qué necesita |
 |---|---|---|
-| `npm test` | Normalización de celular (todos los países y números falsos), correo (Gmail con puntos y "+") y cuenta Dropi; identidad cruzada; utilidades de seguridad. **Y `supabase/schema.sql` completo** en una base PostgreSQL en memoria (PGlite): estados del bono, vigencia, permanencia, ya cliente, vencido, bono único, auto-referidos, duplicados, celulares falsos, suspensión, pagos, Row Level Security y permisos. | Nada (ni internet ni Docker). Tarda ~1 minuto. |
+| `npm test` | Normalización de celular (todos los países y números falsos), correo (Gmail con puntos y "+") y cuenta Dropi; identidad cruzada; utilidades de seguridad. **Y `supabase/schema.sql` completo** en una base PostgreSQL en memoria (PGlite): estados del bono, vigencia, permanencia, ya cliente, vencido, bono único, auto-referidos, duplicados, celulares falsos, suspensión, pagos, pagado con riesgo, correo diario de pagos (contenido, privacidad, días hábiles y festivos, un envío por día), Row Level Security y permisos. | Nada (ni internet ni Docker). Tarda ~1 minuto. |
 | `npm run test:e2e` | Navegador real (Chrome) en PC y celular: páginas públicas, accesos negados, cabeceras de seguridad, validaciones del registro, tamaños de pantalla (360 a 1920 px), teclado y "reducir movimiento". | Google Chrome instalado. Compila la app aparte (`.next-e2e`) con variables de prueba: **ignora `.env.local`**. |
 | `npm run test:e2e` con `.env.e2e` | Además, los flujos completos: registro de referente y referido, auto-referidos, duplicados, cruce simulado, panel, acceso negado a `/admin`, suspensión. | Una base de **pruebas**: copia `.env.e2e.example` como `.env.e2e` y sigue sus pasos (Supabase local con Docker, o un segundo proyecto de Supabase). |
 
@@ -438,4 +457,5 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - [x] **Fase 5** — Panel de administrador, referidos sin cruce y exportación de reportes.
 - [x] **Ajustes** — Rol super_admin, planes y bonos, estados del bono, edición manual con historial, pagos con soporte, página de gracias y correos.
 - [x] **Reglas del programa** — Identidad, no auto-referirse, sin duplicados, vigencia, ya cliente, permanencia, bono fijo, confirmación por correo, anti-abuso, exclusiones, suspensión, términos y excepciones con motivo.
+- [x] **Pagos** — Permanencia de 10 días, alerta *pagado con riesgo* y correo diario de pagos pendientes para los super_admin.
 - [ ] **Fase 6** — Publicación en Vercel con dominio propio.

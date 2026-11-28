@@ -161,11 +161,19 @@ test("cruce: ESTADO MANUAL = ACTIVE → en_verificacion con el bono del plan de 
   assert.ok(fila.bono_fijado_en);
 });
 
-test("cruce: cumplida la permanencia (30 días ACTIVE) → por_pagar", async () => {
+test("permanencia por defecto: 10 días", async () => {
+  const [r] = await b.sql<{ d: number }>(`select dias_permanencia_para_pagar as d from public.reglas_programa`);
+  assert.equal(r.d, 10);
+});
+
+test("cruce: cumplida la permanencia (10 días ACTIVE) → por_pagar", async () => {
   const correo = `perm${n}@correo-prueba.co`;
   const id = await referidoListo(correo);
   await aplicarCruce(b, [activo(id, correo)]);
-  await retroceder(b, id, 29);
+  const fila0 = await leerReferido(b, id);
+  const dias = (new Date(fila0.fecha_por_pagar as string).getTime() - new Date(fila0.activo_desde as string).getTime()) / 86_400_000;
+  assert.equal(Math.round(dias), 10, "la fecha estimada para pagar es 10 días después de la activación");
+  await retroceder(b, id, 9);
   assert.equal((await recalcular(b, id)).estado_bono, "en_verificacion");
   await retroceder(b, id, 2);
   const fila = await recalcular(b, id);
@@ -326,4 +334,114 @@ test("límite de intentos para pedir el link de acceso (por IP)", async () => {
   // No afecta el límite del formulario de referidos
   const [{ ok }] = await b.como<{ ok: boolean }>(servidor, `select public.registrar_intento_referido('ABCDEFGH', $1::inet) as ok`, [ip]);
   assert.equal(ok, true);
+});
+
+// ---------------------------------------------------------------------
+// Pagado con riesgo (bono pagado y el referido deja de estar ACTIVE
+// antes de cumplir 30 días desde su activación)
+// ---------------------------------------------------------------------
+async function nuevoAdmin() {
+  const correo = `adm-riesgo-${n}@x.co`;
+  const [{ id }] = await b.sql<{ id: string }>(`insert into auth.users (email) values ($1) returning id`, [correo]);
+  await b.sql(`insert into public.super_admins (user_id) values ($1)`, [id]);
+  return { rol: "authenticated" as const, uid: id, email: correo };
+}
+
+/** Referido activo, con la permanencia de 10 días cumplida y pagado. */
+async function referidoPagado(correo: string, admin: Awaited<ReturnType<typeof nuevoAdmin>>) {
+  const id = await referidoListo(correo);
+  await aplicarCruce(b, [activo(id, correo)]);
+  await retroceder(b, id, 11);
+  assert.equal((await recalcular(b, id)).estado_bono, "por_pagar");
+  await b.como(
+    admin,
+    `select public.registrar_pago($1::uuid, array[$2]::uuid[], current_date, 80000, null, $1::text || '/x.pdf')`,
+    [ref.id, id],
+  );
+  assert.equal((await leerReferido(b, id)).estado_bono, "pagado");
+  return id;
+}
+
+test("pagado con riesgo: deja de estar ACTIVE antes de 30 días → alerta, sigue pagado y no descuenta nada", async () => {
+  const admin = await nuevoAdmin();
+  const correo = `riesgo${n}@correo-prueba.co`;
+  const id = await referidoPagado(correo, admin);
+
+  // Sigue activo: sin alerta
+  await aplicarCruce(b, [activo(id, correo)]);
+  assert.equal((await leerReferido(b, id)).pagado_con_riesgo_en, null);
+
+  await aplicarCruce(b, [{ ...activo(id, correo), activo: false }]);
+  const fila = await leerReferido(b, id);
+  assert.ok(fila.pagado_con_riesgo_en, "debe quedar la alerta");
+  assert.equal(fila.estado_bono, "pagado");
+  assert.equal(Number(fila.bono), 80000);
+  assert.ok(fila.pago_id);
+
+  // Revisarla exige motivo y queda en el historial
+  await assert.rejects(b.como(admin, `select public.revisar_riesgo_pago($1, 'no')`, [id]), /mínimo/);
+  await b.como(admin, `select public.revisar_riesgo_pago($1, 'Se compensa con el próximo bono')`, [id]);
+  assert.ok((await leerReferido(b, id)).riesgo_revisado_en);
+  const [h] = await b.sql<{ motivo: string }>(
+    `select motivo from public.referidos_historial where referido_id = $1 order by created_at desc limit 1`,
+    [id],
+  );
+  assert.equal(h.motivo, "Se compensa con el próximo bono");
+  // No se puede revisar dos veces
+  await assert.rejects(b.como(admin, `select public.revisar_riesgo_pago($1, 'otra vez revisado')`, [id]), /alerta/);
+});
+
+test("pagado con riesgo: después de 30 días desde la activación ya no hay alerta", async () => {
+  const admin = await nuevoAdmin();
+  const correo = `riesgotarde${n}@correo-prueba.co`;
+  const id = await referidoPagado(correo, admin);
+  await retroceder(b, id, 20); // ya van 31 días desde la activación
+  await aplicarCruce(b, [noEsta(id)]);
+  assert.equal((await leerReferido(b, id)).pagado_con_riesgo_en, null);
+});
+
+test("pagado con riesgo: solo el super_admin revisa la alerta", async () => {
+  const admin = await nuevoAdmin();
+  const correo = `riesgoperm${n}@correo-prueba.co`;
+  const id = await referidoPagado(correo, admin);
+  await aplicarCruce(b, [noEsta(id)]);
+  assert.ok((await leerReferido(b, id)).pagado_con_riesgo_en, "si ya no aparece en la hoja también es riesgo");
+  await assert.rejects(
+    b.como({ rol: "authenticated", uid: ref.id }, `select public.revisar_riesgo_pago($1, 'motivo de prueba')`, [id]),
+    /super_admin/,
+  );
+});
+
+// ---------------------------------------------------------------------
+// Correo diario de pagos pendientes
+// ---------------------------------------------------------------------
+test("resumen diario: cada super_admin lo activa o desactiva; el servidor ve a quién enviarlo", async () => {
+  const admin = await nuevoAdmin();
+  const servidor = { rol: "service_role" as const };
+  const lista = async () =>
+    (await b.como<{ correo: string }>(servidor, `select correo from public.destinatarios_resumen_admin()`)).map(
+      (x) => x.correo,
+    );
+  assert.ok((await lista()).includes(admin.email), "por defecto está activado");
+  await b.como(admin, `select public.cambiar_resumen_admin(false)`);
+  assert.ok(!(await lista()).includes(admin.email));
+  await b.como(admin, `select public.cambiar_resumen_admin(true)`);
+  assert.ok((await lista()).includes(admin.email));
+  await assert.rejects(
+    b.como({ rol: "authenticated", uid: ref.id }, `select public.cambiar_resumen_admin(false)`),
+    /super_admin/,
+  );
+});
+
+test("resumen diario: nunca dos envíos el mismo día (las pruebas y los errores no cuentan)", async () => {
+  const servidor = { rol: "service_role" as const };
+  await b.sql(`delete from public.resumenes_admin`);
+  await b.como(servidor, `insert into public.resumenes_admin (estado) values ('error')`);
+  await b.como(servidor, `insert into public.resumenes_admin (estado) values ('enviado')`);
+  await assert.rejects(
+    b.como(servidor, `insert into public.resumenes_admin (estado) values ('enviando')`),
+    /duplicate|unique/i,
+  );
+  await b.como(servidor, `insert into public.resumenes_admin (estado, prueba) values ('enviado', true)`);
+  await b.como(servidor, `insert into public.resumenes_admin (estado, prueba) values ('enviado', true)`);
 });

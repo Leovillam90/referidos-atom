@@ -14,6 +14,7 @@ type Valores = {
   confirmacion_referido_por_correo: boolean;
   dominios_excluidos: string;
   max_registros_por_link_por_hora: number;
+  valor_smmlv: number;
 };
 
 function CampoNumero({
@@ -89,6 +90,15 @@ export function FormularioReglas({ valores }: { valores: Valores }) {
           min={1}
           max={1000}
           error={e.max_registros_por_link_por_hora}
+        />
+        <CampoNumero
+          name="valor_smmlv"
+          etiqueta="Valor del SMMLV (pesos)"
+          ayuda="Salario mínimo del año. El correo diario de pagos avisa qué referentes llegan a 1 SMMLV en el mes (se les piden RUT, cuenta de cobro y PILA)."
+          valor={valores.valor_smmlv}
+          min={100000}
+          max={100000000}
+          error={e.valor_smmlv}
         />
         <fieldset className="grid gap-1.5">
           <legend className="mb-1.5 text-sm font-medium">¿El referido debe confirmar por correo?</legend>

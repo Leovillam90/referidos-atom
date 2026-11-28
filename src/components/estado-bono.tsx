@@ -31,17 +31,21 @@ export function EstadoBonoEtiqueta({
   pago,
   plazo,
   paraReferente = false,
+  riesgo = false,
 }: {
   estado: EstadoBono;
   pago?: { id: string; fecha_pago: string } | null;
   plazo?: DatosPlazo;
   /** En el panel del referente los estados de revisión se muestran como "En revisión" */
   paraReferente?: boolean;
+  /** Solo en /admin: pagado y dejó de estar activo antes de 30 días (alerta sin revisar) */
+  riesgo?: boolean;
 }) {
   if (estado === "pagado") {
     return (
       <div className="grid justify-items-start gap-1">
         <Badge variant="pagado">Pagado ✓</Badge>
+        {riesgo && <span className="text-xs font-bold text-destructive">Con riesgo: revisar</span>}
         {pago && (
           <>
             <span className="text-xs text-muted-foreground">{formatoFecha(`${pago.fecha_pago}T12:00:00`)}</span>
