@@ -45,6 +45,7 @@ export function ConMascota({
   prioridad = false,
   expresion,
   celebrar,
+  saludarAlCargar,
 }: {
   children: React.ReactNode;
   movimiento?: "flotar" | "saltar" | "quieta";
@@ -52,6 +53,8 @@ export function ConMascota({
   prioridad?: boolean;
   expresion?: Expresion;
   celebrar?: boolean;
+  /** Saluda con el brazo al entrar (ej. el formulario del referido). */
+  saludarAlCargar?: boolean;
 }) {
   return (
     <div className="grid w-full max-w-6xl items-center justify-items-center gap-4 lg:grid-cols-[minmax(0,36rem)_minmax(0,1fr)] lg:gap-14">
@@ -63,6 +66,7 @@ export function ConMascota({
           prioridad={prioridad}
           expresion={expresion}
           celebrar={celebrar}
+          saludarAlCargar={saludarAlCargar}
         />
       </div>
       <div className="flex w-full justify-center">{children}</div>
