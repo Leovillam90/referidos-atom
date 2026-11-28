@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 
 export default function PaginaReferido({ params }: PageProps<"/r/[codigo]">) {
   return (
-    <ConMascota prioridad>
+    <ConMascota prioridad saludarAlCargar>
     <Card className="w-full max-w-xl">
       {/* El código llega con la visita, por eso va dentro de Suspense */}
       <Suspense fallback={<Cargando />}>

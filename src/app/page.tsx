@@ -64,6 +64,7 @@ function Hero({ maximo }: { maximo: number | null }) {
         <Mascota
           prioridad
           parallax
+          saludarAlCargar
           sizes="(min-width: 1024px) 512px, (min-width: 640px) 256px, 58vw"
           className="w-full"
         />
