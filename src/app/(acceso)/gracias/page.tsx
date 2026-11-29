@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { CircleCheck, MailCheck, MessageCircle, PlayCircle, UserPlus } from "lucide-react";
+import { CalendarCheck, CircleCheck, MailCheck, PlayCircle, UserPlus } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
 import {
   formatoWhatsApp,
+  LINK_AGENDA_CAPACITACION,
   LINK_DROPI_ATOM,
   LINK_VIDEOS_ACTIVACION,
   linkWhatsApp,
@@ -83,20 +84,28 @@ function Pasos({ plan }: { plan: string | null }) {
         </a>
       </Paso>
 
-      <Paso numero={3} icono={<MessageCircle aria-hidden />} titulo="Solicita tu capacitación">
-        {plan && <p className="text-sm text-muted-foreground">Cuéntanos que te interesa el {plan}.</p>}
+      <Paso numero={3} icono={<CalendarCheck aria-hidden />} titulo="Solicita tu capacitación">
+        <p className="text-sm text-muted-foreground">
+          {plan ? `Te interesa el ${plan}. ` : ""}Agenda tu capacitación en el horario que prefieras o escríbenos por
+          WhatsApp.
+        </p>
         <div className="grid gap-2">
-          {WHATSAPP_CAPACITACION.map((numero) => (
-            <a
-              key={numero}
-              href={linkWhatsApp(numero, plan)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={buttonVariants({ size: "lg", variant: "outline", className: "w-full" })}
-            >
-              WhatsApp {formatoWhatsApp(numero)}
-            </a>
-          ))}
+          <a
+            href={LINK_AGENDA_CAPACITACION}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonVariants({ size: "lg", className: "w-full" })}
+          >
+            Agendar mi capacitación
+          </a>
+          <a
+            href={linkWhatsApp(WHATSAPP_CAPACITACION, plan)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonVariants({ size: "lg", variant: "outline", className: "w-full" })}
+          >
+            WhatsApp {formatoWhatsApp(WHATSAPP_CAPACITACION)}
+          </a>
         </div>
       </Paso>
     </ol>
