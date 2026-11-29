@@ -136,7 +136,7 @@ Una *cuenta de servicio* es un "usuario robot" de Google que la app usa para lee
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | (Opcional) Claves de Cloudflare Turnstile para frenar robots. Sin ellas los formularios funcionan igual |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Datos del correo `notificaciones@atomapp.com.co` que te da tu proveedor de correo. Sin `SMTP_HOST` no se envían correos |
 | `LINK_DROPI_ATOM` | Link de registro en ATOM dentro de Dropi (paso 1 de la página de gracias) |
-| `LINK_VIDEOS_ACTIVACION`, `WHATSAPP_CAPACITACION` | Videos y números de WhatsApp de la página de gracias (ya traen valores) |
+| `LINK_VIDEOS_ACTIVACION`, `LINK_AGENDA_CAPACITACION`, `WHATSAPP_CAPACITACION` | Videos, link para agendar la capacitación y número de WhatsApp (uno solo) de la página de gracias (ya traen valores) |
 | `POLITICA_DATOS_URL` | Link del documento oficial de la política de datos (PDF). El link del formulario lleva ahí. Vacía = página interna `/politica-datos` |
 | `CRON_SECRET` | Una clave larga inventada por ti (ver cómo generarla en `.env.example`). Protege el cruce automático diario y el correo diario de pagos |
 | `RESUMEN_ADMIN_MODO_PRUEBA` | (Opcional) `true` = botón en /admin para enviarte una prueba del correo diario de pagos |

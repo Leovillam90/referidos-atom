@@ -21,6 +21,7 @@ import { CASOS_RECHAZADOS, CASOS_VALIDOS } from "./telefono-casos";
 import type { CodigoPais as CasoPais } from "./telefono";
 import { bloqueActual, bloqueSqlCelular } from "./telefono-sql";
 import { SITIO_PRODUCCION } from "./sitio";
+import { AGENDA_CAPACITACION_POR_DEFECTO, WHATSAPP_CAPACITACION_POR_DEFECTO } from "./config-programa";
 
 export type Estado = "ok" | "error" | "aviso";
 export type Resultado = { estado: Estado; titulo: string; detalle?: string; solucion?: string };
@@ -955,13 +956,50 @@ async function revisarPaginaGracias(): Promise<Grupo> {
     }
   }
 
-  const numeros = (leer("WHATSAPP_CAPACITACION") || "573122521130,573189762642").split(",").map((n) => n.replace(/\D/g, ""));
-  const malos = numeros.filter((n) => !/^57\d{10}$/.test(n));
-  resultados.push(
-    malos.length
-      ? error("WHATSAPP_CAPACITACION tiene números con formato incorrecto", "Escríbelos con indicativo, sin + ni espacios, separados por coma: 573001234567,573009876543")
-      : ok(`${numeros.length} número(s) de WhatsApp para la capacitación`),
-  );
+  // Paso 3: agenda de la capacitación (Google Calendar) y WhatsApp
+  const agendaEnv = leer("LINK_AGENDA_CAPACITACION");
+  const agenda = agendaEnv || AGENDA_CAPACITACION_POR_DEFECTO;
+  const origenAgenda = agendaEnv ? "" : " (se está usando el valor por defecto)";
+  if (!esUrl(agenda, true))
+    resultados.push(
+      error(
+        "LINK_AGENDA_CAPACITACION no es un link https válido",
+        `Pega el link de la página de citas de Google Calendar. Mientras tanto se usa ${AGENDA_CAPACITACION_POR_DEFECTO}`,
+      ),
+    );
+  else {
+    try {
+      const r = await responde(agenda);
+      resultados.push(
+        r.ok
+          ? ok(`LINK_AGENDA_CAPACITACION abre${origenAgenda}`, agenda)
+          : error(`LINK_AGENDA_CAPACITACION no abre (código ${r.codigo})${origenAgenda}`, "Revisa el link de la página de citas."),
+      );
+    } catch (e) {
+      resultados.push(aviso("No se pudo abrir LINK_AGENDA_CAPACITACION para comprobarlo", "Ábrelo en el navegador para confirmar que funciona.", mensaje(e)));
+    }
+  }
+
+  const whatsappEnv = leer("WHATSAPP_CAPACITACION");
+  const whatsapp = (whatsappEnv || WHATSAPP_CAPACITACION_POR_DEFECTO).replace(/[\s+]/g, "");
+  if (whatsapp.includes(","))
+    resultados.push(
+      error(
+        "WHATSAPP_CAPACITACION tiene varios números: ahora es UN solo número",
+        `Déjala con un número (ej. ${WHATSAPP_CAPACITACION_POR_DEFECTO}). Mientras tanto la página usa ${WHATSAPP_CAPACITACION_POR_DEFECTO}.`,
+      ),
+    );
+  else if (!/^57\d{10}$/.test(whatsapp))
+    resultados.push(
+      error(
+        "WHATSAPP_CAPACITACION tiene formato incorrecto",
+        `Escríbelo con indicativo, sin + ni espacios (ej. ${WHATSAPP_CAPACITACION_POR_DEFECTO}). Mientras tanto la página usa ${WHATSAPP_CAPACITACION_POR_DEFECTO}.`,
+      ),
+    );
+  else
+    resultados.push(
+      ok(`WhatsApp de la capacitación: +${whatsapp}${whatsappEnv ? "" : " (se está usando el valor por defecto)"}`),
+    );
 
   return { titulo: "Página de gracias y política de datos", resultados };
 }

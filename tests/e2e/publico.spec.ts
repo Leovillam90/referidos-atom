@@ -23,6 +23,18 @@ test.describe("páginas públicas", () => {
     });
   }
 
+  test("/gracias paso 3: agendar la capacitación y un solo WhatsApp", async ({ page }) => {
+    await page.goto("/gracias");
+    const agendar = page.getByRole("link", { name: "Agendar mi capacitación" });
+    await expect(agendar).toHaveAttribute("href", "https://calendar.app.google/MXbqdVFop2Dm8DUe6");
+    await expect(agendar).toHaveAttribute("target", "_blank");
+    // En las pruebas WHATSAPP_CAPACITACION=573104827756 (scripts/servidor-e2e.ts)
+    const whatsapp = page.getByRole("link", { name: /^WhatsApp \+57/ });
+    await expect(whatsapp).toHaveCount(1);
+    await expect(whatsapp).toHaveAttribute("href", /^https:\/\/wa\.me\/573104827756\?text=/);
+    expect(await page.content()).not.toContain("3122521130");
+  });
+
   test("página que no existe → 404 en español", async ({ page }) => {
     const r = await page.goto("/esta-pagina-no-existe");
     expect(r?.status()).toBe(404);
