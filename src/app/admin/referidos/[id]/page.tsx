@@ -89,6 +89,16 @@ async function Contenido({ id }: { id: string }) {
               y es válido, haz una excepción manual con el motivo.
             </p>
           )}
+          {r.revision === "revision_manual" && (
+            <p>
+              <span className="font-bold">Revisión manual:</span> el módulo de activaciones no pudo decidir solo (por
+              ejemplo, se activó el mismo día en que se registró y no se indicó la hora). Ábrelo desde{" "}
+              <Link href="/admin/activaciones?resultado=revision_manual" className="underline">
+                Activaciones
+              </Link>{" "}
+              y corrige la fecha u hora, o haz una excepción manual con el motivo.
+            </p>
+          )}
           {r.revision === "afiliado_duplicado" && (
             <p>
               <span className="font-bold">Afiliado ya bonificado:</span> esa misma fila de la hoja de afiliados ya generó

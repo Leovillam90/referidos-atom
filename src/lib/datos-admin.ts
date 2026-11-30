@@ -39,7 +39,7 @@ export type ReferidoAdmin = {
   fecha_por_pagar: string | null;
   por_pagar_desde: string | null;
   es_referente: boolean;
-  revision: "posible_auto_referido" | "afiliado_duplicado" | null;
+  revision: "posible_auto_referido" | "afiliado_duplicado" | "revision_manual" | null;
   /** Pagado y dejó de estar ACTIVE antes de 30 días desde la activación (alerta, no descuenta nada) */
   pagado_con_riesgo_en: string | null;
   riesgo_revisado_en: string | null;

@@ -30,6 +30,7 @@ import { traerPlanes } from "@/lib/planes";
 import { formatoTelefono } from "@/lib/telefono";
 import { cn } from "@/lib/utils";
 import { BotonCruce } from "./boton-cruce";
+import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import { SaludSistema } from "./salud-sistema";
 import { ResumenDiario } from "./resumen-diario";
 import { TablaReferidos } from "./tabla-referidos";
@@ -154,7 +155,13 @@ async function Contenido({
             y no generan bono hasta que los revises. Ábrelos y resuélvelos con una excepción manual (con motivo).
           </p>
           <Link
-            href={`/admin?vista=referidos&estado=${autoReferidos > 0 ? "posible_auto_referido" : "afiliado_duplicado"}`}
+            href={`/admin?vista=referidos&estado=${
+              autoReferidos > 0
+                ? "posible_auto_referido"
+                : todos.some((r) => r.estado_bono === "revision_manual")
+                  ? "revision_manual"
+                  : "afiliado_duplicado"
+            }`}
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
             Revisarlos
@@ -232,6 +239,7 @@ async function Contenido({
         </Card>
       )}
 
+      {HOJA_ACTIVA ? (
       <Card>
         <CardHeader>
           <CardTitle>Cruce con la hoja de afiliados</CardTitle>
@@ -243,10 +251,26 @@ async function Contenido({
             {ultimoCruce && <> Último cruce: {formatoFecha(ultimoCruce)}.</>}
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="grid gap-2">
           <BotonCruce />
+          <p className="text-xs text-muted-foreground">
+            Migración: los referidos que ya tienen una activación en{" "}
+            <Link href="/admin/activaciones" className="underline">Activaciones</Link> no los toca la hoja (prima el módulo).
+          </p>
         </CardContent>
       </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Activaciones</CardTitle>
+            <CardDescription>
+              La fuente de clientes y activaciones es el módulo de{" "}
+              <Link href="/admin/activaciones" className="underline">Activaciones</Link> (la hoja de afiliados está
+              desactivada). El cron diario sigue revisando vencimientos y permanencias.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      )}
 
       <Card>
         <CardHeader className="gap-4">

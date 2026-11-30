@@ -97,7 +97,13 @@ export async function GET(request: NextRequest) {
         formatoFechaHoraIso(r.autorizado_en), r.version_politica,
         formatoFechaHoraIso(r.confirmado_en), formatoFechaHoraIso(r.vence_en), formatoFechaHoraIso(r.vencido_en),
         r.cliente_previo ? "Sí" : "No", formatoFechaHoraIso(r.fecha_activacion),
-        r.fecha_activacion_origen === "hoja" ? "Hoja" : r.fecha_activacion_origen === "cruce" ? "Detectada por el cruce" : "",
+        r.fecha_activacion_origen === "hoja"
+          ? "Hoja"
+          : r.fecha_activacion_origen === "cruce"
+            ? "Detectada por el cruce"
+            : r.fecha_activacion_origen === "modulo"
+              ? "Módulo de activaciones"
+              : "",
         formatoFechaHoraIso(r.bono_fijado_en), formatoFechaHoraIso(r.por_pagar_desde ?? r.fecha_por_pagar),
         formatoFechaHoraIso(r.pagado_con_riesgo_en), formatoFechaHoraIso(r.riesgo_revisado_en),
       ]),

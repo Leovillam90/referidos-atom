@@ -29,7 +29,22 @@ export type BonoPendiente = {
   porPagarDesde: string;
 };
 
+/** Módulo de activaciones (solo cifras, sin datos personales). */
+export type ActividadActivaciones = {
+  /** Registros creados ayer (manual o masivo) */
+  cargadosAyer: number;
+  /** Lotes subidos ayer, con su estado */
+  lotesAyer: { archivo: string; estado: string; filas: number; guardadas: number }[];
+  /** Lotes esperando la aprobación de un segundo super_admin */
+  pendientesAprobacion: number;
+  /** Activaciones en revisión manual (y posibles auto-referidos) */
+  revisionManual: number;
+};
+
+export const SIN_ACTIVIDAD: ActividadActivaciones = { cargadosAyer: 0, lotesAyer: [], pendientesAprobacion: 0, revisionManual: 0 };
+
 export type EntradaResumen = {
+  activaciones?: ActividadActivaciones;
   bonos: BonoPendiente[];
   /** Pagos ya hechos este mes por referente (para el tope de 1 SMMLV) */
   pagadoEsteMes: Record<string, number>;
@@ -72,6 +87,7 @@ export type Resumen = {
   alertas: EntradaResumen["alertas"];
   totalAlertas: number;
   smmlv: number;
+  activaciones: ActividadActivaciones;
 };
 
 /** "Juan Carlos Pérez" → "Juan P." · "ana" → "Ana" · vacío → "Sin nombre" */
@@ -137,12 +153,18 @@ export function armarResumen(e: EntradaResumen, ahora = new Date()): Resumen {
     alertas: e.alertas,
     totalAlertas,
     smmlv: e.smmlv,
+    activaciones: e.activaciones ?? SIN_ACTIVIDAD,
   };
+}
+
+/** ¿Hubo movimiento en el módulo de activaciones o hay algo por resolver ahí? */
+export function hayActividadActivaciones(a: ActividadActivaciones) {
+  return a.cargadosAyer > 0 || a.lotesAyer.length > 0 || a.pendientesAprobacion > 0 || a.revisionManual > 0;
 }
 
 /** ¿Hay algo que avisar? (si no, el correo no se envía) */
 export function hayPendientes(r: Resumen) {
-  return r.bonos > 0 || r.totalAlertas > 0;
+  return r.bonos > 0 || r.totalAlertas > 0 || hayActividadActivaciones(r.activaciones);
 }
 
 /** Cifras para el registro de envíos (sin nombres ni datos personales). */
@@ -156,6 +178,12 @@ export function cifrasResumen(r: Resumen) {
     referentesSinWallet: r.referentes.filter((f) => !f.wallet).length,
     alertas: r.alertas,
     smmlv: r.smmlv,
+    activaciones: {
+      cargadosAyer: r.activaciones.cargadosAyer,
+      lotesAyer: r.activaciones.lotesAyer.length,
+      pendientesAprobacion: r.activaciones.pendientesAprobacion,
+      revisionManual: r.activaciones.revisionManual,
+    },
   };
 }
 
@@ -253,6 +281,32 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
     a.sinCruce7Dias &&
       `<li><strong>${plural(a.sinCruce7Dias, "referido", "referidos")}</strong> sin cruce con la hoja después de 7 días de registrarse.</li>`,
   ].filter(Boolean);
+  // ----- e) Activaciones (módulo): cargas de ayer y pendientes
+  const act = r.activaciones;
+  const ESTADO_LOTE: Record<string, string> = {
+    completo: "completo", parcial: "parcial", fallido: "fallido", procesando: "procesando (a medias)",
+    validado: "validado, sin confirmar", aprobado: "aprobado, sin confirmar", pendiente_aprobacion: "pendiente de segunda aprobación",
+    rechazado: "rechazado", descartado: "descartado", revertido: "revertido", validando: "validando",
+  };
+  const lineasActivaciones = [
+    `<li><strong>${plural(act.cargadosAyer, "registro cargado", "registros cargados")}</strong> ayer.</li>`,
+    ...act.lotesAyer.map(
+      (l) =>
+        `<li>Lote «${escapar(l.archivo)}»: ${ESTADO_LOTE[l.estado] ?? escapar(l.estado)} · ${plural(l.filas, "fila", "filas")}` +
+        (l.guardadas ? `, ${l.guardadas} guardadas` : "") + `.</li>`,
+    ),
+    act.pendientesAprobacion &&
+      `<li><strong>${plural(act.pendientesAprobacion, "lote espera", "lotes esperan")}</strong> la aprobación de un segundo super_admin.</li>`,
+    act.revisionManual &&
+      `<li><strong>${plural(act.revisionManual, "caso", "casos")} en revisión manual</strong> (no generan bono hasta revisarlos).</li>`,
+  ].filter(Boolean);
+  const activaciones = hayActividadActivaciones(act)
+    ? `<h2 ${H2}>Activaciones</h2><ul style="margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#1d2935">${lineasActivaciones
+        .map((l) => String(l).replace("<li>", `<li style="margin:0 0 6px">`))
+        .join("")}</ul>` +
+      `<p ${P}><a href="${admin}/activaciones" style="color:#1d2935">Ir a Activaciones</a></p>`
+    : "";
+
   const alertas = lineasAlerta.length
     ? `<h2 ${H2}>Alertas</h2><ul style="margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#1d2935">${lineasAlerta
         .map((l) => String(l).replace("<li>", `<li style="margin:0 0 6px">`))
@@ -267,7 +321,7 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
       resumen,
     ],
     { texto: "Ir a pagos pendientes", url },
-    urgentes + porReferente + alertas,
+    urgentes + porReferente + alertas + activaciones,
     "Recibes este resumen porque eres super_admin del programa de referidos de ATOM. Puedes desactivarlo en /admin.",
   );
 
@@ -297,6 +351,9 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
         ]
       : []),
     ...(lineasAlerta.length ? ["", "ALERTAS:", ...lineasAlerta.map((l) => `- ${String(l).replace(/<[^>]+>/g, "")}`)] : []),
+    ...(activaciones
+      ? ["", "ACTIVACIONES:", ...lineasActivaciones.map((l) => `- ${String(l).replace(/<[^>]+>/g, "").replace(/&[a-z#0-9]+;/g, "")}`)]
+      : []),
     "",
     `Ir a pagos pendientes: ${url}`,
   ].join("\n");

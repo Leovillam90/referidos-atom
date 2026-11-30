@@ -12,7 +12,9 @@ export type DatosPlazo = {
 /** Texto corto con el plazo o la fecha que importa en cada estado. */
 export function detalleEstado(estado: EstadoBono, d: DatosPlazo): string | null {
   if (estado === "pendiente_confirmacion") return "Esperando que confirme por correo";
-  if (estado === "posible_auto_referido" || estado === "afiliado_duplicado") return "No genera bono hasta que ATOM lo revise";
+  if (estado === "posible_auto_referido" || estado === "afiliado_duplicado" || estado === "revision_manual") {
+    return "No genera bono hasta que ATOM lo revise";
+  }
   if (estado === "estimado") {
     if (d.bono_fijado_en) return "Dejó de estar activo en ATOM";
     const dias = diasHasta(d.vence_en);

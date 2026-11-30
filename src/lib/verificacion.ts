@@ -22,6 +22,7 @@ import type { CodigoPais as CasoPais } from "./telefono";
 import { bloqueActual, bloqueSqlCelular } from "./telefono-sql";
 import { SITIO_PRODUCCION } from "./sitio";
 import { AGENDA_CAPACITACION_POR_DEFECTO, WHATSAPP_CAPACITACION_POR_DEFECTO } from "./config-programa";
+import { HOJA_ACTIVA } from "./fuente-activaciones";
 
 export type Estado = "ok" | "error" | "aviso";
 export type Resultado = { estado: Estado; titulo: string; detalle?: string; solucion?: string };
@@ -32,7 +33,14 @@ const VIDEOS_POR_DEFECTO = "https://www.youtube.com/playlist?list=PLJxe4Q_nt4qE"
 const PLANES_ESPERADOS = ["escala", "experto", "control"];
 const DONDE_VERCEL = "En Vercel: Settings → Environment Variables (y luego Redeploy).";
 
-type Variable = { nombre: string; para: string; donde: string; formato?: (v: string) => string | null };
+type Variable = {
+  nombre: string;
+  para: string;
+  donde: string;
+  formato?: (v: string) => string | null;
+  /** Solo se exige mientras la Google Sheet esté activa (ver fuente-activaciones.ts) */
+  hoja?: true;
+};
 
 const VARIABLES: Variable[] = [
   {
@@ -66,12 +74,14 @@ const VARIABLES: Variable[] = [
   },
   {
     nombre: "GOOGLE_SERVICE_ACCOUNT_EMAIL",
+    hoja: true,
     para: "leer la Google Sheet",
     donde: "Campo client_email del archivo JSON de la cuenta de servicio.",
     formato: (v) => (v.endsWith(".iam.gserviceaccount.com") ? null : "debe terminar en .iam.gserviceaccount.com"),
   },
   {
     nombre: "GOOGLE_PRIVATE_KEY",
+    hoja: true,
     para: "leer la Google Sheet",
     donde: "Campo private_key del JSON, entre comillas y con los \\n.",
     formato: (v) =>
@@ -79,16 +89,18 @@ const VARIABLES: Variable[] = [
   },
   {
     nombre: "GOOGLE_SHEET_ID",
+    hoja: true,
     para: "saber qué hoja leer",
     donde: "En la URL de la hoja, lo que va entre /d/ y /edit.",
     formato: (v) => (/^[A-Za-z0-9_-]{20,}$/.test(v) ? null : "no parece un ID de Google Sheet"),
   },
-  { nombre: "GOOGLE_SHEET_RANGE", para: "pestaña de afiliados", donde: "Nombre de la pestaña, ej. Afiliados." },
-  { nombre: "SHEET_COL_CORREO", para: "columna de correo", donde: "Título exacto de la columna en la hoja." },
-  { nombre: "SHEET_COL_TELEFONO", para: "columna de teléfono", donde: "Título exacto de la columna en la hoja." },
-  { nombre: "SHEET_COL_PLAN", para: "columna de plan", donde: "Título exacto de la columna en la hoja." },
+  { nombre: "GOOGLE_SHEET_RANGE", hoja: true, para: "pestaña de afiliados", donde: "Nombre de la pestaña, ej. Afiliados." },
+  { nombre: "SHEET_COL_CORREO", hoja: true, para: "columna de correo", donde: "Título exacto de la columna en la hoja." },
+  { nombre: "SHEET_COL_TELEFONO", hoja: true, para: "columna de teléfono", donde: "Título exacto de la columna en la hoja." },
+  { nombre: "SHEET_COL_PLAN", hoja: true, para: "columna de plan", donde: "Título exacto de la columna en la hoja." },
   {
     nombre: "SHEET_COL_ESTADO",
+    hoja: true,
     para: "saber si el afiliado está activo",
     donde: "Título exacto de la columna de estado en la hoja, ej. ESTADO MANUAL.",
   },
@@ -215,7 +227,9 @@ function normalizarTitulo(t: unknown) {
 // 1. Variables de entorno
 // ---------------------------------------------------------------------
 function revisarVariables(): Grupo {
-  const resultados: Resultado[] = VARIABLES.map((v) => {
+  // Con la hoja desactivada (el módulo de activaciones es la única fuente)
+  // ya no se piden las variables GOOGLE_* ni SHEET_*
+  const resultados: Resultado[] = VARIABLES.filter((v) => HOJA_ACTIVA || !v.hoja).map((v) => {
     const valor = leer(v.nombre);
     if (!valor) {
       return error(`${v.nombre} falta`, `Agrégala en .env.local. ${v.donde} ${DONDE_VERCEL}`, `Sirve para: ${v.para}.`);
@@ -330,6 +344,9 @@ type Diagnostico = {
   disparadores: { nombre: string; existe: boolean }[];
   bucket: { publico: boolean; limite: number | null; tipos: string[] | null } | null;
   politica_storage: boolean;
+  bucket_activaciones?: { publico: boolean; limite: number | null; tipos: string[] | null } | null;
+  politica_storage_activaciones?: boolean;
+  bitacora_protegida?: boolean;
   super_admins: number;
 };
 
@@ -405,6 +422,29 @@ async function revisarBaseDeDatos(admin: SupabaseClient | null): Promise<{ grupo
       d.politica_storage
         ? ok("Regla de seguridad de los soportes: cada referente solo ve los suyos")
         : error("Falta la regla de seguridad de los soportes en Storage", SCHEMA),
+    );
+
+    // Módulo de activaciones: archivos de carga masiva y bitácora
+    const b = d.bucket_activaciones;
+    if (!b) bd.push(error("Bucket de cargas de activaciones (activaciones-cargas): no existe", SCHEMA));
+    else if (b.publico) bd.push(error("Bucket de cargas de activaciones: es PÚBLICO (cualquiera podría ver los archivos)", SCHEMA));
+    else {
+      const mb = b.limite ? Math.round(b.limite / 1024 / 1024) : null;
+      bd.push(
+        mb === 10
+          ? ok("Bucket de cargas de activaciones: privado, máximo 10 MB", `Tipos permitidos: ${(b.tipos ?? []).join(", ")}`)
+          : aviso(`Bucket de cargas de activaciones: privado, pero el límite es ${mb ?? "ilimitado"} MB`, SCHEMA),
+      );
+    }
+    bd.push(
+      d.politica_storage_activaciones
+        ? ok("Regla de seguridad de las cargas de activaciones: solo el super_admin las ve")
+        : error("Falta la regla de seguridad de las cargas de activaciones en Storage", SCHEMA),
+    );
+    bd.push(
+      d.bitacora_protegida
+        ? ok("Bitácora de activaciones: solo inserción (nadie la puede editar ni borrar)")
+        : error("La bitácora de activaciones NO está protegida contra cambios", SCHEMA),
     );
 
   }
@@ -1241,7 +1281,12 @@ export async function verificarConfiguracion(): Promise<Grupo[]> {
     revisarPaginaGracias(),
     revisarTurnstile(),
   ]);
-  const hoja = await revisarHoja(planes);
+  const hoja: Grupo = HOJA_ACTIVA
+    ? await revisarHoja(planes)
+    : {
+        titulo: "Google Sheet de afiliados",
+        resultados: [ok("Desactivada: la fuente de activaciones es /admin/activaciones (no se piden sus variables)")],
+      };
   const resumenAdmin = await revisarResumenAdmin(admin);
   return [variables, supabase, ...bd, celular, hoja, correo, gracias, turnstile, sitio, revisarCron(), resumenAdmin];
 }

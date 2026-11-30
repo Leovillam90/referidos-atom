@@ -233,7 +233,8 @@ El plan de la hoja se reconoce sin importar mayúsculas, tildes ni la palabra "P
 | **Por pagar** | Cumplió la permanencia. Hay que pagarle al referente |
 | **Pagado** | El super_admin registró el pago. Si el referido deja de estar activo antes de 30 días desde su activación, queda la alerta **pagado con riesgo** (ver [Permanencia](#reglas-del-programa)) |
 | **Vencido** | Pasó el plazo sin activarse. Bono 0 y la persona queda libre |
-| **Ya era cliente** | Ya estaba en la hoja de afiliados al registrarse. Bono 0 |
+| **Ya era cliente** | Ya era cliente al registrarse (en la hoja de afiliados o en el módulo de [Activaciones](#activaciones-adminactivaciones-la-fuente-de-clientes)). Bono 0 |
+| **Revisión manual** | El módulo de Activaciones no pudo decidir solo (ej. se activó el mismo día sin hora). Bono 0 hasta revisarlo. El referente lo ve como "En revisión" |
 | **No aplica** | El referente está suspendido, o el super_admin lo anuló |
 
 ### Reglas del programa
@@ -308,6 +309,73 @@ Todas las reglas se validan en la base de datos (funciones y disparadores de `su
 
 Los referidos pagados no se pueden editar.
 
+### Activaciones (`/admin/activaciones`): la fuente de clientes
+
+El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y cuándo se activó. **Reemplaza a la Google Sheet**: cuando se carga un cliente, el sistema busca si alguien lo refirió (por correo, celular o cuenta Dropi, con la regla de "la misma persona") y aplica las reglas del bono. La lógica del bono es **la misma** de siempre: el módulo solo le entrega los datos que antes salían de la hoja.
+
+**Dos tipos de registro**
+
+| Tipo | Cuándo se usa | Qué pasa con los referidos que coinciden |
+|---|---|---|
+| **Cliente previo** | Ya era cliente de ATOM antes del programa. Fecha opcional | Quedan como **ya era cliente**, bono $0. Si alguien lo refiere **después**, también queda así |
+| **Activación nueva** | Se activó y pagó desde ahora. Fecha obligatoria | Se aplican las reglas de abajo |
+
+**Reglas al guardar una activación nueva** (fecha y hora en hora Colombia)
+
+| Caso | Resultado |
+|---|---|
+| Se activó **después** de registrarse como referido | Bono normal: **en verificación** y a los 10 días **por pagar** |
+| Se activó **antes** de registrarse | **Ya era cliente**, bono $0 |
+| El **mismo día**, sin hora | **Revisión manual** (bono $0 hasta revisarlo: agrega la hora o decide) |
+| El mismo día, con hora | Se compara con la hora exacta del registro |
+| Se activó cuando el registro ya había **vencido** (más de 30 días) | **Vencido**, bono $0 |
+| Hay **más de un** referido que podría ser esta persona | **Revisión manual**: en el registro eliges el correcto |
+| **Nadie** lo refirió | **Activación sin referido** (no es un error: el cliente no vino por el programa) |
+| Los datos del cliente coinciden con los del **referente** | Alerta de **posible auto-referido**, bono $0 hasta revisarlo |
+| El bono de ese referido **ya estaba pagado** | Se asocia, pero no se toca |
+
+- **Correos**: cargar una activación **nunca** envía correos. El referente recibe un correo solo cuando su bono pasa a **por pagar** (lo envía el cron diario, una vez por bono).
+- **Estados del cliente**: activo, inactivo, cancelado, reembolsado y anulado. Si un cliente queda *inactivo* antes de cumplir la permanencia, el bono vuelve a *estimado* (igual que con la hoja).
+- **Reembolso o cancelación** (Términos 7.1 d), contando desde la fecha de activación:
+
+  | Cuándo | Bono sin pagar | Bono ya pagado |
+  |---|---|---|
+  | Dentro de los 30 días | Pasa a **no aplica**, bono $0 (queda en la bitácora; reactivar no lo revive) | No se toca: alerta **pagado con riesgo** y nota de ajuste |
+  | Después de 30 días | No cambia | No cambia (queda la nota de ajuste) |
+- **Reactivación**: cambiar un cliente inactivo o cancelado a *activo*, con justificación. **Nunca genera un bono nuevo** (bono único, Términos 6 y 7.3): si ya tenía bono, retoma el mismo; si no, no se genera ninguno.
+- **Nunca se borra nada**: un registro equivocado se marca como **anulado** (con justificación) y lo que había cambiado en el referido vuelve a como estaba.
+
+**Carga manual** (`/admin/activaciones/nueva`): llena los datos o busca un referido pendiente para llenarlos. Antes de guardar presiona **Ver vista previa**: dice qué pasará, por ejemplo *"El referido Ana P. quedará en verificación con bono $80.000 para el referente Juan P."*. Si esa persona ya tiene un registro, te avisa y no crea otro.
+
+**Carga masiva** (`/admin/activaciones/cargar`)
+
+1. Descarga la **plantilla de Excel** (columnas, un ejemplo y las instrucciones). La misma plantilla sirve para los dos tipos de lote; los títulos pueden ir en mayúsculas, con o sin tildes. Si falta una columna obligatoria, el sistema te dice cuál y qué títulos encontró.
+2. Elige el **tipo de lote** (*Clientes previos* o *Activaciones nuevas*) y sube un `.xlsx`, un `.csv` o un `.zip` con varios (máximo 20). El archivo va **directo a un almacenamiento privado** (no pasa por Vercel).
+3. **Vista previa**: resumen (válidas, con error, duplicadas, bonos que se generarán, ya clientes, revisión manual, sin referido) y cada fila con la **fecha en palabras** ("5 de noviembre de 2026"), el referido y el referente. Las filas con error dicen el motivo y se pueden **descargar en Excel**.
+4. **Confirmar**: se guardan solo las filas válidas, por partes (con progreso). Estado final: **completo**, **parcial** (algunas fallaron al guardar) o **fallido**. Si se cierra la página, se puede continuar sin duplicar.
+5. Si el lote genera **más de 20 bonos o más de $1.000.000**, debe aprobarlo **otro super_admin** antes de confirmarlo.
+6. **Revertir**: un lote completo se puede revertir (con justificación) si ningún bono que generó se ha pagado.
+
+- **Sin duplicados**: volver a subir el mismo archivo o la misma persona (correo/celular + fecha + plan) no crea otro registro; se marca *duplicada*. Si el archivo es idéntico a uno anterior, te avisa.
+- **Fechas**: `DD/MM/AAAA`, `AAAA-MM-DD` o una fecha de Excel. La hora es opcional (`14:30` o `2:30 pm`).
+- **Límites**: 10 MB por archivo, 5.000 filas por carga, 50 MB descomprimido en un `.zip`. No se aceptan archivos con macros (`.xlsm`).
+
+**Edición** (en cada registro): plan, fecha, hora, estado y el referido asociado. La **justificación es obligatoria** (mínimo 15 caracteres) y antes de guardar ves **cómo cambia el bono**. Si el bono ya estaba **pagado**, no se modifica: queda una **nota de ajuste** para el siguiente pago (aparece en la página del referente, donde se marca como resuelta).
+
+**Bitácora** (`/admin/activaciones/bitacora`): todo lo que pasa (creaciones, lotes, segunda aprobación, confirmaciones, reversiones, ediciones, reactivaciones, anulaciones y cambios automáticos de las reglas) con fecha y hora, usuario, valores antes y después, justificación, IP y navegador. Tiene filtros y **exportación a Excel**, y cada registro muestra su historial completo. **Nadie puede editarla ni borrarla, ni siquiera un super_admin**: lo impide la base de datos.
+
+**Resumen diario de las 9 a. m.**: incluye los registros cargados ayer, los lotes de ayer con su estado, los lotes esperando segunda aprobación y los casos en revisión manual.
+
+#### Migración desde la Google Sheet
+
+Mientras se cargan los clientes previos y las activaciones actuales, **la hoja y el módulo conviven** y **prima el módulo**: el cruce diario con la hoja sigue funcionando, pero ya no toca a los referidos que tienen una activación en el módulo.
+
+Cuando todo esté cargado, se cambia `HOJA_ACTIVA` a `false` en [src/lib/fuente-activaciones.ts](src/lib/fuente-activaciones.ts) y se publica:
+
+- El cron y el botón **Actualizar cruce** dejan de leer la hoja (el código se conserva por si hay que volver atrás).
+- El cron diario sigue revisando vencimientos y permanencias.
+- `npm run verificar` deja de pedir las variables `GOOGLE_*` y `SHEET_*` (después se pueden borrar de Vercel).
+
 ### Cómo funciona el cruce con la hoja
 
 Cada referido se busca en la Google Sheet de afiliados, primero por **correo** y, si no aparece, por **celular** (en el formato estándar; los `TELEFONO` inválidos de la hoja se ignoran y se cuentan), con la regla de "la misma persona". Se guarda si aparece en la hoja, si está activo (`ESTADO MANUAL` = `ACTIVE`), el plan y la fecha de activación. Con eso la base de datos aplica las [reglas del programa](#reglas-del-programa): ya cliente, vigencia, permanencia y bono fijo.
@@ -326,6 +394,7 @@ Se envían desde `notificaciones@atomapp.com.co` usando las variables `SMTP_*`:
 
 - Cuando un referido se registra con su link (o cuando confirma, si la confirmación está activa): nombre, plan de interés, bono estimado y el plazo para activarse. Si ya era cliente, se lo dice.
 - Al referido, si la confirmación por correo está activa: link para confirmar quién lo invitó.
+- Cuando el bono de un referido pasa a **por pagar** (una sola vez por bono, lo envía el cron diario). Cargar una activación nunca envía correos.
 - Cuando se registra un pago: valor, fecha y botón para ver el soporte en su panel.
 
 ### Correo diario de pagos pendientes (super_admin)
@@ -383,7 +452,7 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 
 | Comando | Qué prueba | Qué necesita |
 |---|---|---|
-| `npm test` | Normalización de celular (todos los países y números falsos), correo (Gmail con puntos y "+") y cuenta Dropi; identidad cruzada; utilidades de seguridad. **Y `supabase/schema.sql` completo** en una base PostgreSQL en memoria (PGlite): estados del bono, vigencia, permanencia, ya cliente, vencido, bono único, auto-referidos, duplicados, celulares falsos, suspensión, pagos, pagado con riesgo, correo diario de pagos (contenido, privacidad, días hábiles y festivos, un envío por día), Row Level Security y permisos. | Nada (ni internet ni Docker). Tarda ~1 minuto. |
+| `npm test` | Normalización de celular (todos los países y números falsos), correo (Gmail con puntos y "+") y cuenta Dropi; identidad cruzada; utilidades de seguridad. **Y `supabase/schema.sql` completo** en una base PostgreSQL en memoria (PGlite): estados del bono, vigencia, permanencia, ya cliente, vencido, bono único, auto-referidos, duplicados, celulares falsos, suspensión, pagos, pagado con riesgo, correo diario de pagos (contenido, privacidad, días hábiles y festivos, un envío por día), Row Level Security y permisos. **Activaciones** (`bd-activaciones`, `activaciones-archivo`): reglas de fecha (antes, después, mismo día con y sin hora, vencido), clientes previos, reactivación sin bono nuevo, duplicados, carga de Excel, CSV y ZIP, archivos con errores, macros y zip bomb, segunda aprobación, reversión de lote, edición sin justificación (falla) e intento de editar la bitácora (falla). | Nada (ni internet ni Docker). Tarda ~1 minuto. |
 | `npm run test:e2e` | Navegador real (Chrome) en PC y celular: páginas públicas, accesos negados, cabeceras de seguridad, validaciones del registro, tamaños de pantalla (360 a 1920 px), teclado y "reducir movimiento". | Google Chrome instalado. Compila la app aparte (`.next-e2e`) con variables de prueba: **ignora `.env.local`**. |
 | `npm run test:e2e` con `.env.e2e` | Además, los flujos completos: registro de referente y referido, auto-referidos, duplicados, cruce simulado, panel, acceso negado a `/admin`, suspensión. | Una base de **pruebas**: copia `.env.e2e.example` como `.env.e2e` y sigue sus pasos (Supabase local con Docker, o un segundo proyecto de Supabase). |
 
@@ -445,6 +514,8 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - Un referente suspendido no puede ver sus referidos, pagos ni soportes (lo impide la base de datos, no solo la página).
 - Las reglas del programa (duplicados, auto-referidos, vigencia, límites por hora, dominios excluidos) se validan en la base de datos, además de en el servidor.
 - Las tablas nuevas (`reglas_programa`, `reglas_historial`, `referentes_historial`, `registros_intentos`) tienen RLS: solo el super_admin las lee y nadie las cambia desde el navegador. Las IP de `registros_intentos` se borran a los 2 días.
+- **Activaciones**: solo el super_admin las ve (servidor, RLS y Storage); los referentes no ven nada. Los archivos de carga van a un bucket **privado** (`activaciones-cargas`, máx. 10 MB) y se borran a los 90 días. Se revisa el tipo **real** de cada archivo, se rechazan las macros, los `.zip` con carpetas o rutas raras y los "zip bomb" (más de 50 MB descomprimido). Al exportar a Excel, los textos que parecen fórmulas (`=`, `+`, `-`, `@`) se guardan como texto.
+- **Bitácora de activaciones** de solo inserción: ni el super_admin ni el servidor (clave secreta) pueden editarla, borrarla ni vaciarla (permisos + disparadores en la base de datos).
 
 ---
 
@@ -458,4 +529,6 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - [x] **Ajustes** — Rol super_admin, planes y bonos, estados del bono, edición manual con historial, pagos con soporte, página de gracias y correos.
 - [x] **Reglas del programa** — Identidad, no auto-referirse, sin duplicados, vigencia, ya cliente, permanencia, bono fijo, confirmación por correo, anti-abuso, exclusiones, suspensión, términos y excepciones con motivo.
 - [x] **Pagos** — Permanencia de 10 días, alerta *pagado con riesgo* y correo diario de pagos pendientes para los super_admin.
+- [x] **Activaciones** — Fuente única de clientes y activaciones (manual y masiva), segunda aprobación, reversión, edición con justificación y bitácora de solo inserción.
+- [ ] **Migración** — Cargar los clientes previos y las activaciones actuales; luego desactivar la hoja (`HOJA_ACTIVA = false`).
 - [ ] **Fase 6** — Publicación en Vercel con dominio propio.

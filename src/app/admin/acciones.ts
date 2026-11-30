@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { refresh } from "next/cache";
 import { after } from "next/server";
 import { cruceCompleto, cruzarReferidos } from "@/lib/cruce";
+import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import { correoPagoRegistrado, enviarCorreo } from "@/lib/correo";
 import { verificarSuperAdmin } from "@/lib/datos-admin";
 import { tipoRealSoporte } from "@/lib/archivos";
@@ -45,6 +46,9 @@ export type EstadoCruce = { ok: boolean; mensaje?: string };
 export async function actualizarCruce(): Promise<EstadoCruce> {
   const { esSuperAdmin } = await verificarSuperAdmin();
   if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  if (!HOJA_ACTIVA) {
+    return { ok: false, mensaje: "El cruce con la hoja está desactivado: la fuente de activaciones es /admin/activaciones." };
+  }
 
   try {
     const completo = await cruceCompleto("admin");

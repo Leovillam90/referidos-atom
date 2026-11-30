@@ -155,3 +155,26 @@ test("modo prueba: el asunto lo indica", () => {
   assert.equal(asunto, "[PRUEBA] 💰 0 pagos pendientes · $0 · Programa de Referidos ATOM");
   assert.match(html, /Esto es una prueba/);
 });
+
+test("activaciones: registros de ayer, lotes con su estado, por aprobar y revisión manual", () => {
+  const r = armarResumen(
+    entrada({
+      activaciones: {
+        cargadosAyer: 12,
+        lotesAyer: [{ archivo: "noviembre.xlsx", estado: "parcial", filas: 40, guardadas: 38 }],
+        pendientesAprobacion: 1,
+        revisionManual: 3,
+      },
+    }),
+    AHORA,
+  );
+  assert.equal(hayPendientes(r), true, "se envía aunque no haya pagos");
+  const { html, texto } = correoResumenAdmin(r);
+  assert.match(html, /Activaciones/);
+  assert.match(texto, /12 registros cargados ayer/);
+  assert.match(texto, /Lote «noviembre\.xlsx»: parcial · 40 filas, 38 guardadas/);
+  assert.match(texto, /1 lote espera la aprobación de un segundo super_admin/);
+  assert.match(texto, /3 casos en revisión manual/);
+  // Sin actividad, la sección no aparece
+  assert.doesNotMatch(correoResumenAdmin(armarResumen(entrada({ bonos: [bono({})] }), AHORA)).html, /Ir a Activaciones/);
+});

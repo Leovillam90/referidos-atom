@@ -14,7 +14,7 @@ import { cn } from "cn"
  *   en_verificacion → borde rosa, texto #F0A8F7 (8:1)
  *   vencido   → gris con borde punteado (texto 6:1)
  *   ya_cliente → borde verde, texto verde #0DE8C0 (9:1)
- *   posible_auto_referido / afiliado_duplicado → en revisión: borde y texto
+ *   posible_auto_referido / afiliado_duplicado / revision_manual → en revisión: borde y texto
  *     del color de error (mismo contraste que los mensajes de error)
  */
 const badgeVariants = cva(
@@ -42,6 +42,7 @@ const badgeVariants = cva(
         ya_cliente: "border-sea-green/70 bg-transparent text-sea-green",
         posible_auto_referido: "border-destructive bg-destructive/10 text-destructive",
         afiliado_duplicado: "border-dashed border-destructive bg-destructive/10 text-destructive",
+        revision_manual: "border-dotted border-destructive bg-destructive/10 text-destructive",
       },
     },
     defaultVariants: {

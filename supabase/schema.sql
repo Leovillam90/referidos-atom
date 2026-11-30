@@ -56,8 +56,11 @@ exception when duplicate_object then null; end $$;
 --   por_pagar       = cumplió la permanencia: hay que pagarle al referente
 --   pagado          = el super_admin registró el pago
 --   vencido         = pasó el plazo sin activarse (la persona queda libre)
---   ya_cliente      = ya estaba en la hoja de afiliados al registrarse
+--   ya_cliente      = ya estaba en la hoja de afiliados (o en el módulo de
+--                     activaciones) al registrarse
 --   no_aplica       = referente suspendido o anulado por el super_admin
+--   posible_auto_referido / afiliado_duplicado / revision_manual = en
+--                     revisión del super_admin (bono 0 mientras tanto)
 
 -- ---------------------------------------------------------------------
 -- Actualización desde versiones anteriores (si no aplica, no hace nada)
@@ -1014,8 +1017,9 @@ alter table public.referidos
   -- puesta no se quita sola; se resuelve con una "Excepción manual".
   --   posible_auto_referido = su fila de la hoja coincide con el referente
   --   afiliado_duplicado    = esa fila de la hoja ya generó bono con otro referido
-  add column if not exists revision text
-    check (revision is null or revision in ('posible_auto_referido', 'afiliado_duplicado')),
+  --   revision_manual       = el módulo de activaciones no pudo decidir solo
+  --                           (mismo día sin hora, varios registros posibles…)
+  add column if not exists revision text,
   -- País del celular (CO, MX, AR…). El teléfono va en el formato estándar.
   add column if not exists telefono_pais text check (telefono_pais is null or telefono_pais ~ '^[A-Z]{2}$'),
   -- Lo único del contacto que ve el referente en su panel ('an•••@gmail.com')
@@ -1028,13 +1032,36 @@ alter table public.referidos
   add column if not exists pagado_con_riesgo_en timestamptz,
   add column if not exists riesgo_revisado_en   timestamptz;
 
+-- Correo al referente cuando su bono pasa a "por pagar" (una sola vez).
+-- La PRIMERA vez que se agrega la columna, los bonos que ya estaban por
+-- pagar o pagados se marcan como avisados (no se envían correos viejos).
+do $$ begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'referidos' and column_name = 'aviso_por_pagar_en') then
+    alter table public.referidos add column aviso_por_pagar_en timestamptz;
+    alter table public.referidos disable trigger user;
+    update public.referidos set aviso_por_pagar_en = now()
+     where estado_bono in ('por_pagar', 'pagado') or por_pagar_desde is not null;
+    alter table public.referidos enable trigger user;
+  end if;
+end $$;
+
+alter table public.referidos drop constraint if exists referidos_revision_check;
+alter table public.referidos add constraint referidos_revision_check
+  check (revision is null or revision in ('posible_auto_referido', 'afiliado_duplicado', 'revision_manual'));
+
+-- Origen de la fecha de activación: la hoja, el cruce o el módulo de activaciones
+alter table public.referidos drop constraint if exists referidos_fecha_activacion_origen_check;
+alter table public.referidos add constraint referidos_fecha_activacion_origen_check
+  check (fecha_activacion_origen is null or fecha_activacion_origen in ('hoja', 'cruce', 'modulo'));
+
 create index if not exists referidos_riesgo_idx on public.referidos (pagado_con_riesgo_en)
   where pagado_con_riesgo_en is not null and riesgo_revisado_en is null;
 
 alter table public.referidos drop constraint if exists referidos_estado_valido;
 alter table public.referidos add constraint referidos_estado_valido check (estado_bono in (
   'pendiente_confirmacion', 'estimado', 'en_verificacion', 'por_pagar', 'pagado', 'vencido', 'ya_cliente', 'no_aplica',
-  'posible_auto_referido', 'afiliado_duplicado'
+  'posible_auto_referido', 'afiliado_duplicado', 'revision_manual'
 ));
 
 do $$ begin
@@ -1231,6 +1258,12 @@ begin
   new.hoja_identificadores := null;
   new.revision := null;
   new.created_at := now();
+
+  -- ¿Ya es cliente? (tiene una activación registrada en el módulo, de
+  -- cualquier tipo) → ya_cliente, bono 0. Ver activaciones más abajo.
+  if exists (select 1 from public.activaciones a where a.estado <> 'anulado' and a.identificadores && v_ids) then
+    new.cliente_previo := true;
+  end if;
 
   new.requiere_confirmacion := r.confirmacion_referido_por_correo;
   if new.requiere_confirmacion then
@@ -1517,6 +1550,23 @@ begin
       cambios
     );
   end if;
+
+  -- Referido asociado a una activación: los cambios de estado que NO hace
+  -- el módulo (reglas automáticas, excepciones manuales) también quedan en
+  -- la bitácora de activaciones.
+  if (antes -> 'estado_bono') is distinct from (despues -> 'estado_bono')
+     and coalesce(current_setting('app.activaciones', true), '') = '' then
+    insert into public.bitacora_activaciones (usuario_id, usuario_correo, accion, activacion_id, referido_id, antes, despues, justificacion)
+    select auth.uid(), auth.jwt() ->> 'email',
+           case when auth.uid() is null then 'cambio_automatico' else 'cambio_en_referido' end,
+           l.activacion_id, new.id,
+           jsonb_build_object('estado_bono', old.estado_bono, 'bono', old.bono),
+           jsonb_build_object('estado_bono', new.estado_bono, 'bono', new.bono),
+           coalesce(v_motivo, nullif(current_setting('app.accion', true), ''), 'Reglas del programa')
+      from public.activaciones_vinculos l
+     where l.referido_id = new.id
+     limit 1;
+  end if;
   return null;
 end;
 $$;
@@ -1525,6 +1575,1812 @@ drop trigger if exists referidos_historial_cambios on public.referidos;
 create trigger referidos_historial_cambios
   after update on public.referidos
   for each row execute function public.registrar_historial_referido();
+
+-- =====================================================================
+--  ACTIVACIONES: la fuente única de clientes y activaciones de ATOM
+-- ---------------------------------------------------------------------
+--  Reemplaza a la Google Sheet de afiliados. El super_admin carga los
+--  clientes a mano (/admin/activaciones/nueva) o por archivo
+--  (/admin/activaciones/cargar). Dos tipos:
+--    cliente_previo   = ya era cliente de ATOM. Todo referido que coincida
+--                       (correo, celular o cuenta Dropi) queda "ya_cliente".
+--    activacion_nueva = se activó y pagó desde ahora. Fecha obligatoria.
+--  Al guardar, el sistema busca el referido (identidad cruzada) y le pasa
+--  los datos de la activación; la lógica del bono es LA MISMA de siempre
+--  (calcular_bono_referido), como si los datos vinieran de la hoja.
+--
+--  Tablas:
+--    lotes_activaciones       → cada carga masiva (archivo, estado, aprobación)
+--    lotes_activaciones_filas → filas del archivo con su validación (vista previa)
+--    activaciones             → un registro por cliente (nunca se borra: se anula)
+--    activaciones_vinculos    → referidos que cada activación modificó, con su
+--                               estado ANTERIOR (para poder revertir)
+--    notas_ajuste_pago        → ajustes para el siguiente pago (bonos ya pagados)
+--    bitacora_activaciones    → TODO lo que pasa, solo inserción (nadie la edita)
+--    Storage "activaciones-cargas" → archivos subidos (bucket PRIVADO, 90 días)
+-- =====================================================================
+
+create table if not exists public.lotes_activaciones (
+  id                   uuid primary key default gen_random_uuid(),
+  tipo                 text not null check (tipo in ('cliente_previo', 'activacion_nueva')),
+  --  subiendo → validando → validado | pendiente_aprobacion → aprobado → procesando →
+  --  completo | parcial | fallido → (revertido). También rechazado y descartado.
+  estado               text not null default 'subiendo' check (estado in (
+                         'subiendo', 'validando', 'rechazado', 'validado', 'pendiente_aprobacion', 'aprobado',
+                         'procesando', 'completo', 'parcial', 'fallido', 'descartado', 'revertido')),
+  archivo_nombre       text not null check (length(archivo_nombre) between 1 and 200),
+  archivo_path         text check (archivo_path is null or length(archivo_path) <= 300),
+  archivo_tamano       bigint check (archivo_tamano is null or archivo_tamano between 1 and 10485760),
+  archivo_sha256       text check (archivo_sha256 is null or archivo_sha256 ~ '^[0-9a-f]{64}$'),
+  archivo_repetido_de  uuid,          -- otro lote con el MISMO archivo (solo es un aviso)
+  archivo_borrado_en   timestamptz,   -- el archivo se borra a los 90 días
+  resumen              jsonb,         -- cifras de la validación
+  error                text check (error is null or length(error) <= 2000),
+  requiere_aprobacion  boolean not null default false,  -- más de 20 bonos o más de $1.000.000
+  bonos_previstos      int not null default 0,
+  valor_bonos_previsto numeric(14, 2) not null default 0,
+  filas_guardadas      int not null default 0,
+  filas_fallidas       int not null default 0,
+  creado_por           uuid references auth.users (id) on delete set null,
+  creado_en            timestamptz not null default now(),
+  validado_en          timestamptz,
+  aprobado_por         uuid references auth.users (id) on delete set null,
+  aprobado_en          timestamptz,
+  confirmado_por       uuid references auth.users (id) on delete set null,
+  confirmado_en        timestamptz,
+  terminado_en         timestamptz,
+  revertido_por        uuid references auth.users (id) on delete set null,
+  revertido_en         timestamptz,
+  motivo_reversion     text check (motivo_reversion is null or length(motivo_reversion) <= 1000),
+  actualizado_en       timestamptz not null default now()
+);
+
+create index if not exists lotes_activaciones_creado_idx on public.lotes_activaciones (creado_en desc);
+create index if not exists lotes_activaciones_sha_idx on public.lotes_activaciones (archivo_sha256);
+
+-- Filas del archivo (vista previa). Estados:
+--   valida    = se puede guardar (con "previsto": lo que pasará al guardarla)
+--   error     = no se guarda (ver "errores")
+--   duplicada = ya estaba cargada (misma persona, fecha y plan): no se repite
+--   guardada  = se guardó (activacion_id)
+--   fallida   = era válida pero falló al guardarla (ver "errores")
+create table if not exists public.lotes_activaciones_filas (
+  id            bigint generated always as identity primary key,
+  lote_id       uuid not null references public.lotes_activaciones (id) on delete cascade,
+  orden         int not null,
+  archivo       text check (archivo is null or length(archivo) <= 200), -- archivo dentro del .zip
+  fila          int not null,   -- número de fila como se ve en Excel
+  datos         jsonb,          -- valores ya normalizados
+  original      jsonb,          -- valores tal como venían en el archivo
+  estado        text not null check (estado in ('valida', 'error', 'duplicada', 'guardada', 'fallida')),
+  errores       text[] not null default '{}',
+  previsto      jsonb,
+  activacion_id uuid,
+  unique (lote_id, orden)
+);
+
+create index if not exists lotes_activaciones_filas_estado_idx on public.lotes_activaciones_filas (lote_id, estado, orden);
+
+create table if not exists public.activaciones (
+  id               uuid primary key default gen_random_uuid(),
+  tipo             text not null check (tipo in ('cliente_previo', 'activacion_nueva')),
+  nombre           text not null check (length(trim(nombre)) between 2 and 120),
+  -- Correo de la cuenta ATOM/Dropi (buyer_email): minúsculas y sin espacios
+  buyer_email      text not null check (buyer_email = lower(trim(buyer_email)) and buyer_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  -- Celular en el formato estándar (E.164 sin "+"), opcional
+  celular          text check (celular is null or celular ~ '^[1-9][0-9]{6,14}$'),
+  cuenta_dropi     text check (cuenta_dropi is null or length(cuenta_dropi) between 3 and 120),
+  identificadores  text[] generated always as (public.identificadores_persona(buyer_email, celular, cuenta_dropi)) stored,
+  plan_id          text not null references public.planes (id) on update cascade,
+  fecha_activacion date,   -- día en Colombia
+  hora_activacion  time,   -- hora en Colombia (opcional)
+  estado           text not null default 'activo'
+                     check (estado in ('activo', 'inactivo', 'cancelado', 'reembolsado', 'anulado')),
+  origen           text not null check (origen in ('manual', 'carga_masiva')),
+  lote_id          uuid references public.lotes_activaciones (id) on delete restrict,
+  referido_id      uuid references public.referidos (id) on delete restrict, -- referido asociado (activación nueva)
+  referido_elegido boolean not null default false, -- true = el super_admin eligió el referido (o "ninguno")
+  resultado        text,    -- resultado de las reglas la última vez que se aplicaron
+  detalle          jsonb,   -- motivo, candidatos, cifras
+  reactivado_en    timestamptz,
+  notas            text check (notas is null or length(notas) <= 1000),
+  creado_por       uuid references auth.users (id) on delete set null,
+  creado_en        timestamptz not null default now(),
+  actualizado_por  uuid references auth.users (id) on delete set null,
+  actualizado_en   timestamptz not null default now(),
+  constraint activaciones_fecha_obligatoria check (tipo = 'cliente_previo' or fecha_activacion is not null),
+  constraint activaciones_hora_con_fecha check (hora_activacion is null or fecha_activacion is not null),
+  constraint activaciones_origen_lote check ((origen = 'carga_masiva') = (lote_id is not null))
+);
+
+create index if not exists activaciones_identificadores_idx on public.activaciones using gin (identificadores);
+create index if not exists activaciones_lote_idx on public.activaciones (lote_id);
+create index if not exists activaciones_referido_idx on public.activaciones (referido_id);
+create index if not exists activaciones_creado_idx on public.activaciones (creado_en desc);
+create index if not exists activaciones_resultado_idx on public.activaciones (resultado);
+
+-- Referidos que cada activación modificó y su estado ANTES (para revertir).
+-- Un referido solo puede estar asociado a UNA activación.
+create table if not exists public.activaciones_vinculos (
+  activacion_id uuid not null references public.activaciones (id) on delete restrict,
+  referido_id   uuid not null references public.referidos (id) on delete restrict,
+  antes         jsonb not null,
+  creado_en     timestamptz not null default now(),
+  primary key (activacion_id, referido_id)
+);
+
+create unique index if not exists activaciones_vinculos_referido_idx on public.activaciones_vinculos (referido_id);
+
+-- true = el módulo dejó al referido en "no aplica" porque el cliente se
+-- reembolsó o canceló dentro de los 30 días (Términos 7.1 d). Si la
+-- activación se anula o se vuelve a aplicar, ese referido sí se restaura.
+alter table public.activaciones_vinculos add column if not exists por_reembolso boolean not null default false;
+
+-- Bono YA PAGADO que una edición dejaría distinto: no se toca el pago,
+-- queda una nota para tenerla en cuenta en el siguiente pago del referente.
+create table if not exists public.notas_ajuste_pago (
+  id            uuid primary key default gen_random_uuid(),
+  referente_id  uuid not null references public.referentes (id) on delete restrict,
+  referido_id   uuid references public.referidos (id) on delete restrict,
+  activacion_id uuid references public.activaciones (id) on delete restrict,
+  nota          text not null check (length(nota) between 5 and 2000),
+  creado_por    uuid references auth.users (id) on delete set null,
+  creado_en     timestamptz not null default now(),
+  resuelta_por  uuid references auth.users (id) on delete set null,
+  resuelta_en   timestamptz,
+  resolucion    text check (resolucion is null or length(resolucion) <= 1000)
+);
+
+create index if not exists notas_ajuste_referente_idx on public.notas_ajuste_pago (referente_id, creado_en desc);
+
+-- ---------------------------------------------------------------------
+-- BITÁCORA: solo inserción. Nadie puede editar ni borrar registros (ni el
+-- super_admin, ni el servidor con la clave secreta): lo impiden los
+-- permisos Y los disparadores de abajo. Sin llaves foráneas a propósito:
+-- borrar un usuario o un referido nunca cambia la bitácora.
+-- ---------------------------------------------------------------------
+create table if not exists public.bitacora_activaciones (
+  id             bigint generated always as identity primary key,
+  creado_en      timestamptz not null default now(),
+  usuario_id     uuid,          -- null = el sistema (reglas automáticas, cron)
+  usuario_correo text,
+  accion         text not null check (length(accion) <= 60),
+  activacion_id  uuid,
+  lote_id        uuid,
+  referido_id    uuid,
+  antes          jsonb,
+  despues        jsonb,
+  justificacion  text check (justificacion is null or length(justificacion) <= 2000),
+  ip             inet,
+  navegador      text check (navegador is null or length(navegador) <= 500)
+);
+
+create index if not exists bitacora_activaciones_fecha_idx on public.bitacora_activaciones (creado_en desc);
+create index if not exists bitacora_activaciones_activacion_idx on public.bitacora_activaciones (activacion_id, creado_en desc);
+create index if not exists bitacora_activaciones_lote_idx on public.bitacora_activaciones (lote_id, creado_en desc);
+
+create or replace function public.bitacora_solo_insercion()
+returns trigger
+language plpgsql
+set search_path = public, pg_catalog
+as $$
+begin
+  raise exception 'BITACORA_SOLO_INSERCION: la bitácora no se puede modificar ni borrar' using errcode = '42501';
+end;
+$$;
+
+drop trigger if exists bitacora_no_editar on public.bitacora_activaciones;
+create trigger bitacora_no_editar
+  before update or delete on public.bitacora_activaciones
+  for each row execute function public.bitacora_solo_insercion();
+
+drop trigger if exists bitacora_no_vaciar on public.bitacora_activaciones;
+create trigger bitacora_no_vaciar
+  before truncate on public.bitacora_activaciones
+  for each statement execute function public.bitacora_solo_insercion();
+
+-- IP y navegador de quien hace la acción (los envía el servidor de la app).
+-- También marca que la transacción la hace el módulo (así el disparador
+-- del historial no anota dos veces el mismo cambio).
+create or replace function public.fijar_contexto_bitacora(p_ctx jsonb)
+returns void
+language plpgsql
+set search_path = public, pg_catalog
+as $$
+declare
+  v_ip inet;
+begin
+  begin
+    v_ip := nullif(trim(coalesce(p_ctx ->> 'ip', '')), '')::inet;
+  exception when others then
+    v_ip := null;
+  end;
+  perform set_config('app.bitacora_ip', coalesce(v_ip::text, ''), true);
+  perform set_config('app.bitacora_navegador', left(coalesce(p_ctx ->> 'navegador', ''), 500), true);
+  perform set_config('app.activaciones', 'si', true);
+end;
+$$;
+
+create or replace function public.anotar_bitacora(
+  p_accion text, p_activacion uuid, p_lote uuid, p_referido uuid,
+  p_antes jsonb, p_despues jsonb, p_justificacion text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.bitacora_activaciones
+    (usuario_id, usuario_correo, accion, activacion_id, lote_id, referido_id, antes, despues, justificacion, ip, navegador)
+  values (
+    auth.uid(), auth.jwt() ->> 'email', p_accion, p_activacion, p_lote, p_referido, p_antes, p_despues,
+    nullif(left(trim(coalesce(p_justificacion, '')), 2000), ''),
+    nullif(current_setting('app.bitacora_ip', true), '')::inet,
+    nullif(current_setting('app.bitacora_navegador', true), '')
+  );
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Una sola activación (no anulada) por PERSONA (identidad cruzada).
+-- ---------------------------------------------------------------------
+create or replace function public.validar_activacion()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_ids text[];
+  v_otra uuid;
+begin
+  new.nombre := trim(new.nombre);
+  new.buyer_email := lower(trim(new.buyer_email));
+  new.celular := public.normalizar_telefono(nullif(trim(coalesce(new.celular, '')), ''));
+  new.cuenta_dropi := nullif(trim(coalesce(new.cuenta_dropi, '')), '');
+  new.notas := nullif(trim(coalesce(new.notas, '')), '');
+  new.actualizado_en := now();
+
+  if new.fecha_activacion > (now() at time zone 'America/Bogota')::date then
+    raise exception 'FECHA_FUTURA' using errcode = '22023';
+  end if;
+  if new.fecha_activacion < date '2015-01-01' then
+    raise exception 'FECHA_ANTIGUA' using errcode = '22023';
+  end if;
+
+  if tg_op = 'UPDATE' then
+    -- Los datos de la persona no se cambian (si están mal, se anula y se crea otro)
+    if new.buyer_email is distinct from old.buyer_email or new.celular is distinct from old.celular
+       or new.cuenta_dropi is distinct from old.cuenta_dropi or new.tipo is distinct from old.tipo then
+      raise exception 'Los datos de la persona y el tipo no se pueden cambiar: anula el registro y crea otro' using errcode = '22023';
+    end if;
+    if old.estado = 'anulado' and (
+         new.estado is distinct from old.estado or new.plan_id is distinct from old.plan_id
+         or new.fecha_activacion is distinct from old.fecha_activacion
+         or new.hora_activacion is distinct from old.hora_activacion) then
+      raise exception 'Este registro está anulado: no se puede cambiar' using errcode = '22023';
+    end if;
+    return new;
+  end if;
+
+  if new.estado <> 'anulado' then
+    v_ids := public.identificadores_persona(new.buyer_email, new.celular, new.cuenta_dropi);
+    perform public.bloquear_identidad(v_ids);
+    select a.id into v_otra from public.activaciones a
+     where a.id <> new.id and a.estado <> 'anulado' and a.identificadores && v_ids
+     order by a.creado_en limit 1;
+    if v_otra is not null then
+      raise exception 'ACTIVACION_DUPLICADA' using errcode = 'P0001', detail = v_otra::text;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists activaciones_validar on public.activaciones;
+create trigger activaciones_validar
+  before insert or update on public.activaciones
+  for each row execute function public.validar_activacion();
+
+-- Activación vigente de una persona (para avisar duplicados): null si no hay.
+create or replace function public.activacion_de_persona(p_ids text[])
+returns public.activaciones
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select a.* from public.activaciones a
+   where a.estado <> 'anulado' and a.identificadores && p_ids
+   order by a.creado_en
+   limit 1;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Foto de los datos del referido que usa la regla del bono (antes de que
+-- una activación los cambie) y cómo volver a dejarlos así.
+-- ---------------------------------------------------------------------
+create or replace function public.foto_referido(x public.referidos)
+returns jsonb
+language sql
+immutable
+set search_path = public, pg_catalog
+as $$
+  select jsonb_build_object(
+    'en_hoja', x.en_hoja, 'afiliado_atom', x.afiliado_atom, 'cruce_por', x.cruce_por, 'plan_hoja', x.plan_hoja,
+    'fecha_activacion_hoja', x.fecha_activacion_hoja, 'cliente_previo', x.cliente_previo,
+    'fecha_activacion_detectada', x.fecha_activacion_detectada, 'fecha_activacion', x.fecha_activacion,
+    'fecha_activacion_origen', x.fecha_activacion_origen, 'activo_desde', x.activo_desde,
+    'bono_fijado_en', x.bono_fijado_en, 'plan_hoja_activacion', x.plan_hoja_activacion,
+    'plan_afiliado_id', x.plan_afiliado_id, 'fecha_por_pagar', x.fecha_por_pagar, 'por_pagar_desde', x.por_pagar_desde,
+    'hoja_identificadores', x.hoja_identificadores, 'revision', x.revision, 'vencido_en', x.vencido_en,
+    'cruce_actualizado_en', x.cruce_actualizado_en, 'bono', x.bono, 'estado_bono', x.estado_bono);
+$$;
+
+create or replace function public.restaurar_referido(p_id uuid, f jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.referidos
+     set editado_manual = false,  -- solo se restauran los que maneja el módulo
+         en_hoja = (f ->> 'en_hoja')::boolean,
+         afiliado_atom = (f ->> 'afiliado_atom')::boolean,
+         cruce_por = (f ->> 'cruce_por')::public.metodo_cruce,
+         plan_hoja = f ->> 'plan_hoja',
+         fecha_activacion_hoja = (f ->> 'fecha_activacion_hoja')::date,
+         cliente_previo = (f ->> 'cliente_previo')::boolean,
+         fecha_activacion_detectada = (f ->> 'fecha_activacion_detectada')::timestamptz,
+         fecha_activacion = (f ->> 'fecha_activacion')::timestamptz,
+         fecha_activacion_origen = f ->> 'fecha_activacion_origen',
+         activo_desde = (f ->> 'activo_desde')::timestamptz,
+         bono_fijado_en = (f ->> 'bono_fijado_en')::timestamptz,
+         plan_hoja_activacion = f ->> 'plan_hoja_activacion',
+         plan_afiliado_id = case when exists (select 1 from public.planes p where p.id = f ->> 'plan_afiliado_id')
+                                 then f ->> 'plan_afiliado_id' end,
+         fecha_por_pagar = (f ->> 'fecha_por_pagar')::timestamptz,
+         por_pagar_desde = (f ->> 'por_pagar_desde')::timestamptz,
+         hoja_identificadores = case when jsonb_typeof(f -> 'hoja_identificadores') = 'array'
+           then array(select jsonb_array_elements_text(f -> 'hoja_identificadores')) end,
+         revision = f ->> 'revision',
+         vencido_en = (f ->> 'vencido_en')::timestamptz,
+         cruce_actualizado_en = (f ->> 'cruce_actualizado_en')::timestamptz,
+         bono = (f ->> 'bono')::numeric,
+         estado_bono = f ->> 'estado_bono'
+   where id = p_id;
+end;
+$$;
+
+-- Suelta los referidos que una activación había modificado: vuelven a su
+-- estado anterior (y las reglas los recalculan). Los PAGADOS y los
+-- editados a mano no se tocan: siguen asociados, salvo que la activación
+-- se anule (p_todos), en cuyo caso solo se suelta la asociación.
+create or replace function public.soltar_vinculos(p_activacion uuid, p_todos boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v record;
+begin
+  for v in
+    select l.referido_id, l.antes, l.por_reembolso, x.estado_bono, x.editado_manual
+      from public.activaciones_vinculos l
+      join public.referidos x on x.id = l.referido_id
+     where l.activacion_id = p_activacion
+     order by l.referido_id
+       for update of x
+  loop
+    if v.estado_bono = 'pagado' or (v.editado_manual and not v.por_reembolso) then
+      if p_todos then
+        delete from public.activaciones_vinculos where activacion_id = p_activacion and referido_id = v.referido_id;
+      end if;
+      continue;
+    end if;
+    perform public.restaurar_referido(v.referido_id, v.antes);
+    delete from public.activaciones_vinculos where activacion_id = p_activacion and referido_id = v.referido_id;
+  end loop;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- REGLAS de una activación (se aplican al crearla, al editarla y al
+-- resolver una revisión). Devuelve lo que pasó, para mostrarlo.
+--   Cliente previo   → todo referido que coincida: ya_cliente (bono 0).
+--                      Si ya tenía bono fijado: revisión manual.
+--   Activación nueva → se busca el referido por identidad cruzada:
+--     sin referido                      → activacion_sin_referido
+--     varios posibles                   → revision_manual
+--     fecha ANTES del registro          → ya_cliente (bono 0)
+--     MISMO día sin hora                → revision_manual
+--     mismo día con hora                → se compara con la hora del registro
+--     más de los días de vigencia (30)  → vencido (bono 0)
+--     identificadores = los del referente → posible_auto_referido (bono 0)
+--     si no                             → flujo normal del bono
+--                                         (en_verificacion → por_pagar)
+--   Referidos ya PAGADOS o editados a mano: se asocian pero no se tocan.
+-- ---------------------------------------------------------------------
+create or replace function public.aplicar_activacion(p_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_bogota constant text := 'America/Bogota';
+  a public.activaciones;
+  pl public.planes;
+  x public.referidos;
+  f public.referentes;
+  v_ts timestamptz;
+  v_cand uuid[];
+  v_posibles uuid[];
+  v_tomados int;
+  v_rid uuid;
+  v_decision text;
+  v_motivo text;
+  v_resultado text;
+  v_detalle jsonb := '{}'::jsonb;
+  v_marcados int := 0;
+  v_intactos int := 0;
+  v_reg date;
+begin
+  select * into a from public.activaciones where id = p_id for update;
+  if not found then
+    raise exception 'El registro no existe' using errcode = 'P0002';
+  end if;
+  perform set_config('app.accion', 'Módulo de activaciones', true);
+
+  -- 1. Lo que la activación había cambiado vuelve a como estaba
+  perform public.soltar_vinculos(a.id, a.estado = 'anulado');
+
+  if a.estado = 'anulado' then
+    update public.activaciones set resultado = 'anulado', detalle = '{}'::jsonb where id = a.id;
+    return jsonb_build_object('resultado', 'anulado');
+  end if;
+
+  select * into pl from public.planes where id = a.plan_id;
+  v_ts := case when a.fecha_activacion is not null
+               then (a.fecha_activacion + coalesce(a.hora_activacion, time '00:00'))::timestamp at time zone v_bogota end;
+
+  -- 2. Candidatos
+  if a.referido_elegido then
+    v_cand := case when a.referido_id is null then '{}'::uuid[] else array[a.referido_id] end;
+    if a.referido_id is not null and exists (
+      select 1 from public.activaciones_vinculos l where l.referido_id = a.referido_id and l.activacion_id <> a.id) then
+      raise exception 'Ese referido ya está asociado a otra activación' using errcode = '22023';
+    end if;
+    v_tomados := 0;
+  else
+    select coalesce(array_agg(x2.id order by x2.created_at), '{}'::uuid[]) into v_cand
+      from public.referidos x2
+     where x2.identificadores && a.identificadores
+       and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = x2.id and l.activacion_id <> a.id);
+    select count(*) into v_tomados
+      from public.referidos x2
+     where x2.identificadores && a.identificadores
+       and exists (select 1 from public.activaciones_vinculos l where l.referido_id = x2.id and l.activacion_id <> a.id);
+  end if;
+
+  v_detalle := jsonb_build_object('candidatos', (
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'id', x2.id, 'nombre', coalesce(x2.nombre, x2.correo_oculto), 'referente', g.nombre,
+             'registrado', x2.created_at, 'vence_en', x2.vence_en, 'estado_bono', x2.estado_bono) order by x2.created_at), '[]'::jsonb)
+      from public.referidos x2 join public.referentes g on g.id = x2.referente_id
+     where x2.id = any(v_cand)));
+
+  -- 3a. Cliente previo: todos los que coinciden quedan como ya_cliente
+  if a.tipo = 'cliente_previo' then
+    foreach v_rid in array v_cand loop
+      select * into x from public.referidos where id = v_rid for update;
+      insert into public.activaciones_vinculos (activacion_id, referido_id, antes)
+      values (a.id, v_rid, public.foto_referido(x)) on conflict do nothing;
+      if x.estado_bono = 'pagado' or x.editado_manual then
+        v_intactos := v_intactos + 1;
+        continue;
+      end if;
+      update public.referidos
+         set en_hoja = true,
+             afiliado_atom = (a.estado = 'activo'),
+             cruce_por = null,
+             plan_hoja = pl.nombre,
+             fecha_activacion_hoja = a.fecha_activacion,
+             fecha_activacion = v_ts,
+             fecha_activacion_detectada = v_ts,
+             fecha_activacion_origen = case when v_ts is not null then 'modulo' end,
+             activo_desde = null,
+             cliente_previo = true,
+             bono_fijado_en = null, plan_hoja_activacion = null, plan_afiliado_id = null,
+             fecha_por_pagar = null, por_pagar_desde = null,
+             hoja_identificadores = a.identificadores,
+             -- Ya tenía un bono fijado (por la hoja): que lo revise el super_admin
+             revision = case when x.bono_fijado_en is not null then 'revision_manual' end,
+             vencido_en = null,
+             cruce_actualizado_en = now()
+       where id = v_rid;
+      v_marcados := v_marcados + 1;
+    end loop;
+    v_resultado := 'cliente_previo';
+    v_detalle := v_detalle || jsonb_build_object('marcados', v_marcados, 'intactos', v_intactos);
+    update public.activaciones
+       set resultado = v_resultado, detalle = v_detalle,
+           referido_id = case when cardinality(v_cand) > 0 then v_cand[1] end
+     where id = a.id;
+    return jsonb_build_object('resultado', v_resultado, 'marcados', v_marcados, 'intactos', v_intactos,
+                              'candidatos', v_detalle -> 'candidatos');
+  end if;
+
+  -- 3b. Activación nueva
+  if v_tomados > 0 then
+    v_decision := 'revision_manual';
+    v_motivo := 'Un referido de esta persona ya está asociado a otra activación';
+  elsif cardinality(v_cand) = 0 then
+    v_resultado := 'sin_referido';
+  elsif a.referido_elegido then
+    v_rid := v_cand[1];
+  else
+    -- Posibles: los que no habían vencido antes de la activación
+    select coalesce(array_agg(x2.id order by x2.created_at), '{}'::uuid[]) into v_posibles
+      from public.referidos x2
+     where x2.id = any(v_cand)
+       and not (x2.vence_en is not null and a.fecha_activacion > (x2.vence_en at time zone v_bogota)::date)
+       and not (x2.editado_manual and x2.estado_bono in ('no_aplica', 'vencido'));
+    if cardinality(v_posibles) > 1 then
+      v_decision := 'revision_manual';
+      v_motivo := 'Hay ' || cardinality(v_posibles) || ' registros de referido que podrían ser de esta persona';
+    elsif cardinality(v_posibles) = 1 then
+      v_rid := v_posibles[1];
+    else
+      -- Todos vencieron antes de la activación: el más reciente queda vencido
+      v_rid := v_cand[cardinality(v_cand)];
+      v_decision := 'vencido';
+    end if;
+  end if;
+
+  if v_rid is null then
+    v_resultado := coalesce(v_resultado, v_decision);
+    v_detalle := v_detalle || jsonb_build_object('motivo', v_motivo);
+    update public.activaciones
+       set resultado = v_resultado, detalle = v_detalle,
+           referido_id = case when referido_elegido then referido_id end
+     where id = a.id;
+    return jsonb_build_object('resultado', v_resultado, 'motivo', v_motivo, 'candidatos', v_detalle -> 'candidatos');
+  end if;
+
+  select * into x from public.referidos where id = v_rid for update;
+  select * into f from public.referentes where id = x.referente_id;
+  insert into public.activaciones_vinculos (activacion_id, referido_id, antes)
+  values (a.id, v_rid, public.foto_referido(x)) on conflict do nothing;
+
+  if x.estado_bono = 'pagado' then
+    v_resultado := 'referido_pagado';
+    v_motivo := 'El bono de este referido ya se pagó: no se modifica';
+  elsif x.editado_manual then
+    v_resultado := 'excepcion_manual';
+    v_motivo := 'El referido tiene una excepción manual: no se modifica';
+  else
+    v_reg := (x.created_at at time zone v_bogota)::date;
+    if v_decision is null then
+      if a.fecha_activacion < v_reg then
+        v_decision := 'ya_cliente';
+        v_motivo := 'Se activó antes de registrarse como referido';
+      elsif a.fecha_activacion = v_reg and a.hora_activacion is null then
+        v_decision := 'revision_manual';
+        v_motivo := 'Se activó el mismo día en que se registró y no se indicó la hora';
+      elsif a.fecha_activacion = v_reg and v_ts < x.created_at then
+        v_decision := 'ya_cliente';
+        v_motivo := 'Se activó el mismo día, antes de la hora en que se registró';
+      elsif x.vence_en is not null and a.fecha_activacion > (x.vence_en at time zone v_bogota)::date then
+        v_decision := 'vencido';
+        v_motivo := 'Se activó después de la vigencia del registro';
+      else
+        v_decision := 'valida';
+      end if;
+    elsif v_decision = 'vencido' then
+      v_motivo := 'Se activó después de la vigencia del registro';
+    end if;
+
+    -- Posible auto-referido: los datos del cliente coinciden con los del referente
+    if v_decision in ('valida', 'revision_manual') and a.identificadores && f.identificadores then
+      v_decision := 'auto';
+      v_motivo := 'Los datos del cliente coinciden con los del referente';
+    end if;
+
+    update public.referidos
+       set en_hoja = true,
+           afiliado_atom = (a.estado = 'activo'),
+           cruce_por = case
+             when public.normalizar_correo_identidad(a.buyer_email) = any(x.identificadores) then 'correo'::public.metodo_cruce
+             when a.celular is not null and a.celular = any(x.identificadores) then 'telefono'::public.metodo_cruce
+           end,
+           plan_hoja = pl.nombre,
+           fecha_activacion_hoja = a.fecha_activacion,
+           fecha_activacion = v_ts,
+           fecha_activacion_detectada = v_ts,
+           fecha_activacion_origen = 'modulo',
+           activo_desde = case when a.estado = 'activo' then greatest(v_ts, coalesce(a.reactivado_en, v_ts)) end,
+           cliente_previo = (v_decision = 'ya_cliente'),
+           bono_fijado_en = null, plan_hoja_activacion = null, plan_afiliado_id = null,
+           fecha_por_pagar = null, por_pagar_desde = null,
+           hoja_identificadores = a.identificadores,
+           revision = case v_decision when 'revision_manual' then 'revision_manual'
+                                      when 'auto' then 'posible_auto_referido' end,
+           vencido_en = case when v_decision = 'vencido' then coalesce(x.vencido_en, now()) end,
+           cruce_actualizado_en = now()
+     where id = v_rid
+    returning * into x;
+    v_resultado := x.estado_bono;
+  end if;
+
+  v_detalle := v_detalle || jsonb_build_object('motivo', v_motivo, 'decision', v_decision);
+  update public.activaciones set resultado = v_resultado, detalle = v_detalle, referido_id = v_rid where id = a.id;
+
+  return jsonb_build_object(
+    'resultado', v_resultado,
+    'motivo', v_motivo,
+    'referido_id', x.id,
+    'referido_nombre', coalesce(x.nombre, x.correo_oculto),
+    'referido_registrado', x.created_at,
+    'referente_id', f.id,
+    'referente_nombre', f.nombre,
+    'estado_bono', x.estado_bono,
+    'bono', x.bono,
+    'fecha_por_pagar', x.fecha_por_pagar,
+    'candidatos', v_detalle -> 'candidatos'
+  );
+end;
+$$;
+
+-- Datos de una activación para la bitácora (sin campos calculados)
+create or replace function public.foto_activacion(a public.activaciones)
+returns jsonb
+language sql
+immutable
+set search_path = public, pg_catalog
+as $$
+  select jsonb_build_object(
+    'tipo', a.tipo, 'nombre', a.nombre, 'buyer_email', a.buyer_email, 'celular', a.celular,
+    'cuenta_dropi', a.cuenta_dropi, 'plan_id', a.plan_id, 'fecha_activacion', a.fecha_activacion,
+    'hora_activacion', a.hora_activacion, 'estado', a.estado, 'origen', a.origen, 'lote_id', a.lote_id,
+    'referido_id', a.referido_id, 'referido_elegido', a.referido_elegido, 'resultado', a.resultado, 'notas', a.notas);
+$$;
+
+-- Estado y bono de los referidos asociados (para la bitácora y la vista previa)
+create or replace function public.referidos_de_activacion(p_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', x.id, 'nombre', coalesce(x.nombre, x.correo_oculto), 'estado_bono', x.estado_bono, 'bono', x.bono)
+           order by x.created_at), '[]'::jsonb)
+    from public.activaciones_vinculos l join public.referidos x on x.id = l.referido_id
+   where l.activacion_id = p_id;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Crear (interno): valida, guarda, aplica las reglas y anota la bitácora.
+-- p = {tipo, nombre, buyer_email, celular, cuenta_dropi, plan_id, fecha,
+--      hora, estado, notas, referido_id}
+-- ---------------------------------------------------------------------
+create or replace function public.crear_activacion_interna(p jsonb, p_origen text, p_lote uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+  v_res jsonb;
+  v_estado text := coalesce(nullif(p ->> 'estado', ''), 'activo');
+  v_referido uuid := nullif(p ->> 'referido_id', '')::uuid;
+  a public.activaciones;
+begin
+  if coalesce(p ->> 'tipo', '') not in ('cliente_previo', 'activacion_nueva') then
+    raise exception 'Elige el tipo: cliente previo o activación nueva' using errcode = '22023';
+  end if;
+  if v_estado not in ('activo', 'inactivo', 'cancelado', 'reembolsado') then
+    raise exception 'Estado no válido' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.planes where id = p ->> 'plan_id') then
+    raise exception 'El plan no existe' using errcode = '22023';
+  end if;
+  if p ->> 'tipo' = 'activacion_nueva' and nullif(p ->> 'fecha', '') is null then
+    raise exception 'La fecha de activación es obligatoria en una activación nueva' using errcode = '22023';
+  end if;
+  if v_referido is not null and not exists (select 1 from public.referidos where id = v_referido) then
+    raise exception 'El referido elegido no existe' using errcode = '22023';
+  end if;
+
+  insert into public.activaciones (
+    tipo, nombre, buyer_email, celular, cuenta_dropi, plan_id, fecha_activacion, hora_activacion,
+    estado, origen, lote_id, referido_id, referido_elegido, notas, creado_por, actualizado_por)
+  values (
+    p ->> 'tipo', p ->> 'nombre', p ->> 'buyer_email', nullif(p ->> 'celular', ''), nullif(p ->> 'cuenta_dropi', ''),
+    p ->> 'plan_id', nullif(p ->> 'fecha', '')::date, nullif(p ->> 'hora', '')::time,
+    v_estado, p_origen, p_lote, v_referido, v_referido is not null, nullif(p ->> 'notas', ''), auth.uid(), auth.uid())
+  returning id into v_id;
+
+  v_res := public.aplicar_activacion(v_id);
+  select * into a from public.activaciones where id = v_id;
+  perform public.anotar_bitacora(
+    case when p_lote is null then 'creacion_manual' else 'creacion_carga_masiva' end,
+    v_id, p_lote, a.referido_id, null,
+    public.foto_activacion(a) || jsonb_build_object('referidos', public.referidos_de_activacion(v_id)),
+    null);
+  return v_res || jsonb_build_object('id', v_id);
+end;
+$$;
+
+-- Traduce un error de la base a un mensaje para el super_admin
+create or replace function public.mensaje_error_activacion(p_mensaje text, p_detalle text)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select case
+    when p_mensaje = 'ACTIVACION_DUPLICADA' then
+      coalesce((select 'Ya existe un registro para esta persona (' ||
+                       case a.tipo when 'cliente_previo' then 'cliente previo' else 'activación nueva' end ||
+                       coalesce(', ' || to_char(a.fecha_activacion, 'DD/MM/YYYY'), '') ||
+                       ', plan ' || coalesce(p.nombre, a.plan_id) || '). Si algo cambió, edítalo.'
+                  from public.activaciones a left join public.planes p on p.id = a.plan_id
+                 where a.id::text = p_detalle),
+               'Ya existe un registro para esta persona')
+    when p_mensaje = 'FECHA_FUTURA' then 'La fecha de activación no puede ser futura'
+    when p_mensaje = 'FECHA_ANTIGUA' then 'La fecha de activación es anterior a 2015: revísala'
+    when p_mensaje like '%activaciones_buyer_email_check%' then 'El correo no es válido'
+    when p_mensaje like '%activaciones_nombre_check%' then 'El nombre debe tener entre 2 y 120 caracteres'
+    when p_mensaje like '%activaciones_celular_check%' then 'El celular no es válido'
+    when p_mensaje like '%activaciones_cuenta_dropi_check%' then 'La cuenta Dropi debe tener entre 3 y 120 caracteres'
+    when p_mensaje like 'invalid input syntax for type date%' or p_mensaje like 'date/time field value out of range%'
+      then 'La fecha no es válida'
+    when p_mensaje like 'invalid input syntax for type time%' then 'La hora no es válida'
+    else p_mensaje
+  end;
+$$;
+
+-- Simulación: hace TODO (con las mismas reglas) y lo deshace. Devuelve
+-- lo que pasaría, o {error, mensaje} si no se puede guardar.
+create or replace function public.simular_activacion(p jsonb, p_origen text, p_lote uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v jsonb;
+  v_msg text;
+  v_det text;
+begin
+  begin
+    perform set_config('app.activaciones', 'si', true);
+    v := public.crear_activacion_interna(p, p_origen, p_lote);
+    raise exception 'SIMULACION' using errcode = 'P0099';
+  exception
+    when sqlstate 'P0099' then
+      return v - 'id';
+    when others then
+      get stacked diagnostics v_msg = message_text, v_det = pg_exception_detail;
+      return jsonb_build_object(
+        'error', case when v_msg = 'ACTIVACION_DUPLICADA' then 'duplicada' else 'invalida' end,
+        'existente', case when v_msg = 'ACTIVACION_DUPLICADA' then v_det end,
+        'mensaje', public.mensaje_error_activacion(v_msg, v_det));
+  end;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Funciones del super_admin: carga manual
+-- ---------------------------------------------------------------------
+create or replace function public.previsualizar_activacion(p jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cargar activaciones' using errcode = '42501';
+  end if;
+  return public.simular_activacion(p, 'manual', null);
+end;
+$$;
+
+create or replace function public.crear_activacion(p jsonb, p_ctx jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_msg text;
+  v_det text;
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cargar activaciones' using errcode = '42501';
+  end if;
+  perform public.fijar_contexto_bitacora(p_ctx);
+  return public.crear_activacion_interna(p, 'manual', null);
+exception
+  when sqlstate 'P0001' or sqlstate '23514' or sqlstate '22007' or sqlstate '22008' then
+    get stacked diagnostics v_msg = message_text, v_det = pg_exception_detail;
+    raise exception '%', public.mensaje_error_activacion(v_msg, v_det)
+      using errcode = '22023', detail = coalesce(case when v_msg = 'ACTIVACION_DUPLICADA' then v_det end, '');
+  when sqlstate '22023' then
+    get stacked diagnostics v_msg = message_text, v_det = pg_exception_detail;
+    raise exception '%', public.mensaje_error_activacion(v_msg, v_det) using errcode = '22023';
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Edición (plan, fecha, hora, estado y referido asociado) con
+-- justificación OBLIGATORIA (mínimo 15 caracteres). Reglas:
+--   • Cambiar plan, fecha, hora o referido → se vuelven a aplicar las reglas.
+--   • Solo cambiar el estado:
+--       activo → inactivo/cancelado/reembolsado: el referido deja de estar
+--         activo (si no había cumplido la permanencia, el bono vuelve a
+--         "estimado", como con la hoja).
+--       inactivo/cancelado → activo = REACTIVACIÓN: nunca genera un bono
+--         nuevo (bono único, Términos 6 y 7.3). Si ya tenía bono fijado,
+--         retoma el MISMO bono; si no, no se genera ninguno.
+--   • anulado: se revierte lo que la activación cambió (nunca se borra).
+--   • Bono ya PAGADO: no se modifica; queda una nota de ajuste para el
+--     siguiente pago (y la alerta "pagado con riesgo" si deja de estar
+--     activo antes de 30 días desde la activación).
+-- p_cambios = {plan_id?, fecha?, hora?, estado?, referido?: 'auto'|'ninguno'|<id>, notas?}
+-- ---------------------------------------------------------------------
+create or replace function public.editar_activacion_interna(p_id uuid, p_cambios jsonb, p_justificacion text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  a public.activaciones;
+  n public.activaciones;
+  v_antes jsonb;
+  v_ref_antes jsonb;
+  v_accion text;
+  v_reglas boolean;
+  v_res jsonb;
+  v_ref text := p_cambios ->> 'referido';
+  v_notas int := 0;
+  v_pagados uuid[];
+  v_ts timestamptz;
+  v_regla_71d boolean := false;
+  v record;
+begin
+  select * into a from public.activaciones where id = p_id for update;
+  if not found then
+    raise exception 'El registro no existe' using errcode = 'P0002';
+  end if;
+  if a.estado = 'anulado' then
+    raise exception 'Este registro está anulado: no se puede editar' using errcode = '22023';
+  end if;
+  v_antes := public.foto_activacion(a);
+  v_ref_antes := public.referidos_de_activacion(a.id);
+  -- Referidos asociados con el bono YA PAGADO (no se modifican)
+  select coalesce(array_agg(l.referido_id), '{}'::uuid[]) into v_pagados
+    from public.activaciones_vinculos l join public.referidos x on x.id = l.referido_id
+   where l.activacion_id = a.id and x.estado_bono = 'pagado';
+
+  n := a;
+  if p_cambios ? 'plan_id' then n.plan_id := p_cambios ->> 'plan_id'; end if;
+  if p_cambios ? 'fecha' then n.fecha_activacion := nullif(p_cambios ->> 'fecha', '')::date; end if;
+  if p_cambios ? 'hora' then n.hora_activacion := nullif(p_cambios ->> 'hora', '')::time; end if;
+  if p_cambios ? 'estado' then n.estado := p_cambios ->> 'estado'; end if;
+  if p_cambios ? 'notas' then n.notas := nullif(trim(p_cambios ->> 'notas'), ''); end if;
+  if v_ref is not null then
+    if v_ref = 'auto' then
+      n.referido_elegido := false;
+    elsif v_ref = 'ninguno' then
+      n.referido_elegido := true; n.referido_id := null;
+    else
+      n.referido_elegido := true; n.referido_id := v_ref::uuid;
+      if not exists (select 1 from public.referidos where id = n.referido_id) then
+        raise exception 'El referido elegido no existe' using errcode = '22023';
+      end if;
+    end if;
+  end if;
+
+  if n.estado not in ('activo', 'inactivo', 'cancelado', 'reembolsado', 'anulado') then
+    raise exception 'Estado no válido' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.planes where id = n.plan_id) then
+    raise exception 'El plan no existe' using errcode = '22023';
+  end if;
+  if n.tipo = 'activacion_nueva' and n.fecha_activacion is null then
+    raise exception 'La fecha de activación es obligatoria en una activación nueva' using errcode = '22023';
+  end if;
+
+  v_reglas := n.plan_id is distinct from a.plan_id
+           or n.fecha_activacion is distinct from a.fecha_activacion
+           or n.hora_activacion is distinct from a.hora_activacion
+           or n.referido_elegido is distinct from a.referido_elegido
+           or (n.referido_elegido and n.referido_id is distinct from a.referido_id)
+           or n.estado = 'anulado';
+  if not v_reglas and n.estado = a.estado and n.notas is not distinct from a.notas then
+    raise exception 'No hay cambios para guardar' using errcode = '22023';
+  end if;
+
+  -- El referido asociado ya está pagado: no se puede cambiar por otro
+  if v_ref is not null and a.referido_id is not null
+     and (n.referido_id is distinct from a.referido_id or not n.referido_elegido)
+     and exists (select 1 from public.referidos x where x.id = a.referido_id and x.estado_bono = 'pagado') then
+    raise exception 'El referido asociado ya tiene el bono pagado: no se puede cambiar por otro' using errcode = '22023';
+  end if;
+
+  v_accion := case
+    when n.estado = 'anulado' then 'anulacion'
+    when a.estado in ('inactivo', 'cancelado', 'reembolsado') and n.estado = 'activo' then 'reactivacion'
+    else 'edicion' end;
+
+  perform set_config('app.accion', 'Módulo de activaciones: ' || v_accion, true);
+  perform set_config('app.motivo', p_justificacion, true);
+
+  update public.activaciones
+     set plan_id = n.plan_id,
+         fecha_activacion = n.fecha_activacion,
+         hora_activacion = n.hora_activacion,
+         estado = n.estado,
+         notas = n.notas,
+         referido_id = n.referido_id,
+         referido_elegido = n.referido_elegido,
+         reactivado_en = case when v_accion = 'reactivacion' then now() else reactivado_en end,
+         actualizado_por = auth.uid()
+   where id = a.id;
+
+  if v_reglas then
+    v_res := public.aplicar_activacion(a.id);
+  elsif n.estado is distinct from a.estado then
+    -- Solo cambió el estado (activo ↔ inactivo / cancelado / reembolsado)
+    --   Reembolsado o cancelado (Términos 7.1 d):
+    --     • dentro de los 30 días desde la activación y sin pagar → el bono
+    --       pasa a "no aplica" con bono 0 (definitivo: reactivar no lo revive);
+    --     • ya pagado → no se toca (alerta "pagado con riesgo", más abajo);
+    --     • después de 30 días → el reembolso no cambia el bono.
+    v_ts := (n.fecha_activacion + coalesce(n.hora_activacion, time '00:00'))::timestamp at time zone 'America/Bogota';
+    for v in
+      select x.id, x.bono_fijado_en, x.cliente_previo, x.estado_bono
+        from public.activaciones_vinculos l join public.referidos x on x.id = l.referido_id
+       where l.activacion_id = a.id and x.estado_bono <> 'pagado' and not x.editado_manual
+       for update of x
+    loop
+      if n.estado = 'activo' then
+        -- Reactivación: solo retoma un bono que YA estaba fijado (nunca uno nuevo)
+        if v.bono_fijado_en is not null or v.cliente_previo then
+          update public.referidos set afiliado_atom = true, activo_desde = now() where id = v.id;
+        end if;
+      elsif n.estado in ('reembolsado', 'cancelado') and v_ts is not null and now() >= v_ts + interval '30 days' then
+        null;  -- Después de 30 días desde la activación: no cambia el bono
+      elsif n.estado in ('reembolsado', 'cancelado') and v_ts is not null
+            and v.estado_bono not in ('ya_cliente', 'vencido', 'no_aplica') then
+        perform set_config('app.accion', 'Módulo de activaciones: ' || n.estado || ' dentro de 30 días (Términos 7.1 d)', true);
+        update public.referidos
+           set estado_bono = 'no_aplica', bono = 0, editado_manual = true,
+               afiliado_atom = false, activo_desde = null, fecha_por_pagar = null
+         where id = v.id;
+        update public.activaciones_vinculos set por_reembolso = true where activacion_id = a.id and referido_id = v.id;
+        v_regla_71d := true;
+      else
+        update public.referidos set afiliado_atom = false, activo_desde = null where id = v.id;
+      end if;
+    end loop;
+    v_res := jsonb_build_object('resultado', coalesce(
+      (select x.estado_bono from public.referidos x where x.id = a.referido_id), a.resultado));
+    update public.activaciones set resultado = coalesce(v_res ->> 'resultado', resultado) where id = a.id;
+  else
+    v_res := jsonb_build_object('resultado', a.resultado);
+  end if;
+
+  -- Bonos ya PAGADOS: no se tocan; nota de ajuste para el siguiente pago
+  if v_reglas or n.estado is distinct from a.estado then
+    for v in
+      select x.id, x.referente_id, x.pagado_con_riesgo_en, x.fecha_activacion, x.bono_fijado_en, x.bono
+        from public.referidos x
+       where x.id = any(v_pagados)
+       for update
+    loop
+      insert into public.notas_ajuste_pago (referente_id, referido_id, activacion_id, nota, creado_por)
+      values (v.referente_id, v.id, a.id, left(
+        case v_accion when 'anulacion' then 'Activación anulada' when 'reactivacion' then 'Cliente reactivado'
+                      else 'Activación editada' end
+        || ' después de pagar el bono (' || coalesce(to_char(v.bono, 'FM999G999G999'), '0') || '). Cambios: '
+        || concat_ws(', ',
+             case when n.plan_id is distinct from a.plan_id then 'plan ' || a.plan_id || ' → ' || n.plan_id end,
+             case when n.fecha_activacion is distinct from a.fecha_activacion
+                  then 'fecha ' || coalesce(to_char(a.fecha_activacion, 'DD/MM/YYYY'), '—') || ' → ' || coalesce(to_char(n.fecha_activacion, 'DD/MM/YYYY'), '—') end,
+             case when n.hora_activacion is distinct from a.hora_activacion
+                  then 'hora ' || coalesce(to_char(a.hora_activacion, 'HH24:MI'), '—') || ' → ' || coalesce(to_char(n.hora_activacion, 'HH24:MI'), '—') end,
+             case when n.estado is distinct from a.estado then 'estado ' || a.estado || ' → ' || n.estado end)
+        || '. Justificación: ' || p_justificacion, 2000), auth.uid());
+      v_notas := v_notas + 1;
+      if n.estado <> 'activo' and v.pagado_con_riesgo_en is null
+         and now() < coalesce(v.fecha_activacion, v.bono_fijado_en) + interval '30 days' then
+        update public.referidos set pagado_con_riesgo_en = now() where id = v.id;
+      end if;
+    end loop;
+  end if;
+
+  select * into n from public.activaciones where id = a.id;
+  perform public.anotar_bitacora(
+    v_accion, a.id, a.lote_id, n.referido_id,
+    v_antes || jsonb_build_object('referidos', v_ref_antes),
+    public.foto_activacion(n) || jsonb_build_object('referidos', public.referidos_de_activacion(a.id))
+      || case when v_regla_71d then jsonb_build_object('regla', 'Términos 7.1 d: reembolso o cancelación dentro de 30 días, bono no aplica') else '{}'::jsonb end,
+    p_justificacion);
+  return v_res || jsonb_build_object('accion', v_accion, 'notas_ajuste', v_notas, 'regla_7_1d', v_regla_71d);
+end;
+$$;
+
+create or replace function public.editar_activacion(p_id uuid, p_cambios jsonb, p_justificacion text, p_ctx jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_msg text;
+  v_det text;
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede editar activaciones' using errcode = '42501';
+  end if;
+  if length(trim(coalesce(p_justificacion, ''))) < 15 then
+    raise exception 'La justificación es obligatoria (mínimo 15 caracteres)' using errcode = '22023';
+  end if;
+  perform public.fijar_contexto_bitacora(p_ctx);
+  return public.editar_activacion_interna(p_id, coalesce(p_cambios, '{}'::jsonb), trim(p_justificacion));
+exception
+  when sqlstate 'P0001' or sqlstate '23514' or sqlstate '22007' or sqlstate '22008' or sqlstate '22023' then
+    get stacked diagnostics v_msg = message_text, v_det = pg_exception_detail;
+    raise exception '%', public.mensaje_error_activacion(v_msg, v_det) using errcode = '22023';
+end;
+$$;
+
+-- Vista previa de una edición: cómo cambia el bono, sin guardar nada.
+create or replace function public.previsualizar_edicion_activacion(p_id uuid, p_cambios jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_antes jsonb;
+  v_despues jsonb;
+  v jsonb;
+  v_msg text;
+  v_det text;
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede editar activaciones' using errcode = '42501';
+  end if;
+  v_antes := public.referidos_de_activacion(p_id);
+  begin
+    perform set_config('app.activaciones', 'si', true);
+    v := public.editar_activacion_interna(p_id, coalesce(p_cambios, '{}'::jsonb), 'Vista previa (no se guarda)');
+    v_despues := public.referidos_de_activacion(p_id);
+    raise exception 'SIMULACION' using errcode = 'P0099';
+  exception
+    when sqlstate 'P0099' then
+      return v || jsonb_build_object('antes', v_antes, 'despues', v_despues);
+    when others then
+      get stacked diagnostics v_msg = message_text, v_det = pg_exception_detail;
+      return jsonb_build_object('error', 'invalida', 'mensaje', public.mensaje_error_activacion(v_msg, v_det));
+  end;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- CARGA MASIVA por lotes
+--   1. crear_lote: el servidor da un permiso de subida al bucket privado.
+--   2. registrar_archivo_lote + agregar_filas_lote: el servidor lee el
+--      archivo, valida cada fila (formato) y las guarda para la vista previa.
+--   3. simular_lote: aplica las reglas a cada fila SIN guardar (por partes).
+--      Al terminar deja el resumen y, si hay más de 20 bonos o más de
+--      $1.000.000, pide la aprobación de un SEGUNDO super_admin.
+--   4. confirmar_lote + procesar_lote: guarda las filas válidas por partes
+--      (cada parte en una transacción). Estado: completo, parcial o fallido.
+--   5. revertir_lote: anula todo lo que creó, si ningún bono que generó se
+--      pagó. Todo queda en la bitácora.
+-- ---------------------------------------------------------------------
+create or replace function public.exigir_super_admin_activaciones()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cargar activaciones' using errcode = '42501';
+  end if;
+end;
+$$;
+
+create or replace function public.crear_lote_activaciones(p_tipo text, p_nombre text, p_tamano bigint, p_ctx jsonb)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  perform public.exigir_super_admin_activaciones();
+  if p_tipo not in ('cliente_previo', 'activacion_nueva') then
+    raise exception 'Elige el tipo de lote' using errcode = '22023';
+  end if;
+  if p_tamano is null or p_tamano < 1 or p_tamano > 10485760 then
+    raise exception 'El archivo no puede pesar más de 10 MB' using errcode = '22023';
+  end if;
+  perform public.fijar_contexto_bitacora(p_ctx);
+  insert into public.lotes_activaciones (tipo, archivo_nombre, archivo_tamano, creado_por)
+  values (p_tipo, left(p_nombre, 200), p_tamano, auth.uid())
+  returning id into v_id;
+  perform public.anotar_bitacora('lote_subida', null, v_id, null, null,
+    jsonb_build_object('tipo', p_tipo, 'archivo', left(p_nombre, 200), 'tamano', p_tamano), null);
+  return v_id;
+end;
+$$;
+
+-- El archivo ya está en el bucket: queda su huella (sha256) y empieza la validación.
+create or replace function public.registrar_archivo_lote(p_lote uuid, p_path text, p_sha text, p_tamano bigint)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l public.lotes_activaciones;
+  v_rep public.lotes_activaciones;
+begin
+  perform public.exigir_super_admin_activaciones();
+  select * into l from public.lotes_activaciones where id = p_lote for update;
+  if not found or l.estado <> 'subiendo' then
+    raise exception 'Este lote ya no está esperando un archivo' using errcode = '22023';
+  end if;
+  if left(coalesce(p_path, ''), 37) <> p_lote::text || '/' then
+    raise exception 'El archivo no corresponde a este lote' using errcode = '22023';
+  end if;
+  select * into v_rep from public.lotes_activaciones
+   where archivo_sha256 = p_sha and id <> p_lote and estado not in ('descartado', 'rechazado', 'subiendo')
+   order by creado_en desc limit 1;
+  update public.lotes_activaciones
+     set archivo_path = p_path, archivo_sha256 = p_sha, archivo_tamano = p_tamano,
+         archivo_repetido_de = v_rep.id, estado = 'validando', actualizado_en = now()
+   where id = p_lote;
+  return jsonb_build_object('repetido_de', v_rep.id, 'repetido_estado', v_rep.estado, 'repetido_en', v_rep.creado_en);
+end;
+$$;
+
+create or replace function public.rechazar_lote(p_lote uuid, p_error text, p_ctx jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.exigir_super_admin_activaciones();
+  perform public.fijar_contexto_bitacora(p_ctx);
+  update public.lotes_activaciones
+     set estado = 'rechazado', error = left(p_error, 2000), validado_en = now(), actualizado_en = now()
+   where id = p_lote and estado in ('subiendo', 'validando');
+  if not found then
+    raise exception 'Este lote ya no se puede rechazar' using errcode = '22023';
+  end if;
+  delete from public.lotes_activaciones_filas where lote_id = p_lote;
+  perform public.anotar_bitacora('lote_validacion', null, p_lote, null, null,
+    jsonb_build_object('estado', 'rechazado', 'error', left(p_error, 2000)), null);
+end;
+$$;
+
+-- Filas ya leídas y validadas por formato (las envía el servidor por partes).
+-- p_filas = [{orden, archivo, fila, datos, original, estado, errores}]
+create or replace function public.agregar_filas_lote(p_lote uuid, p_filas jsonb)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  n int;
+begin
+  perform public.exigir_super_admin_activaciones();
+  if not exists (select 1 from public.lotes_activaciones where id = p_lote and estado = 'validando') then
+    raise exception 'Este lote no está en validación' using errcode = '22023';
+  end if;
+  if (select count(*) from public.lotes_activaciones_filas where lote_id = p_lote) + jsonb_array_length(p_filas) > 5000 then
+    raise exception 'Máximo 5.000 filas por carga' using errcode = '22023';
+  end if;
+  insert into public.lotes_activaciones_filas (lote_id, orden, archivo, fila, datos, original, estado, errores)
+  select p_lote, r.orden, left(r.archivo, 200), r.fila, r.datos, r.original,
+         case when r.estado in ('valida', 'error', 'duplicada') then r.estado else 'error' end,
+         coalesce(r.errores, '{}'::text[])
+    from jsonb_to_recordset(p_filas) as r(orden int, archivo text, fila int, datos jsonb, original jsonb, estado text, errores text[]);
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+
+-- ¿Ya existe esa persona? Igual (misma fecha y plan) → duplicada. Distinta → error.
+create or replace function public.revisar_existente_fila(p_lote_tipo text, d jsonb)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  e public.activaciones;
+begin
+  e := public.activacion_de_persona(public.identificadores_persona(d ->> 'buyer_email', d ->> 'celular', d ->> 'cuenta_dropi'));
+  if e.id is null then
+    return null;
+  end if;
+  if e.plan_id = d ->> 'plan_id' and e.fecha_activacion is not distinct from nullif(d ->> 'fecha', '')::date then
+    return jsonb_build_object('estado', 'duplicada', 'mensaje', 'Ya estaba cargado (misma persona, fecha y plan): no se repite', 'existente', e.id);
+  end if;
+  return jsonb_build_object('estado', 'error', 'existente', e.id,
+    'mensaje', public.mensaje_error_activacion('ACTIVACION_DUPLICADA', e.id::text));
+end;
+$$;
+
+-- Resumen del lote a partir de sus filas
+create or replace function public.resumen_lote(p_lote uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'total', count(*),
+    'validas', count(*) filter (where estado in ('valida', 'guardada', 'fallida')),
+    'errores', count(*) filter (where estado = 'error'),
+    'duplicadas', count(*) filter (where estado = 'duplicada'),
+    'bonos', count(*) filter (where estado in ('valida', 'guardada') and previsto ->> 'resultado' in ('en_verificacion', 'por_pagar')
+                                    and coalesce((previsto ->> 'bono')::numeric, 0) > 0),
+    'valor_bonos', coalesce(sum((previsto ->> 'bono')::numeric) filter (
+                     where estado in ('valida', 'guardada') and previsto ->> 'resultado' in ('en_verificacion', 'por_pagar')), 0),
+    'ya_cliente', count(*) filter (where estado in ('valida', 'guardada') and previsto ->> 'resultado' in ('ya_cliente', 'cliente_previo')),
+    'revision_manual', count(*) filter (where estado in ('valida', 'guardada') and previsto ->> 'resultado' in
+                                          ('revision_manual', 'posible_auto_referido', 'afiliado_duplicado')),
+    'sin_referido', count(*) filter (where estado in ('valida', 'guardada') and previsto ->> 'resultado' = 'sin_referido'),
+    'vencidos', count(*) filter (where estado in ('valida', 'guardada') and previsto ->> 'resultado' = 'vencido'),
+    'otros', count(*) filter (where estado in ('valida', 'guardada') and coalesce(previsto ->> 'resultado', '') not in
+               ('en_verificacion', 'por_pagar', 'ya_cliente', 'cliente_previo', 'revision_manual', 'posible_auto_referido',
+                'afiliado_duplicado', 'sin_referido', 'vencido')),
+    'guardadas', count(*) filter (where estado = 'guardada'),
+    'fallidas', count(*) filter (where estado = 'fallida'))
+  from public.lotes_activaciones_filas where lote_id = p_lote;
+$$;
+
+-- Vista previa por partes: aplica las reglas a las filas pendientes sin
+-- guardarlas. Devuelve cuántas faltan; con 0, el lote queda validado.
+create or replace function public.simular_lote(p_lote uuid, p_limite int, p_ctx jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l public.lotes_activaciones;
+  r record;
+  v jsonb;
+  e jsonb;
+  v_resumen jsonb;
+  v_pendientes int;
+  v_bonos int;
+  v_valor numeric;
+begin
+  perform public.exigir_super_admin_activaciones();
+  perform public.fijar_contexto_bitacora(p_ctx);
+  select * into l from public.lotes_activaciones where id = p_lote for update;
+  if not found or l.estado <> 'validando' then
+    raise exception 'Este lote no está en validación' using errcode = '22023';
+  end if;
+
+  for r in
+    select id, datos from public.lotes_activaciones_filas
+     where lote_id = p_lote and estado = 'valida' and previsto is null
+     order by orden limit greatest(1, least(coalesce(p_limite, 200), 1000))
+  loop
+    e := public.revisar_existente_fila(l.tipo, r.datos);
+    if e is not null then
+      update public.lotes_activaciones_filas
+         set estado = e ->> 'estado', errores = array[e ->> 'mensaje'], previsto = e
+       where id = r.id;
+      continue;
+    end if;
+    v := public.simular_activacion(r.datos || jsonb_build_object('tipo', l.tipo), 'carga_masiva', p_lote);
+    if v ? 'error' then
+      update public.lotes_activaciones_filas
+         set estado = 'error',
+             errores = array[v ->> 'mensaje'], previsto = v
+       where id = r.id;
+    else
+      update public.lotes_activaciones_filas set previsto = v where id = r.id;
+    end if;
+  end loop;
+
+  select count(*) into v_pendientes from public.lotes_activaciones_filas
+   where lote_id = p_lote and estado = 'valida' and previsto is null;
+  if v_pendientes > 0 then
+    return jsonb_build_object('pendientes', v_pendientes, 'estado', 'validando');
+  end if;
+
+  v_resumen := public.resumen_lote(p_lote);
+  v_bonos := (v_resumen ->> 'bonos')::int;
+  v_valor := (v_resumen ->> 'valor_bonos')::numeric;
+  update public.lotes_activaciones
+     set resumen = v_resumen,
+         bonos_previstos = v_bonos,
+         valor_bonos_previsto = v_valor,
+         requiere_aprobacion = (v_bonos > 20 or v_valor > 1000000),
+         estado = case when (v_bonos > 20 or v_valor > 1000000) then 'pendiente_aprobacion' else 'validado' end,
+         validado_en = now(),
+         actualizado_en = now()
+   where id = p_lote
+  returning * into l;
+  perform public.anotar_bitacora('lote_validacion', null, p_lote, null, null,
+    jsonb_build_object('estado', l.estado, 'resumen', v_resumen, 'archivo_sha256', l.archivo_sha256,
+                       'archivo_repetido_de', l.archivo_repetido_de), null);
+  return jsonb_build_object('pendientes', 0, 'estado', l.estado);
+end;
+$$;
+
+-- Segunda aprobación: la da OTRO super_admin (no quien subió el archivo).
+create or replace function public.aprobar_lote(p_lote uuid, p_ctx jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l public.lotes_activaciones;
+begin
+  perform public.exigir_super_admin_activaciones();
+  perform public.fijar_contexto_bitacora(p_ctx);
+  select * into l from public.lotes_activaciones where id = p_lote for update;
+  if not found or l.estado <> 'pendiente_aprobacion' then
+    raise exception 'Este lote no está esperando aprobación' using errcode = '22023';
+  end if;
+  if l.creado_por is not distinct from auth.uid() then
+    raise exception 'La segunda aprobación debe darla OTRO super_admin (no quien subió el archivo)' using errcode = '22023';
+  end if;
+  update public.lotes_activaciones
+     set estado = 'aprobado', aprobado_por = auth.uid(), aprobado_en = now(), actualizado_en = now()
+   where id = p_lote;
+  perform public.anotar_bitacora('lote_segunda_aprobacion', null, p_lote, null, null,
+    jsonb_build_object('bonos_previstos', l.bonos_previstos, 'valor_bonos_previsto', l.valor_bonos_previsto), null);
+end;
+$$;
+
+create or replace function public.confirmar_lote(p_lote uuid, p_ctx jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l public.lotes_activaciones;
+begin
+  perform public.exigir_super_admin_activaciones();
+  perform public.fijar_contexto_bitacora(p_ctx);
+  select * into l from public.lotes_activaciones where id = p_lote for update;
+  if not found then
+    raise exception 'El lote no existe' using errcode = 'P0002';
+  end if;
+  if l.estado = 'pendiente_aprobacion' then
+    raise exception 'Este lote necesita la aprobación de un segundo super_admin antes de confirmarlo' using errcode = '22023';
+  end if;
+  if l.estado not in ('validado', 'aprobado') then
+    raise exception 'Este lote no se puede confirmar (estado: %)', l.estado using errcode = '22023';
+  end if;
+  if l.requiere_aprobacion and l.aprobado_en is null then
+    raise exception 'Este lote necesita la aprobación de un segundo super_admin' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.lotes_activaciones_filas where lote_id = p_lote and estado = 'valida') then
+    raise exception 'El lote no tiene filas válidas para guardar' using errcode = '22023';
+  end if;
+  update public.lotes_activaciones
+     set estado = 'procesando', confirmado_por = auth.uid(), confirmado_en = now(), actualizado_en = now()
+   where id = p_lote;
+  perform public.anotar_bitacora('lote_confirmacion', null, p_lote, null, null, l.resumen, null);
+end;
+$$;
+
+-- Guarda una parte de las filas válidas (cada llamada = una transacción).
+create or replace function public.procesar_lote(p_lote uuid, p_limite int, p_ctx jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l public.lotes_activaciones;
+  r record;
+  v jsonb;
+  e jsonb;
+  v_msg text;
+  v_det text;
+  v_pendientes int;
+  v_guardadas int;
+  v_fallidas int;
+  v_estado text;
+begin
+  perform public.exigir_super_admin_activaciones();
+  perform public.fijar_contexto_bitacora(p_ctx);
+  perform pg_advisory_xact_lock(hashtextextended('lote:' || p_lote::text, 0));
+  select * into l from public.lotes_activaciones where id = p_lote for update;
+  if not found or l.estado <> 'procesando' then
+    raise exception 'Este lote no se está procesando' using errcode = '22023';
+  end if;
+
+  for r in
+    select id, datos from public.lotes_activaciones_filas
+     where lote_id = p_lote and estado = 'valida'
+     order by orden limit greatest(1, least(coalesce(p_limite, 200), 1000))
+  loop
+    e := public.revisar_existente_fila(l.tipo, r.datos);
+    if e is not null then
+      update public.lotes_activaciones_filas
+         set estado = case when e ->> 'estado' = 'duplicada' then 'duplicada' else 'fallida' end,
+             errores = array[e ->> 'mensaje']
+       where id = r.id;
+      continue;
+    end if;
+    begin
+      v := public.crear_activacion_interna(r.datos || jsonb_build_object('tipo', l.tipo), 'carga_masiva', p_lote);
+      update public.lotes_activaciones_filas
+         set estado = 'guardada', activacion_id = (v ->> 'id')::uuid, previsto = v - 'id', errores = '{}'
+       where id = r.id;
+    exception when others then
+      get stacked diagnostics v_msg = message_text, v_det = pg_exception_detail;
+      update public.lotes_activaciones_filas
+         set estado = 'fallida', errores = array[public.mensaje_error_activacion(v_msg, v_det)]
+       where id = r.id;
+    end;
+  end loop;
+
+  select count(*) filter (where estado = 'valida'),
+         count(*) filter (where estado = 'guardada'),
+         count(*) filter (where estado = 'fallida')
+    into v_pendientes, v_guardadas, v_fallidas
+    from public.lotes_activaciones_filas where lote_id = p_lote;
+
+  if v_pendientes > 0 then
+    update public.lotes_activaciones
+       set filas_guardadas = v_guardadas, filas_fallidas = v_fallidas, actualizado_en = now()
+     where id = p_lote;
+    return jsonb_build_object('pendientes', v_pendientes, 'guardadas', v_guardadas, 'fallidas', v_fallidas, 'estado', 'procesando');
+  end if;
+
+  v_estado := case when v_guardadas = 0 then 'fallido' when v_fallidas = 0 then 'completo' else 'parcial' end;
+  update public.lotes_activaciones
+     set estado = v_estado, filas_guardadas = v_guardadas, filas_fallidas = v_fallidas,
+         resumen = public.resumen_lote(p_lote), terminado_en = now(), actualizado_en = now()
+   where id = p_lote;
+  perform public.anotar_bitacora('lote_procesado', null, p_lote, null, null,
+    jsonb_build_object('estado', v_estado, 'guardadas', v_guardadas, 'fallidas', v_fallidas), null);
+  return jsonb_build_object('pendientes', 0, 'guardadas', v_guardadas, 'fallidas', v_fallidas, 'estado', v_estado);
+end;
+$$;
+
+-- Revertir un lote completo (justificación obligatoria). No se puede si
+-- algún bono que el lote generó ya se pagó.
+create or replace function public.revertir_lote(p_lote uuid, p_justificacion text, p_ctx jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l public.lotes_activaciones;
+  v_pagados int;
+  v public.activaciones;
+  n int := 0;
+begin
+  perform public.exigir_super_admin_activaciones();
+  if length(trim(coalesce(p_justificacion, ''))) < 15 then
+    raise exception 'La justificación es obligatoria (mínimo 15 caracteres)' using errcode = '22023';
+  end if;
+  perform public.fijar_contexto_bitacora(p_ctx);
+  perform pg_advisory_xact_lock(hashtextextended('lote:' || p_lote::text, 0));
+  select * into l from public.lotes_activaciones where id = p_lote for update;
+  if not found or l.estado not in ('completo', 'parcial') then
+    raise exception 'Solo se puede revertir un lote ya procesado (completo o parcial)' using errcode = '22023';
+  end if;
+
+  -- Bonos pagados DESPUÉS de que el lote los asociara
+  select count(*) into v_pagados
+    from public.activaciones a
+    join public.activaciones_vinculos k on k.activacion_id = a.id
+    join public.referidos x on x.id = k.referido_id
+    join public.pagos p on p.id = x.pago_id
+   where a.lote_id = p_lote and a.estado <> 'anulado' and p.created_at >= k.creado_en;
+  if v_pagados > 0 then
+    raise exception 'No se puede revertir: % bono(s) que generó este lote ya se pagaron', v_pagados using errcode = '22023';
+  end if;
+
+  perform set_config('app.accion', 'Reversión de un lote de activaciones', true);
+  perform set_config('app.motivo', trim(p_justificacion), true);
+  for v in select * from public.activaciones where lote_id = p_lote and estado <> 'anulado' order by creado_en for update loop
+    update public.activaciones set estado = 'anulado', actualizado_por = auth.uid() where id = v.id;
+    perform public.aplicar_activacion(v.id);
+    perform public.anotar_bitacora('anulacion', v.id, p_lote, v.referido_id,
+      public.foto_activacion(v), jsonb_build_object('estado', 'anulado'), trim(p_justificacion));
+    n := n + 1;
+  end loop;
+
+  update public.lotes_activaciones
+     set estado = 'revertido', revertido_por = auth.uid(), revertido_en = now(),
+         motivo_reversion = left(trim(p_justificacion), 1000), actualizado_en = now()
+   where id = p_lote;
+  perform public.anotar_bitacora('lote_reversion', null, p_lote, null,
+    jsonb_build_object('estado', l.estado), jsonb_build_object('estado', 'revertido', 'anuladas', n), trim(p_justificacion));
+  return jsonb_build_object('anuladas', n);
+end;
+$$;
+
+-- Descartar un lote que todavía no se confirmó (no guarda nada).
+create or replace function public.descartar_lote(p_lote uuid, p_ctx jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.exigir_super_admin_activaciones();
+  perform public.fijar_contexto_bitacora(p_ctx);
+  update public.lotes_activaciones
+     set estado = 'descartado', actualizado_en = now()
+   where id = p_lote and estado in ('subiendo', 'validando', 'rechazado', 'validado', 'pendiente_aprobacion', 'aprobado');
+  if not found then
+    raise exception 'Este lote ya no se puede descartar' using errcode = '22023';
+  end if;
+  delete from public.lotes_activaciones_filas where lote_id = p_lote;
+  perform public.anotar_bitacora('lote_descartado', null, p_lote, null, null, null, null);
+end;
+$$;
+
+-- Nota de ajuste aplicada en un pago (o descartada), con lo que se decidió.
+create or replace function public.resolver_nota_ajuste(p_id uuid, p_resolucion text, p_ctx jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.notas_ajuste_pago;
+begin
+  perform public.exigir_super_admin_activaciones();
+  if length(trim(coalesce(p_resolucion, ''))) < 15 then
+    raise exception 'Escribe qué se decidió (mínimo 15 caracteres)' using errcode = '22023';
+  end if;
+  perform public.fijar_contexto_bitacora(p_ctx);
+  update public.notas_ajuste_pago
+     set resuelta_por = auth.uid(), resuelta_en = now(), resolucion = left(trim(p_resolucion), 1000)
+   where id = p_id and resuelta_en is null
+  returning * into v;
+  if not found then
+    raise exception 'La nota no existe o ya se resolvió' using errcode = 'P0002';
+  end if;
+  perform public.anotar_bitacora('nota_ajuste_resuelta', v.activacion_id, null, v.referido_id,
+    jsonb_build_object('nota', v.nota), jsonb_build_object('resolucion', v.resolucion), trim(p_resolucion));
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Tareas del servidor (cron diario)
+-- ---------------------------------------------------------------------
+
+-- Archivos de más de 90 días: el servidor los borra del bucket y llama a
+-- marcar_archivos_borrados. La bitácora se conserva.
+create or replace function public.archivos_activaciones_por_borrar()
+returns table (lote_id uuid, archivo_path text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select l.id, l.archivo_path from public.lotes_activaciones l
+   where l.creado_en < now() - interval '90 days' and l.archivo_borrado_en is null
+   order by l.creado_en limit 500;
+$$;
+
+create or replace function public.marcar_archivos_borrados(p_lotes uuid[])
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  n int;
+begin
+  update public.lotes_activaciones
+     set archivo_borrado_en = now(), actualizado_en = now()
+   where id = any(p_lotes) and archivo_borrado_en is null and creado_en < now() - interval '90 days';
+  get diagnostics n = row_count;
+  -- Las filas del archivo (con datos personales) también se borran
+  delete from public.lotes_activaciones_filas where lote_id = any(p_lotes)
+     and exists (select 1 from public.lotes_activaciones l where l.id = lote_id and l.archivo_borrado_en is not null);
+  if n > 0 then
+    perform public.anotar_bitacora('archivos_borrados', null, null, null, null,
+      jsonb_build_object('lotes', to_jsonb(p_lotes), 'cantidad', n), 'Borrado automático a los 90 días');
+  end if;
+  return n;
+end;
+$$;
+
+-- Cuando la hoja se desactiva (el módulo es la única fuente): los
+-- referidos sin activación quedan "revisados" cada día, para que la regla
+-- de vencimiento (plazo sin activarse) siga funcionando sin la hoja.
+create or replace function public.marcar_revision_sin_hoja()
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  n int;
+begin
+  perform set_config('app.accion', 'Revisión diaria (módulo de activaciones)', true);
+  update public.referidos x
+     set cruce_actualizado_en = now()
+   where not x.editado_manual
+     and x.estado_bono in ('pendiente_confirmacion', 'estimado')
+     and x.bono_fijado_en is null
+     and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = x.id);
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+
+-- Un referido NUEVO cuya persona ya tiene una activación: queda asociado
+-- (para poder revertirlo si esa activación se anula) y en la bitácora.
+create or replace function public.vincular_referido_nuevo()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_act uuid;
+begin
+  if not coalesce(new.cliente_previo, false) then
+    return null;
+  end if;
+  select a.id into v_act from public.activaciones a
+   where a.estado <> 'anulado' and a.identificadores && new.identificadores
+   order by a.creado_en limit 1;
+  if v_act is null then
+    return null;
+  end if;
+  insert into public.activaciones_vinculos (activacion_id, referido_id, antes)
+  values (v_act, new.id, public.foto_referido(new) || jsonb_build_object(
+    'cliente_previo', null, 'estado_bono', 'estimado', 'bono', null, 'en_hoja', null, 'afiliado_atom', null))
+  on conflict do nothing;
+  perform public.anotar_bitacora('cambio_automatico', v_act, null, new.id, null,
+    jsonb_build_object('estado_bono', new.estado_bono, 'bono', new.bono),
+    'Nuevo referido que ya era cliente (tiene una activación registrada)');
+  return null;
+end;
+$$;
+
+drop trigger if exists referidos_vinculo_activacion on public.referidos;
+create trigger referidos_vinculo_activacion
+  after insert on public.referidos
+  for each row execute function public.vincular_referido_nuevo();
+
+-- ---------------------------------------------------------------------
+-- STORAGE: archivos de carga masiva (bucket PRIVADO, máx. 10 MB, solo
+-- .xlsx, .csv y .zip). Ruta: <id del lote>/<archivo>. Solo el
+-- super_admin puede verlos; nadie sube directamente: el servidor da un
+-- permiso de un solo uso después de verificar al super_admin.
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('activaciones-cargas', 'activaciones-cargas', false, 10485760,
+        array['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/csv', 'application/zip'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "activaciones: solo super_admin" on storage.objects;
+create policy "activaciones: solo super_admin"
+  on storage.objects for select
+  to authenticated
+  using (bucket_id = 'activaciones-cargas' and public.es_super_admin());
+
+-- ---------------------------------------------------------------------
+-- Seguridad de las tablas del módulo: SOLO el super_admin las ve (RLS);
+-- nadie las cambia directo (solo las funciones de arriba, que verifican
+-- el rol). Los referentes no ven nada de esto.
+-- ---------------------------------------------------------------------
+alter table public.lotes_activaciones       enable row level security;
+alter table public.lotes_activaciones_filas enable row level security;
+alter table public.activaciones             enable row level security;
+alter table public.activaciones_vinculos    enable row level security;
+alter table public.notas_ajuste_pago        enable row level security;
+alter table public.bitacora_activaciones    enable row level security;
+
+drop policy if exists "super_admin ve lotes"        on public.lotes_activaciones;
+drop policy if exists "super_admin ve filas lote"   on public.lotes_activaciones_filas;
+drop policy if exists "super_admin ve activaciones" on public.activaciones;
+drop policy if exists "super_admin ve vinculos"     on public.activaciones_vinculos;
+drop policy if exists "super_admin ve notas ajuste" on public.notas_ajuste_pago;
+drop policy if exists "super_admin ve bitacora"     on public.bitacora_activaciones;
+
+create policy "super_admin ve lotes"        on public.lotes_activaciones       for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve filas lote"   on public.lotes_activaciones_filas for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve activaciones" on public.activaciones             for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve vinculos"     on public.activaciones_vinculos    for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve notas ajuste" on public.notas_ajuste_pago        for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve bitacora"     on public.bitacora_activaciones    for select to authenticated using (public.es_super_admin());
+
+revoke all on public.lotes_activaciones, public.lotes_activaciones_filas, public.activaciones,
+              public.activaciones_vinculos, public.notas_ajuste_pago, public.bitacora_activaciones
+  from anon, authenticated, service_role;
+grant select on public.lotes_activaciones, public.lotes_activaciones_filas, public.activaciones,
+                public.activaciones_vinculos, public.notas_ajuste_pago, public.bitacora_activaciones
+  to authenticated, service_role;
+-- La bitácora: NADIE (ni el servidor) puede insertar directo, editar,
+-- borrar ni vaciar. Solo las funciones del módulo escriben en ella.
+
+-- Funciones del módulo: internas (nadie las llama directo), del
+-- super_admin (verifican el rol) y del servidor (cron).
+do $$
+declare
+  f text;
+begin
+  foreach f in array array[
+    'bitacora_solo_insercion()', 'fijar_contexto_bitacora(jsonb)',
+    'anotar_bitacora(text, uuid, uuid, uuid, jsonb, jsonb, text)', 'validar_activacion()',
+    'activacion_de_persona(text[])', 'foto_referido(public.referidos)', 'restaurar_referido(uuid, jsonb)',
+    'soltar_vinculos(uuid, boolean)', 'aplicar_activacion(uuid)', 'foto_activacion(public.activaciones)',
+    'referidos_de_activacion(uuid)', 'crear_activacion_interna(jsonb, text, uuid)',
+    'mensaje_error_activacion(text, text)', 'simular_activacion(jsonb, text, uuid)',
+    'editar_activacion_interna(uuid, jsonb, text)', 'exigir_super_admin_activaciones()',
+    'revisar_existente_fila(text, jsonb)', 'resumen_lote(uuid)', 'vincular_referido_nuevo()',
+    'previsualizar_activacion(jsonb)', 'crear_activacion(jsonb, jsonb)',
+    'editar_activacion(uuid, jsonb, text, jsonb)', 'previsualizar_edicion_activacion(uuid, jsonb)',
+    'crear_lote_activaciones(text, text, bigint, jsonb)', 'registrar_archivo_lote(uuid, text, text, bigint)',
+    'rechazar_lote(uuid, text, jsonb)', 'agregar_filas_lote(uuid, jsonb)', 'simular_lote(uuid, integer, jsonb)',
+    'aprobar_lote(uuid, jsonb)', 'confirmar_lote(uuid, jsonb)', 'procesar_lote(uuid, integer, jsonb)',
+    'revertir_lote(uuid, text, jsonb)', 'descartar_lote(uuid, jsonb)', 'resolver_nota_ajuste(uuid, text, jsonb)',
+    'archivos_activaciones_por_borrar()', 'marcar_archivos_borrados(uuid[])', 'marcar_revision_sin_hoja()'
+  ] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated, service_role', f);
+  end loop;
+  -- Del super_admin (cada una verifica el rol por dentro)
+  foreach f in array array[
+    'previsualizar_activacion(jsonb)', 'crear_activacion(jsonb, jsonb)',
+    'editar_activacion(uuid, jsonb, text, jsonb)', 'previsualizar_edicion_activacion(uuid, jsonb)',
+    'crear_lote_activaciones(text, text, bigint, jsonb)', 'registrar_archivo_lote(uuid, text, text, bigint)',
+    'rechazar_lote(uuid, text, jsonb)', 'agregar_filas_lote(uuid, jsonb)', 'simular_lote(uuid, integer, jsonb)',
+    'aprobar_lote(uuid, jsonb)', 'confirmar_lote(uuid, jsonb)', 'procesar_lote(uuid, integer, jsonb)',
+    'revertir_lote(uuid, text, jsonb)', 'descartar_lote(uuid, jsonb)', 'resolver_nota_ajuste(uuid, text, jsonb)'
+  ] loop
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+  -- Del servidor (cron diario, con la clave secreta)
+  foreach f in array array[
+    'archivos_activaciones_por_borrar()', 'marcar_archivos_borrados(uuid[])', 'marcar_revision_sin_hoja()'
+  ] loop
+    execute format('grant execute on function public.%s to service_role', f);
+  end loop;
+end $$;
 
 -- ---------------------------------------------------------------------
 -- Guardar el resultado del cruce con la Google Sheet en un solo paso.
@@ -1536,7 +3392,8 @@ create trigger referidos_historial_cambios
 -- Si la fila de la hoja coincide con CUALQUIER identificador del
 -- referente (también los que tuvo antes), el referido queda como
 -- "posible_auto_referido": bono 0 y en revisión del super_admin.
--- No toca referidos editados a mano, pagados, vencidos ni ya clientes.
+-- No toca referidos editados a mano, pagados, vencidos ni ya clientes, ni
+-- los que maneja el módulo de activaciones (prima el módulo).
 -- Solo la puede ejecutar el servidor (clave secreta); ver permisos abajo.
 -- ---------------------------------------------------------------------
 drop function if exists public.aplicar_cruce(jsonb);
@@ -1593,7 +3450,9 @@ begin
    where r.id = d.id
      and f.id = r.referente_id
      and not r.editado_manual
-     and r.estado_bono not in ('pagado', 'vencido', 'ya_cliente');
+     and r.estado_bono not in ('pagado', 'vencido', 'ya_cliente')
+     -- Mientras conviven la hoja y el módulo de activaciones, prima el módulo
+     and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = r.id);
   get diagnostics n = row_count;
 
   -- Bonos YA PAGADOS en sus primeros 30 días desde la activación: si el
@@ -1607,7 +3466,8 @@ begin
      and r.pagado_con_riesgo_en is null
      and r.afiliado_atom
      and not coalesce(d.activo, false)
-     and now() < coalesce(r.fecha_activacion, r.bono_fijado_en) + interval '30 days';
+     and now() < coalesce(r.fecha_activacion, r.bono_fijado_en) + interval '30 days'
+     and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = r.id);
   return n;
 end;
 $$;
@@ -2486,7 +4346,9 @@ as $$
       ) order by t.orden)
       from unnest(array['super_admins','reglas_programa','reglas_historial','referentes','referentes_historial',
                         'planes','referidos','pagos','referidos_historial','registros_intentos',
-                        'telefonos_bloqueados','ejecuciones_cruce','errores_sistema','resumenes_admin'])
+                        'telefonos_bloqueados','ejecuciones_cruce','errores_sistema','resumenes_admin',
+                        'lotes_activaciones','lotes_activaciones_filas','activaciones','activaciones_vinculos',
+                        'notas_ajuste_pago','bitacora_activaciones'])
            with ordinality as t(nombre, orden)
       left join pg_class c on c.relname = t.nombre and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
     ),
@@ -2502,7 +4364,8 @@ as $$
         'referidos.hoja_identificadores','referidos.revision','referidos.es_referente',
         'referentes.telefono_pais','referidos.telefono_pais','referidos.correo_oculto','registros_intentos.tipo',
         'referidos.pagado_con_riesgo_en','referidos.riesgo_revisado_en','super_admins.recibe_resumen',
-        'reglas_programa.valor_smmlv'
+        'reglas_programa.valor_smmlv','referidos.aviso_por_pagar_en','activaciones.identificadores',
+        'activaciones.referido_elegido','lotes_activaciones.requiere_aprobacion','bitacora_activaciones.navegador'
       ]) as x(col)
       where not exists (
         select 1 from information_schema.columns ic
@@ -2527,7 +4390,12 @@ as $$
         'normalizar_dropi_telefono','identificadores_persona','validar_identidad_referente','estado_identidad_referente',
         'celular_pais','telefono_es_falso','problema_telefono','validar_telefono','telefonos_sospechosos',
         'ocultar_correo','registrar_intento','iniciar_cruce','terminar_cruce',
-        'revisar_riesgo_pago','cambiar_resumen_admin','destinatarios_resumen_admin'
+        'revisar_riesgo_pago','cambiar_resumen_admin','destinatarios_resumen_admin',
+        'bitacora_solo_insercion','anotar_bitacora','validar_activacion','aplicar_activacion','soltar_vinculos',
+        'crear_activacion','previsualizar_activacion','editar_activacion','previsualizar_edicion_activacion',
+        'crear_lote_activaciones','registrar_archivo_lote','agregar_filas_lote','simular_lote','aprobar_lote',
+        'confirmar_lote','procesar_lote','revertir_lote','descartar_lote','resolver_nota_ajuste',
+        'archivos_activaciones_por_borrar','marcar_archivos_borrados','marcar_revision_sin_hoja','vincular_referido_nuevo'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (
@@ -2539,7 +4407,8 @@ as $$
         'al_crear_usuario','referidos_alta_validar','referidos_calcular_bono','referidos_historial_cambios',
         'planes_recalcular','reglas_recalcular','reglas_historial_cambios','reglas_no_borrar',
         'referidos_updated_at','referentes_updated_at','planes_updated_at','reglas_updated_at','referentes_identidad',
-        'referentes_a_telefono','referidos_a_telefono'
+        'referentes_a_telefono','referidos_a_telefono','activaciones_validar','bitacora_no_editar',
+        'bitacora_no_vaciar','referidos_vinculo_activacion'
       ]) with ordinality as d(nombre, orden)
     ),
     'reglas', (select to_jsonb(r) - 'id' from public.reglas_programa r where r.id),
@@ -2552,6 +4421,25 @@ as $$
       select 1 from pg_policies
       where schemaname = 'storage' and tablename = 'objects'
         and policyname = 'soportes: ver los propios o super_admin'
+    ),
+    'bucket_activaciones', (
+      select jsonb_build_object(
+        'publico', b.public, 'limite', b.file_size_limit, 'tipos', to_jsonb(b.allowed_mime_types))
+      from storage.buckets b where b.id = 'activaciones-cargas'
+    ),
+    'politica_storage_activaciones', exists (
+      select 1 from pg_policies
+      where schemaname = 'storage' and tablename = 'objects'
+        and policyname = 'activaciones: solo super_admin'
+    ),
+    -- ¿La bitácora es de solo inserción? (nadie tiene permiso de cambiarla)
+    'bitacora_protegida', (
+      not has_table_privilege('authenticated', 'public.bitacora_activaciones', 'UPDATE')
+      and not has_table_privilege('authenticated', 'public.bitacora_activaciones', 'DELETE')
+      and not has_table_privilege('service_role', 'public.bitacora_activaciones', 'UPDATE')
+      and not has_table_privilege('service_role', 'public.bitacora_activaciones', 'DELETE')
+      and not has_table_privilege('service_role', 'public.bitacora_activaciones', 'TRUNCATE')
+      and exists (select 1 from pg_trigger g where g.tgname = 'bitacora_no_editar' and not g.tgisinternal)
     ),
     'super_admins', (select count(*) from public.super_admins)
   );
