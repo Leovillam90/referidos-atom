@@ -62,8 +62,8 @@ export const esquemaReferido = z.object({
   nombre: campoNombre,
   // Que el plan exista y esté activo se verifica contra la tabla "planes"
   plan_solicitado: z.string().trim().min(1, { error: "Elige el plan que te interesa" }),
+  // El correo de su cuenta Dropi: es a la vez su correo y su cuenta Dropi
   correo: campoCorreo,
-  cuenta_dropi: campoCuentaDropi,
   tipo: z.enum(["proveedor", "marca"], { error: "Elige si eres proveedor o marca" }),
   autoriza_datos: campoAutorizaDatos,
 });

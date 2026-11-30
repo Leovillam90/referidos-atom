@@ -63,7 +63,6 @@ function leerValores(formData: FormData) {
     correo: leer(formData, "correo"),
     telefono: leer(formData, "telefono"),
     telefono_pais: leer(formData, "telefono_pais"),
-    cuenta_dropi: leer(formData, "cuenta_dropi"),
     tipo: leer(formData, "tipo"),
   };
 }
@@ -147,9 +146,9 @@ async function registrarReferidoSinCapturar(
     };
   }
 
-  // No auto-referirse: CUALQUIER identificador del formulario (correo,
-  // teléfono o cuenta Dropi, en cualquier campo) contra CUALQUIERA del
-  // referente, incluidos los que tuvo antes.
+  // No auto-referirse: CUALQUIER identificador del formulario (correo de
+  // la cuenta Dropi o teléfono) contra CUALQUIERA del referente (correo,
+  // teléfono y cuenta Dropi), incluidos los que tuvo antes.
   if (coinciden(identificadoresPersona(datos), referente.identificadores ?? [])) {
     return conWhatsApp(MENSAJES.autoReferido, valores);
   }
@@ -171,7 +170,10 @@ async function registrarReferidoSinCapturar(
       correo: datos.correo,
       telefono: datos.telefono, // formato estándar (E.164 sin "+")
       telefono_pais: datos.telefono_pais,
-      cuenta_dropi: datos.cuenta_dropi,
+      // El referido se identifica con el correo de su cuenta Dropi: ese
+      // correo ES su cuenta Dropi (la columna sigue siendo obligatoria y
+      // los referidos anteriores conservan la que escribieron aparte).
+      cuenta_dropi: datos.correo,
       tipo: datos.tipo,
       // Prueba de la autorización (Ley 1581 de 2012)
       autoriza_datos: true,

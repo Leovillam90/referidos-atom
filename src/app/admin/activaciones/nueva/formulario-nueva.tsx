@@ -45,7 +45,6 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
     nombre: valores.nombre,
     correo: valores.correo,
     celular: valores.celular,
-    cuenta_dropi: valores.cuenta_dropi,
     plan: valores.plan,
     fecha: valores.fecha,
     hora: valores.hora,
@@ -84,7 +83,6 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
       nombre: v.nombre || r.nombre || "",
       correo: v.correo || r.correo,
       celular: v.celular || r.telefono,
-      cuenta_dropi: v.cuenta_dropi || r.cuenta_dropi,
     }));
   }
 
@@ -173,7 +171,8 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
               autoComplete="off"
             />
             <p className="text-xs text-muted-foreground">
-              Si no eliges ninguno, el sistema lo busca solo por correo, celular y cuenta Dropi. Elegirlo sirve cuando el
+              Si no eliges ninguno, el sistema lo busca solo por el correo de la cuenta Dropi y el celular (también contra
+              la cuenta Dropi de los referidos anteriores). Elegirlo sirve cuando el
               cliente se activó con datos distintos a los de su registro.
             </p>
             {encontrados.length > 0 && (
@@ -201,9 +200,8 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         {campo("nombre", "Nombre del cliente", { autoComplete: "off", maxLength: 120 })}
-        {campo("correo", "Correo de la cuenta ATOM/Dropi (buyer_email)", { type: "email", autoComplete: "off" })}
-        {campo("celular", "Celular (opcional, con indicativo)", { inputMode: "tel", placeholder: "573104827756", autoComplete: "off" })}
-        {campo("cuenta_dropi", "Cuenta Dropi (opcional)", { autoComplete: "off" })}
+        {campo("correo", "Correo de la cuenta Dropi", { type: "email", autoComplete: "off" })}
+        {campo("celular", "Celular (muy recomendado, con indicativo)", { inputMode: "tel", placeholder: "573104827756", autoComplete: "off" })}
         <div className="grid gap-1.5">
           <Label htmlFor="plan">Plan</Label>
           <select id="plan" value={valores.plan} onChange={(e) => cambiar("plan", e.target.value)} className={selectClase}>

@@ -22,7 +22,15 @@ export type EstadoActivacion = "activo" | "inactivo" | "cancelado" | "reembolsad
 
 export type Campo = "nombre" | "correo" | "celular" | "cuenta_dropi" | "plan" | "fecha" | "hora" | "estado" | "notas";
 
-/** Columnas de la plantilla, en orden. */
+/**
+ * Columnas que se leen, en orden. El cliente se identifica por el correo
+ * de su cuenta Dropi (obligatorio) y el celular (muy recomendado).
+ * Se aceptan también los títulos anteriores ("Correo (buyer_email)",
+ * "Cuenta Dropi") para no romper archivos ya preparados: "Cuenta Dropi"
+ * ya no está en la plantilla (enPlantilla: false) pero, si viene, se lee
+ * como identificador adicional; si el archivo no trae columna de correo,
+ * se usa como el correo.
+ */
 export const COLUMNAS: {
   campo: Campo;
   titulo: string;
@@ -30,29 +38,38 @@ export const COLUMNAS: {
   obligatoria: (tipo: TipoLote) => boolean;
   ayuda: string;
   ejemplo: string;
+  enPlantilla: boolean;
 }[] = [
   { campo: "nombre", titulo: "Nombre del cliente", alias: ["nombre", "nombre cliente", "cliente", "nombre completo"],
-    obligatoria: () => true, ayuda: "Obligatorio", ejemplo: "Ana Pérez" },
-  { campo: "correo", titulo: "Correo (buyer_email)",
-    alias: ["correo", "buyer email", "email", "e mail", "correo electronico", "correo de la cuenta", "correo atom", "correo dropi", "mail"],
-    obligatoria: () => true, ayuda: "Obligatorio. El de la cuenta ATOM/Dropi", ejemplo: "ana.perez@gmail.com" },
+    obligatoria: () => true, ayuda: "Obligatorio", ejemplo: "Ana Pérez", enPlantilla: true },
+  { campo: "correo", titulo: "Correo de la cuenta Dropi",
+    alias: ["correo (buyer_email)", "correo", "buyer email", "email", "e mail", "correo electronico", "correo de la cuenta",
+      "correo cuenta dropi", "correo de cuenta dropi", "correo atom", "correo dropi", "mail"],
+    obligatoria: () => true, ayuda: "Obligatorio. El mismo con el que el cliente entra a Dropi y se activó en ATOM",
+    ejemplo: "ana.perez@gmail.com", enPlantilla: true },
   { campo: "celular", titulo: "Celular", alias: ["celular", "telefono", "movil", "whatsapp", "numero", "celular e164"],
-    obligatoria: () => false, ayuda: "Opcional. Con indicativo, ej. 573104827756", ejemplo: "573104827756" },
-  { campo: "cuenta_dropi", titulo: "Cuenta Dropi", alias: ["cuenta dropi", "dropi", "usuario dropi", "tienda dropi"],
-    obligatoria: () => false, ayuda: "Opcional", ejemplo: "tienda-ana" },
+    obligatoria: () => false, ayuda: "Muy recomendado (ayuda a encontrar al referido). Con indicativo, ej. 573104827756",
+    ejemplo: "573104827756", enPlantilla: true },
   { campo: "plan", titulo: "Plan", alias: ["plan", "plan atom", "nombre plan"],
-    obligatoria: () => true, ayuda: "Obligatorio. Un plan de la tabla planes", ejemplo: "Plan Experto" },
+    obligatoria: () => true, ayuda: "Obligatorio. Un plan de la tabla planes", ejemplo: "Plan Experto", enPlantilla: true },
   { campo: "fecha", titulo: "Fecha de activación",
     alias: ["fecha", "fecha activacion", "fecha de activacion", "fecha de pago", "fecha pago", "fecha de activacion pago", "fecha activacion pago"],
     obligatoria: (tipo) => tipo === "activacion_nueva",
-    ayuda: "DD/MM/AAAA. Obligatoria en activaciones nuevas; opcional en clientes previos", ejemplo: "05/11/2026" },
+    ayuda: "DD/MM/AAAA. Obligatoria en activaciones nuevas; opcional en clientes previos", ejemplo: "05/11/2026", enPlantilla: true },
   { campo: "hora", titulo: "Hora", alias: ["hora", "hora activacion", "hora de activacion", "hora de pago", "hora pago"],
-    obligatoria: () => false, ayuda: "Opcional, hora Colombia (HH:MM). Evita la revisión manual si fue el mismo día del registro", ejemplo: "14:30" },
+    obligatoria: () => false, ayuda: "Opcional, hora Colombia (HH:MM). Evita la revisión manual si fue el mismo día del registro", ejemplo: "14:30",
+    enPlantilla: true },
   { campo: "estado", titulo: "Estado", alias: ["estado", "estado cliente", "estado manual"],
-    obligatoria: () => false, ayuda: "Opcional: activo (por defecto), inactivo, cancelado o reembolsado", ejemplo: "activo" },
+    obligatoria: () => false, ayuda: "Opcional: activo (por defecto), inactivo, cancelado o reembolsado", ejemplo: "activo", enPlantilla: true },
   { campo: "notas", titulo: "Notas", alias: ["notas", "nota", "observaciones", "observacion", "comentarios"],
-    obligatoria: () => false, ayuda: "Opcional", ejemplo: "" },
+    obligatoria: () => false, ayuda: "Opcional", ejemplo: "", enPlantilla: true },
+  // Título anterior: ya no va en la plantilla (ver arriba)
+  { campo: "cuenta_dropi", titulo: "Cuenta Dropi", alias: ["cuenta dropi", "dropi", "usuario dropi", "tienda dropi"],
+    obligatoria: () => false, ayuda: "Título anterior: se lee si viene, ya no hace falta", ejemplo: "", enPlantilla: false },
 ];
+
+/** Las columnas de la plantilla que se descarga, en orden. */
+export const COLUMNAS_PLANTILLA = COLUMNAS.filter((c) => c.enPlantilla);
 
 /** "Fecha de Activación (DD/MM/AAAA)*" → "fecha de activacion" */
 export function normalizarTitulo(t: unknown) {
@@ -160,6 +177,13 @@ function encontrarTitulos(tabla: Tabla, tipo: TipoLote): { fila: number; columna
     };
   }
   if (mejor.repetida) return { error: `En ${nombre} la columna «${mejor.repetida}» aparece dos veces.` };
+  // Archivo con el título anterior "Cuenta Dropi" y sin columna de correo:
+  // esa columna es el correo de la cuenta Dropi.
+  const dropi = mejor.columnas.get("cuenta_dropi");
+  if (!mejor.columnas.has("correo") && dropi !== undefined) {
+    mejor.columnas.set("correo", dropi);
+    mejor.columnas.delete("cuenta_dropi");
+  }
   const encontrados = tabla.filas[mejor.indice].valores.map(comoTexto).filter(Boolean);
   const faltan = COLUMNAS.filter((c) => c.obligatoria(tipo) && !mejor.columnas.has(c.campo)).map((c) => `«${c.titulo}»`);
   if (faltan.length) {
