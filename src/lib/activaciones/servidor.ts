@@ -59,7 +59,7 @@ export type Activacion = {
 const COLUMNAS_ACTIVACION =
   "id, tipo, nombre, buyer_email, celular, cuenta_dropi, plan_id, fecha_activacion, hora_activacion, estado, origen, " +
   "lote_id, referido_id, referido_elegido, resultado, detalle, reactivado_en, notas, creado_por, creado_en, actualizado_en, " +
-  "referido:referidos(id, nombre, correo, estado_bono, bono, referente:referentes(id, nombre))";
+  "referido:referidos!activaciones_referido_id_fkey(id, nombre, correo, estado_bono, bono, referente:referentes(id, nombre))";
 
 export type FiltroActivaciones = { tipo?: string; estado?: string; resultado?: string; q?: string; pagina?: number };
 export const POR_PAGINA = 50;
