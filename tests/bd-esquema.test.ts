@@ -151,6 +151,11 @@ test("funciones de super_admin y del servidor: authenticated no ejecuta las del 
     "registrar_intento(text, inet, integer)", "confirmar_referido(text)", "estado_identidad_referente(text, text, text)",
     "iniciar_cruce(text)", "terminar_cruce(bigint, boolean, jsonb, text)", "diagnostico()", "problema_telefono(text, text)",
     "identidad_ocupada(text[], uuid, boolean)", "dominio_excluido(text)", "buscar_plan_id(text)", "destinatarios_resumen_admin()",
+    // Módulo de activaciones: internas (sin verificar el rol) y del cron
+    "aplicar_activacion(uuid)", "crear_activacion_interna(jsonb, text, uuid)", "editar_activacion_interna(uuid, jsonb, text)",
+    "simular_activacion(jsonb, text, uuid)", "soltar_vinculos(uuid, boolean)", "restaurar_referido(uuid, jsonb)",
+    "anotar_bitacora(text, uuid, uuid, uuid, jsonb, jsonb, text)", "fijar_contexto_bitacora(jsonb)",
+    "archivos_activaciones_por_borrar()", "marcar_archivos_borrados(uuid[])", "marcar_revision_sin_hoja()",
   ];
   for (const f of soloServidor) {
     const [r] = await b.sql<{ puede: boolean }>(

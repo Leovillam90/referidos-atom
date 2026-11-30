@@ -3,6 +3,7 @@ import { claveAutorizada } from "@/lib/clave-servidor";
 import { verificarConexionCorreo } from "@/lib/correo";
 import { verificarSuperAdmin } from "@/lib/datos-admin";
 import { verificarConexionHoja } from "@/lib/hoja-afiliados";
+import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import { ocultarDatos, textoError } from "@/lib/registro";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 
@@ -58,7 +59,8 @@ export async function GET(request: NextRequest) {
         .maybeSingle<{ estado: string; iniciado_en: string }>();
       return ultimo ? `último cruce: ${ultimo.estado} (${ultimo.iniciado_en})` : "sin cruces registrados";
     }),
-    revisar(() => verificarConexionHoja()),
+    // Con la hoja desactivada (módulo de activaciones como única fuente) no se revisa
+    revisar(async () => (HOJA_ACTIVA ? verificarConexionHoja() : "desactivada: la fuente es el módulo de activaciones")),
     revisar(async () => ((await verificarConexionCorreo()) === "sin_configurar" ? "SMTP sin configurar" : undefined)),
   ]);
 

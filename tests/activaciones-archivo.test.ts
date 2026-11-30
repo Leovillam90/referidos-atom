@@ -1,0 +1,222 @@
+/**
+ * npm test — lectura de los archivos de carga masiva (src/lib/activaciones):
+ * Excel, CSV y ZIP; columnas flexibles; fechas; errores por fila;
+ * repetidos; y los controles de seguridad (macros, tipo real, zip bomb).
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import { strToU8, zipSync } from "fflate";
+import { ErrorArchivo, leerArchivoCarga, leerCsv } from "../src/lib/activaciones/archivo";
+import { interpretarTablas, type PlanCarga } from "../src/lib/activaciones/filas";
+import { fechaEnPalabras, leerFecha, leerHora } from "../src/lib/activaciones/fechas";
+import { libroExcel, plantillaExcel, textoSeguro } from "../src/lib/activaciones/excel";
+
+const PLANES: PlanCarga[] = [
+  { id: "escala", nombre: "Plan Escala", alias: ["Escala mensual"] },
+  { id: "experto", nombre: "Plan Experto", alias: [] },
+  { id: "control", nombre: "Plan Control", alias: [] },
+];
+const HOY = "2026-11-30";
+
+async function xlsx(filas: unknown[][], opciones: { hojaOculta?: boolean } = {}) {
+  const libro = new ExcelJS.Workbook();
+  if (opciones.hojaOculta) libro.addWorksheet("vieja").state = "hidden";
+  const h = libro.addWorksheet("Datos");
+  for (const f of filas) h.addRow(f);
+  return new Uint8Array(await libro.xlsx.writeBuffer());
+}
+
+async function leer(nombre: string, bytes: Uint8Array, tipo: "activacion_nueva" | "cliente_previo" = "activacion_nueva") {
+  return interpretarTablas(await leerArchivoCarga(nombre, bytes), tipo, PLANES, HOY);
+}
+
+const TITULOS = ["Nombre del cliente", "Correo (buyer_email)", "Celular", "Cuenta Dropi", "Plan", "Fecha de activación", "Hora"];
+
+test("Excel: lee fechas nativas, números de celular y columnas con otros nombres", async () => {
+  const bytes = await xlsx([
+    ["NOMBRE", "Buyer_Email", "Teléfono", "dropi", " plan ", "FECHA DE ACTIVACIÓN", "hora"],
+    ["Ana Pérez", { text: "Ana.Perez@Gmail.com", hyperlink: "mailto:ana.perez@gmail.com" }, 3104827756, "Tienda-Ana", "experto", new Date(Date.UTC(2026, 10, 5)), "2:30 pm"],
+  ]);
+  const r = await leer("carga.xlsx", bytes);
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  const [f] = r.filas;
+  assert.equal(f.estado, "valida", f.errores.join("; "));
+  assert.equal(f.datos?.buyer_email, "ana.perez@gmail.com");
+  assert.equal(f.datos?.celular, "573104827756");
+  assert.equal(f.datos?.plan_id, "experto");
+  assert.equal(f.datos?.fecha, "2026-11-05");
+  assert.equal(f.datos?.hora, "14:30");
+  assert.equal(f.datos?.fecha_texto, "5 de noviembre de 2026 a las 2:30 p. m.");
+  assert.equal(f.fila, 2);
+});
+
+test("Excel: usa la primera hoja VISIBLE", async () => {
+  const bytes = await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "", "", "Plan Control", "01/11/2026", ""]], { hojaOculta: true });
+  const r = await leer("carga.xlsx", bytes);
+  assert.ok(r.ok);
+  assert.equal(r.filas[0].datos?.plan_id, "control");
+});
+
+test("CSV: separador ; o , con comillas, tildes (UTF-8 y Windows-1252) y alias de plan", async () => {
+  const csv = 'Nombre;Correo;Plan;Fecha\r\n"Pérez, Ana";ana@correo-prueba.co;Escala mensual;2026-11-05\r\n';
+  const r = await leer("carga.csv", strToU8(csv));
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.equal(r.filas[0].datos?.nombre, "Pérez, Ana");
+  assert.equal(r.filas[0].datos?.plan_id, "escala");
+
+  const latin1 = new Uint8Array([...Buffer.from("Nombre,Correo,Plan,Fecha\nJos", "latin1"), 0xe9, ...Buffer.from(",jose@correo-prueba.co,Experto,05/11/2026\n", "latin1")]);
+  const r2 = await leer("carga.csv", latin1);
+  assert.ok(r2.ok);
+  assert.equal(r2.filas[0].datos?.nombre, "José");
+
+  assert.deepEqual(leerCsv('a,"b ""c""",d\n1,2,3'), [["a", 'b "c"', "d"], ["1", "2", "3"]]);
+});
+
+test("ZIP con varios .xlsx y .csv: se leen todos (ignora la basura de macOS)", async () => {
+  const uno = await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "", "", "Experto", "05/11/2026", ""]]);
+  const dos = strToU8("Nombre,Correo,Plan,Fecha\nLuis Gómez,luis@correo-prueba.co,Control,06/11/2026\n");
+  const zip = zipSync({ "a.xlsx": uno, "b.csv": dos, "__MACOSX/._a.xlsx": strToU8("x") });
+  const r = await leer("lote.zip", zip);
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.equal(r.filas.length, 2);
+  assert.equal(r.filas[1].archivo, "b.csv");
+  assert.equal(r.filas[1].datos?.fecha, "2026-11-06");
+});
+
+test("archivo con errores: cada fila dice qué está mal; las demás siguen siendo válidas", async () => {
+  const bytes = await xlsx([
+    TITULOS,
+    ["Ana Pérez", "ana@correo-prueba.co", "", "", "Experto", "05/11/2026", ""],
+    ["B", "no-es-correo", "123", "", "Plan Oro", "31/02/2026", "25:00"],
+    ["Carlos Ruiz", "carlos@correo-prueba.co", "", "", "Experto", "05/12/2026", ""],
+    ["Dora Díaz", "dora@correo-prueba.co", "", "", "Experto", "", ""],
+  ]);
+  const r = await leer("carga.xlsx", bytes);
+  assert.ok(r.ok);
+  assert.deepEqual(r.filas.map((f) => f.estado), ["valida", "error", "error", "error"]);
+  const errores = r.filas[1].errores.join(" | ");
+  for (const parte of ["Nombre", "Correo", "Celular", "Plan: «Plan Oro» no existe", "Fecha", "Hora"]) assert.match(errores, new RegExp(parte));
+  assert.match(r.filas[2].errores.join(), /futura/);
+  assert.match(r.filas[3].errores.join(), /obligatoria/);
+  // En clientes previos la fecha es opcional
+  const previos = await leer("carga.xlsx", bytes, "cliente_previo");
+  assert.ok(previos.ok);
+  assert.equal(previos.filas[3].estado, "valida");
+});
+
+test("falta una columna obligatoria: dice cuál y qué títulos encontró", async () => {
+  const bytes = await xlsx([["Nombre", "Celular", "Fecha"], ["Ana", "573104827756", "05/11/2026"]]);
+  const r = await leer("carga.xlsx", bytes);
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.match(r.error, /«Correo \(buyer_email\)»/);
+    assert.match(r.error, /«Plan»/);
+    assert.match(r.error, /Títulos encontrados: «Nombre», «Celular», «Fecha»/);
+  }
+});
+
+test("la misma persona dos veces en el archivo: repetida (igual) o error (distinta)", async () => {
+  const bytes = await xlsx([
+    TITULOS,
+    ["Ana Pérez", "ana@correo-prueba.co", "573104827756", "", "Experto", "05/11/2026", ""],
+    ["Ana P", "ANA@correo-prueba.co", "", "", "Experto", "05/11/2026", ""],
+    ["Ana Otra", "otra@correo-prueba.co", "+57 310 482 7756", "", "Control", "06/11/2026", ""],
+  ]);
+  const r = await leer("carga.xlsx", bytes);
+  assert.ok(r.ok);
+  assert.deepEqual(r.filas.map((f) => f.estado), ["valida", "duplicada", "error"]);
+  assert.match(r.filas[2].errores[0], /fila 2/);
+});
+
+test("más de 5.000 filas: se rechaza toda la carga", async () => {
+  const filas = ["Nombre,Correo,Plan,Fecha"];
+  for (let i = 0; i < 5001; i++) filas.push(`Cliente ${i},c${i}@correo-prueba.co,Experto,05/11/2026`);
+  const r = await leer("grande.csv", strToU8(filas.join("\n")));
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /5\.000 filas/);
+});
+
+// ---------------------------------------------------------------------
+// Seguridad
+// ---------------------------------------------------------------------
+test("solo .xlsx, .csv y .zip: .xlsm, .xls y otros se rechazan", async () => {
+  for (const nombre of ["carga.xlsm", "carga.xls", "carga.exe", "carga.xlsx.exe", "carga"]) {
+    await assert.rejects(leerArchivoCarga(nombre, strToU8("hola")), ErrorArchivo, nombre);
+  }
+});
+
+test("se revisa el tipo REAL: un .xlsx que no es Excel o un .csv que es un zip se rechazan", async () => {
+  await assert.rejects(leerArchivoCarga("carga.xlsx", strToU8("Nombre,Correo\n")), /no es un archivo de Excel/);
+  await assert.rejects(leerArchivoCarga("carga.csv", await xlsx([TITULOS])), /no es un CSV/);
+  await assert.rejects(leerArchivoCarga("carga.zip", strToU8("no soy un zip")), /no es un .zip/);
+  await assert.rejects(leerArchivoCarga("carga.csv", new Uint8Array([0x4e, 0x00, 0x41])), /no es un CSV/);
+});
+
+test("Excel con macros (vbaProject.bin) se rechaza aunque diga .xlsx", async () => {
+  const limpio = await xlsx([TITULOS]);
+  const { unzipSync } = await import("fflate");
+  const partes = unzipSync(limpio);
+  partes["xl/vbaProject.bin"] = strToU8("macro");
+  await assert.rejects(leerArchivoCarga("carga.xlsx", zipSync(partes)), /macros/);
+});
+
+test("ZIP: máximo 20 archivos, sin carpetas ni rutas raras, solo .xlsx o .csv", async () => {
+  const csv = strToU8("Nombre,Correo,Plan,Fecha\n");
+  const muchos: Record<string, Uint8Array> = {};
+  for (let i = 0; i < 21; i++) muchos[`a${i}.csv`] = csv;
+  await assert.rejects(leerArchivoCarga("lote.zip", zipSync(muchos)), /máximo es 20/);
+  await assert.rejects(leerArchivoCarga("lote.zip", zipSync({ "carpeta/a.csv": csv })), /carpetas/);
+  await assert.rejects(leerArchivoCarga("lote.zip", zipSync({ "../../a.csv": csv })), /carpetas/);
+  await assert.rejects(leerArchivoCarga("lote.zip", zipSync({ "a.xlsm": csv })), /solo puede tener/);
+  await assert.rejects(leerArchivoCarga("lote.zip", zipSync({ "a.exe": csv })), /solo puede tener/);
+});
+
+test("zip bomb: más de 50 MB descomprimido se detiene (aunque el .zip pese poco)", async () => {
+  const bomba = zipSync({ "a.csv": new Uint8Array(60 * 1024 * 1024).fill(0x41) }, { level: 9 });
+  assert.ok(bomba.length < 1024 * 1024, "el zip pesa menos de 1 MB");
+  await assert.rejects(leerArchivoCarga("lote.zip", bomba), /50 MB/);
+});
+
+test("archivo de más de 10 MB se rechaza", async () => {
+  await assert.rejects(leerArchivoCarga("carga.csv", new Uint8Array(10 * 1024 * 1024 + 1)), /10 MB/);
+});
+
+// ---------------------------------------------------------------------
+// Fechas y exportación
+// ---------------------------------------------------------------------
+test("fechas: DD/MM/AAAA, AAAA-MM-DD, serie de Excel; inválidas con mensaje", () => {
+  assert.deepEqual(leerFecha("05/11/2026"), { fecha: "2026-11-05", hora: null });
+  assert.deepEqual(leerFecha("5/11/2026 14:30"), { fecha: "2026-11-05", hora: "14:30" });
+  assert.deepEqual(leerFecha("2026-11-05"), { fecha: "2026-11-05", hora: null });
+  assert.deepEqual(leerFecha(46331), { fecha: "2026-11-05", hora: null });
+  assert.deepEqual(leerFecha(46331.5), { fecha: "2026-11-05", hora: "12:00" });
+  assert.ok(leerFecha("31/02/2026") && "error" in leerFecha("31/02/2026")!);
+  assert.ok("error" in leerFecha("ayer")!);
+  assert.deepEqual(leerHora("2:30 p. m."), { hora: "14:30" });
+  assert.deepEqual(leerHora("12:05 am"), { hora: "00:05" });
+  assert.deepEqual(leerHora(0.75), { hora: "18:00" });
+  assert.equal(fechaEnPalabras("2026-11-05"), "5 de noviembre de 2026");
+  assert.equal(fechaEnPalabras("2026-01-01", "09:05"), "1 de enero de 2026 a las 9:05 a. m.");
+});
+
+test("exportación a Excel: protección contra inyección de fórmulas", async () => {
+  assert.equal(textoSeguro("=HYPERLINK(\"http://x\")"), "'=HYPERLINK(\"http://x\")");
+  assert.equal(textoSeguro("+57 310"), "'+57 310");
+  assert.equal(textoSeguro("@SUM(A1)"), "'@SUM(A1)");
+  assert.equal(textoSeguro("Ana"), "Ana");
+  const bytes = await libroExcel("Errores", ["Nombre"], [["=1+1"], ["-2"]]);
+  const libro = new ExcelJS.Workbook();
+  await libro.xlsx.load(bytes as unknown as ArrayBuffer);
+  const h = libro.worksheets[0];
+  assert.equal(h.getCell("A2").value, "'=1+1");
+  assert.equal(h.getCell("A2").formula, undefined);
+});
+
+test("la plantilla trae las columnas, un ejemplo y se puede volver a cargar", async () => {
+  const bytes = await plantillaExcel(PLANES);
+  const r = await leer("plantilla.xlsx", bytes);
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.equal(r.filas.length, 1);
+  assert.equal(r.filas[0].estado, "valida", r.filas[0].errores.join());
+});

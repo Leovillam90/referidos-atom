@@ -5,6 +5,7 @@ import { diaColombia } from "@/lib/dias-habiles";
 import { leerReglas } from "@/lib/reglas";
 import { ocultarDatos, textoError } from "@/lib/registro";
 import {
+  type ActividadActivaciones,
   armarResumen,
   cifrasResumen,
   correoResumenAdmin,
@@ -117,6 +118,7 @@ export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen>
 
   return armarResumen(
     {
+      activaciones: await actividadActivaciones(ahora),
       bonos,
       pagadoEsteMes,
       smmlv: reglas.valor_smmlv,
@@ -129,6 +131,46 @@ export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen>
     },
     ahora,
   );
+}
+
+/** Cifras del módulo de activaciones para el resumen (ayer = el día anterior en Colombia). */
+async function actividadActivaciones(ahora: Date): Promise<ActividadActivaciones> {
+  const supabase = crearClienteAdmin();
+  const ayer = diaColombia(new Date(ahora.getTime() - 86_400_000));
+  const desde = `${ayer}T00:00:00-05:00`;
+  const hasta = `${ayer}T23:59:59.999-05:00`;
+  const contar = { count: "exact" as const, head: true };
+  const [cargados, lotes, pendientes, revision] = await Promise.all([
+    supabase.from("activaciones").select("id", contar).gte("creado_en", desde).lte("creado_en", hasta),
+    supabase
+      .from("lotes_activaciones")
+      .select("archivo_nombre, estado, resumen, filas_guardadas")
+      .gte("creado_en", desde)
+      .lte("creado_en", hasta)
+      .neq("estado", "subiendo")
+      .order("creado_en", { ascending: true })
+      .returns<{ archivo_nombre: string; estado: string; resumen: { total?: number } | null; filas_guardadas: number }[]>(),
+    supabase.from("lotes_activaciones").select("id", contar).eq("estado", "pendiente_aprobacion"),
+    supabase
+      .from("activaciones")
+      .select("id", contar)
+      .neq("estado", "anulado")
+      .in("resultado", ["revision_manual", "posible_auto_referido"]),
+  ]);
+  for (const [nombre, r] of [["activaciones", cargados], ["lotes", lotes], ["lotes por aprobar", pendientes], ["revisión manual", revision]] as const) {
+    if (r.error) throw new Error(`No se pudo leer ${nombre}: ${r.error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
+  }
+  return {
+    cargadosAyer: cargados.count ?? 0,
+    lotesAyer: (lotes.data ?? []).map((l) => ({
+      archivo: l.archivo_nombre,
+      estado: l.estado,
+      filas: l.resumen?.total ?? 0,
+      guardadas: l.filas_guardadas ?? 0,
+    })),
+    pendientesAprobacion: pendientes.count ?? 0,
+    revisionManual: revision.count ?? 0,
+  };
 }
 
 export type ResultadoResumen =

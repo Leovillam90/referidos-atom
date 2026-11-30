@@ -29,6 +29,8 @@ import { traerPlanes } from "@/lib/planes";
 import { EncabezadoAdmin } from "../../encabezado";
 import { TablaReferidos } from "../../tabla-referidos";
 import { FormularioPago } from "./formulario-pago";
+import { traerNotasAjuste } from "@/lib/activaciones/servidor";
+import { NotasAjuste } from "../../activaciones/[id]/notas-ajuste";
 import { FormularioSuspension } from "./formulario-suspension";
 
 export const metadata: Metadata = { title: "Referente · Administración · Referidos ATOM" };
@@ -49,13 +51,15 @@ async function Contenido({ id }: { id: string }) {
   const { supabase, datos } = await exigirSuperAdmin();
   if (!z.uuid().safeParse(id).success) return <NoEncontrado />;
 
-  const [{ data: referente }, referidos, planes, pagos, historial] = await Promise.all([
+  const [{ data: referente }, referidos, planes, pagos, historial, notasAjuste] = await Promise.all([
     supabase.from("referentes").select(COLUMNAS_REFERENTE).eq("id", id).maybeSingle<ReferenteAdmin>(),
     traerReferidos(datos, { referenteId: id }),
     traerPlanes(supabase),
     traerPagos(supabase, id),
     traerHistorialReferente(supabase, id),
+    traerNotasAjuste(datos, { referenteId: id }),
   ]);
+  const notasPendientes = notasAjuste.filter((n) => !n.resuelta_en);
   if (!referente) return <NoEncontrado />;
   const sospechoso = (await traerTelefonosSospechosos(supabase)).find((s) => s.referentes.includes(referente.id));
 
@@ -135,6 +139,21 @@ async function Contenido({ id }: { id: string }) {
           )}
         </CardContent>
       </Card>
+
+      {notasPendientes.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Notas de ajuste para el siguiente pago ({notasPendientes.length})</CardTitle>
+            <CardDescription>
+              Se editó una activación cuyo bono ya estaba pagado (el pago no se modificó). Tenlas en cuenta en este pago y
+              márcalas como resueltas con lo que se decidió.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <NotasAjuste notas={notasPendientes} />
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

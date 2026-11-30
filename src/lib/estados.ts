@@ -9,7 +9,8 @@ export type EstadoBono =
   | "ya_cliente"
   | "no_aplica"
   | "posible_auto_referido"
-  | "afiliado_duplicado";
+  | "afiliado_duplicado"
+  | "revision_manual";
 
 export const ESTADOS_BONO: {
   id: EstadoBono;
@@ -24,7 +25,7 @@ export const ESTADOS_BONO: {
   { id: "por_pagar", titulo: "Por pagar", detalle: "Cumplió la permanencia: falta pagarle al referente" },
   { id: "pagado", titulo: "Pagado", detalle: "Pago registrado" },
   { id: "vencido", titulo: "Vencido", detalle: "Pasó el plazo sin activarse" },
-  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya estaba en la hoja de afiliados al registrarse" },
+  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya era cliente de ATOM al registrarse (hoja o módulo de activaciones)" },
   { id: "no_aplica", titulo: "No aplica", detalle: "Referente suspendido o anulado por el super_admin" },
   {
     id: "posible_auto_referido",
@@ -38,10 +39,16 @@ export const ESTADOS_BONO: {
     detalle: "Esa fila de la hoja de afiliados ya generó bono con otro referido. Revísalo",
     tituloReferente: "En revisión",
   },
+  {
+    id: "revision_manual",
+    titulo: "Revisión manual",
+    detalle: "El módulo de activaciones no pudo decidir solo (ej. se activó el mismo día sin hora). Revísalo",
+    tituloReferente: "En revisión",
+  },
 ];
 
 /** Estados que esperan la revisión del super_admin. */
-export const EN_REVISION: EstadoBono[] = ["posible_auto_referido", "afiliado_duplicado"];
+export const EN_REVISION: EstadoBono[] = ["posible_auto_referido", "afiliado_duplicado", "revision_manual"];
 
 /** Estados que el super_admin puede poner a mano (pagado solo con "Registrar pago"). */
 export const ESTADOS_MANUALES = ["estimado", "en_verificacion", "por_pagar", "vencido", "ya_cliente", "no_aplica"] as const;

@@ -3,6 +3,7 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { leerAfiliados } from "@/lib/hoja-afiliados";
 import { buscarEnHoja, esPosibleAutoReferido, identificadoresHoja } from "@/lib/identidad";
 import { logError, ocultarDatos, textoError } from "@/lib/registro";
+import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 
 type ReferidoParaCruce = {
   id: string;
@@ -62,6 +63,10 @@ export const DIAS_RIESGO_PAGADO = 30;
  * "pagado con riesgo" (no cambia el pago ni descuenta nada).
  */
 export async function cruzarReferidos(opciones: { referidoId?: string } = {}): Promise<ResumenCruce> {
+  // Hoja desactivada (el módulo de activaciones es la única fuente): no se
+  // lee la hoja; solo la revisión diaria de vencimientos y permanencias.
+  if (!HOJA_ACTIVA) return revisionSinHoja(opciones);
+
   const supabase = crearClienteAdmin();
   const inicio = new Date().toISOString();
   const indice = await leerAfiliados();
@@ -217,7 +222,7 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
       supabase
         .from("referidos")
         .select("id", { count: "exact", head: true })
-        .in("estado_bono", ["posible_auto_referido", "afiliado_duplicado"]),
+        .in("estado_bono", ["posible_auto_referido", "afiliado_duplicado", "revision_manual"]),
       // 7. Pagados con riesgo sin revisar
       supabase
         .from("referidos")
@@ -232,6 +237,42 @@ export async function cruzarReferidos(opciones: { referidoId?: string } = {}): P
   }
 
   return resumen;
+}
+
+/**
+ * Revisión diaria SIN la hoja (cuando HOJA_ACTIVA = false). Los datos de
+ * activación los pone el módulo de activaciones al cargarlos; aquí solo:
+ *   1. Los referidos sin activación quedan "revisados" hoy (así vencen al
+ *      pasar el plazo, igual que cuando el cruce no los encontraba en la hoja).
+ *   2. Vencimientos, pendientes sin confirmar y permanencias cumplidas.
+ */
+async function revisionSinHoja(opciones: { referidoId?: string }): Promise<ResumenCruce> {
+  const resumen: ResumenCruce = {
+    filasHoja: 0, telefonosInvalidosHoja: 0, revisados: 0, activos: 0, enHojaNoActivos: 0, porCorreo: 0,
+    porTelefono: 0, sinCruce: 0, cambios: 0, omitidos: 0, sinPlan: 0, vencidos: 0, posiblesAutoReferidos: 0,
+    enRevision: 0, pagadosVigilados: 0, pagadosConRiesgo: 0,
+  };
+  if (opciones.referidoId) return resumen; // un referido nuevo: el módulo ya decidió si era cliente
+  const supabase = crearClienteAdmin();
+  const inicio = new Date().toISOString();
+  const { data: revisados, error } = await supabase.rpc("marcar_revision_sin_hoja");
+  if (error) throw new Error(`No se pudo hacer la revisión diaria: ${error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
+  const { error: errorV } = await supabase.rpc("revisar_vencimientos");
+  if (errorV) throw new Error(`No se pudieron revisar los vencimientos: ${errorV.message}`);
+  const [{ count: vencidos }, { count: enRevision }, { count: conRiesgo }] = await Promise.all([
+    supabase.from("referidos").select("id", { count: "exact", head: true }).gte("vencido_en", inicio),
+    supabase.from("referidos").select("id", { count: "exact", head: true })
+      .in("estado_bono", ["posible_auto_referido", "afiliado_duplicado", "revision_manual"]),
+    supabase.from("referidos").select("id", { count: "exact", head: true })
+      .not("pagado_con_riesgo_en", "is", null).is("riesgo_revisado_en", null),
+  ]);
+  return {
+    ...resumen,
+    revisados: Number(revisados) || 0,
+    vencidos: vencidos ?? 0,
+    enRevision: enRevision ?? 0,
+    pagadosConRiesgo: conRiesgo ?? 0,
+  };
 }
 
 export type ResultadoCruceCompleto =

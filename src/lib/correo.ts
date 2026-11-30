@@ -166,6 +166,34 @@ export function correoPagoRegistrado(d: {
   };
 }
 
+/**
+ * Al referente cuando el bono de un referido pasa a «por pagar» (cumplió
+ * la permanencia). Es el ÚNICO aviso de bono: nunca se envía al cargar
+ * una activación. Del referido solo va el nombre o la pista del correo.
+ */
+export function correoBonoPorPagar(d: { referenteNombre: string; referidoNombre: string; bono: number | null }) {
+  const panel = `${urlSitio()}/panel`;
+  const bono = d.bono === null ? "Por definir" : formatoPesos(d.bono);
+  return {
+    asunto: `Tu bono por ${d.referidoNombre} está listo para pago`,
+    texto:
+      `Hola ${primerNombre(d.referenteNombre)},\n\n` +
+      `${d.referidoNombre} cumplió la permanencia en ATOM: tu bono quedó «por pagar».\n` +
+      `Bono: ${bono}\n\n` +
+      `ATOM lo pagará dentro del plazo de los Términos del programa. Puedes verlo en tu panel: ${panel}`,
+    html: plantilla(
+      "¡Tu bono está listo para pago!",
+      [
+        `Hola ${escapar(primerNombre(d.referenteNombre))},`,
+        `<strong>${escapar(d.referidoNombre)}</strong> cumplió la permanencia en ATOM: tu bono quedó <strong>por pagar</strong>.`,
+        `Bono: <strong>${bono}</strong>`,
+        `ATOM lo pagará dentro del plazo de los Términos del programa.`,
+      ],
+      { texto: "Ver mi panel", url: panel },
+    ),
+  };
+}
+
 /** Para /api/salud: ¿el servidor de correo acepta la conexión y el usuario? (no envía nada) */
 export async function verificarConexionCorreo(): Promise<"ok" | "sin_configurar"> {
   const transporte = crearTransporte();
