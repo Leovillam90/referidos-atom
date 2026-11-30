@@ -78,8 +78,8 @@ export async function GET(request: NextRequest) {
       [
         "Fecha de registro", "Referente", "Correo referente", "Código referente",
         "Nombre referido", "Correo referido", "País", "Celular", "Cuenta Dropi", "Tipo",
-        "Plan solicitado", "Activo en ATOM", "Cruce por", "Plan en la hoja", "Plan afiliado",
-        "Bono", "Estado del bono", "Editado a mano", "Fecha de pago", "Último cruce",
+        "Plan solicitado", "Activo en ATOM", "Encontrado por", "Plan detectado", "Plan afiliado",
+        "Bono", "Estado del bono", "Editado a mano", "Fecha de pago", "Última revisión",
         "Autorizó datos el", "Versión política",
         "Confirmó por correo el", "Vence el", "Venció el", "Ya era cliente", "Fecha de activación",
         "Origen fecha activación", "Bono fijado el", "Pasa a por pagar el", "Pagado con riesgo desde", "Riesgo revisado el",
@@ -98,9 +98,9 @@ export async function GET(request: NextRequest) {
         formatoFechaHoraIso(r.confirmado_en), formatoFechaHoraIso(r.vence_en), formatoFechaHoraIso(r.vencido_en),
         r.cliente_previo ? "Sí" : "No", formatoFechaHoraIso(r.fecha_activacion),
         r.fecha_activacion_origen === "hoja"
-          ? "Hoja"
+          ? "Registro anterior al módulo"
           : r.fecha_activacion_origen === "cruce"
-            ? "Detectada por el cruce"
+            ? "Detectada en la revisión diaria"
             : r.fecha_activacion_origen === "modulo"
               ? "Módulo de activaciones"
               : "",

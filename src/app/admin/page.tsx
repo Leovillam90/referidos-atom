@@ -25,12 +25,10 @@ import {
   type ResumenReferente,
 } from "@/lib/datos-admin";
 import { EN_REVISION, ESTADOS_BONO } from "@/lib/estados";
-import { formatoFecha, formatoPesos } from "@/lib/formato";
+import { formatoPesos } from "@/lib/formato";
 import { traerPlanes } from "@/lib/planes";
 import { formatoTelefono } from "@/lib/telefono";
 import { cn } from "@/lib/utils";
-import { BotonCruce } from "./boton-cruce";
-import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import { SaludSistema } from "./salud-sistema";
 import { ResumenDiario } from "./resumen-diario";
 import { TablaReferidos } from "./tabla-referidos";
@@ -38,14 +36,10 @@ import { EncabezadoAdmin } from "./encabezado";
 
 export const metadata: Metadata = { title: "Administración · Referidos ATOM" };
 
-// El botón «Actualizar cruce» (acción de esta página) puede tardar con miles
-// de filas: hasta 60 s (máximo del plan Hobby de Vercel sin Fluid Compute).
-export const maxDuration = 60;
-
 const FILTROS: { id: FiltroReferidos; titulo: string }[] = [
   { id: "todos", titulo: "Todos" },
   ...ESTADOS_BONO.map((e) => ({ id: e.id, titulo: e.titulo })),
-  { id: "sin_cruce", titulo: "Sin cruce con la hoja" },
+  { id: "sin_cruce", titulo: "Sin activación" },
   { id: "pagado_con_riesgo", titulo: "Pagado con riesgo" },
 ];
 
@@ -113,11 +107,6 @@ async function Contenido({
 
   const totales = calcularTotales(todos);
   const sinCruce = todos.filter((r) => r.afiliado_atom !== true).length;
-  const ultimoCruce = todos
-    .map((r) => r.cruce_actualizado_en)
-    .filter((f): f is string => Boolean(f))
-    .sort()
-    .at(-1);
 
   const visibles =
     filtro === "todos"
@@ -138,7 +127,7 @@ async function Contenido({
         <Resumen titulo="En verificación" valor={formatoPesos(totales.en_verificacion)} />
         <Resumen titulo="Por pagar" valor={formatoPesos(totales.por_pagar)} />
         <Resumen titulo="Pagado" valor={formatoPesos(totales.pagado)} />
-        <Resumen titulo="Referidos" valor={String(todos.length)} detalle={`${sinCruce} sin cruce con la hoja`} />
+        <Resumen titulo="Referidos" valor={String(todos.length)} detalle={`${sinCruce} sin activación`} />
       </div>
 
       <SaludSistema supabase={supabase} />
@@ -151,7 +140,7 @@ async function Contenido({
             <span className="font-bold">
               {enRevision === 1 ? "1 referido está en revisión" : `${enRevision} referidos están en revisión`}
             </span>{" "}
-            {autoReferidos > 0 && <>({autoReferidos} por posible auto-referido: su fila de la hoja coincide con el referente) </>}
+            {autoReferidos > 0 && <>({autoReferidos} por posible auto-referido: su activación coincide con el referente) </>}
             y no generan bono hasta que los revises. Ábrelos y resuélvelos con una excepción manual (con motivo).
           </p>
           <Link
@@ -239,38 +228,16 @@ async function Contenido({
         </Card>
       )}
 
-      {HOJA_ACTIVA ? (
       <Card>
         <CardHeader>
-          <CardTitle>Cruce con la hoja de afiliados</CardTitle>
+          <CardTitle>Activaciones</CardTitle>
           <CardDescription>
-            Busca cada referido en la Google Sheet: primero por correo y, si no aparece, por teléfono, y
-            aplica las reglas del programa (ya cliente, vigencia, permanencia y vencimientos). Se hace solo
-            al registrarse cada referido y una vez al día. No cambia los referidos pagados, vencidos, ya
-            clientes ni los editados a mano.
-            {ultimoCruce && <> Último cruce: {formatoFecha(ultimoCruce)}.</>}
+            Los clientes y las activaciones se cargan en{" "}
+            <Link href="/admin/activaciones" className="underline">Activaciones</Link> (carga manual o masiva): de ahí
+            salen los bonos. Todos los días, automáticamente, se revisan los vencimientos y las permanencias cumplidas.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-2">
-          <BotonCruce />
-          <p className="text-xs text-muted-foreground">
-            Migración: los referidos que ya tienen una activación en{" "}
-            <Link href="/admin/activaciones" className="underline">Activaciones</Link> no los toca la hoja (prima el módulo).
-          </p>
-        </CardContent>
       </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Activaciones</CardTitle>
-            <CardDescription>
-              La fuente de clientes y activaciones es el módulo de{" "}
-              <Link href="/admin/activaciones" className="underline">Activaciones</Link> (la hoja de afiliados está
-              desactivada). El cron diario sigue revisando vencimientos y permanencias.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      )}
 
       <Card>
         <CardHeader className="gap-4">

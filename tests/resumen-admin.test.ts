@@ -147,7 +147,7 @@ test("el correo no lleva correos, teléfonos ni nombres completos; sí el botón
   assert.match(texto, /4 bonos pagados con riesgo/);
   assert.match(texto, /1 posible auto-referido/);
   assert.match(texto, /2 celulares sospechosos/);
-  assert.match(texto, /3 referidos sin cruce/);
+  assert.match(texto, /3 referidos sin activación/);
 });
 
 test("modo prueba: el asunto lo indica", () => {

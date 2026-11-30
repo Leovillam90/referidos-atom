@@ -67,7 +67,7 @@ async function ContenidoPanel() {
           <CardTitle>{esSuperAdmin ? "Cuenta de super administrador" : "Tu cuenta no es de referente"}</CardTitle>
           <CardDescription>
             {esSuperAdmin
-              ? "Desde administración ves todos los referidos, el cruce con la hoja, los pagos y los reportes."
+              ? "Desde administración ves todos los referidos, las activaciones, los pagos y los reportes."
               : "Este correo no tiene un perfil de referente. Escríbenos si crees que es un error."}
           </CardDescription>
         </CardHeader>

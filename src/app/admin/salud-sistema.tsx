@@ -5,8 +5,8 @@ import { traerSaludSistema } from "@/lib/datos-admin";
 import { cn } from "@/lib/utils";
 
 /**
- * Aviso del estado del sistema en /admin: último cruce completo (cron o
- * botón) y fallas de correo, hoja o anti-robots de los últimos 7 días.
+ * Aviso del estado del sistema en /admin: última revisión diaria (cron) y
+ * fallas de correo o anti-robots de los últimos 7 días.
  * Si todo está bien, una sola línea discreta.
  */
 export async function SaludSistema({ supabase }: { supabase: SupabaseClient }) {
@@ -24,15 +24,15 @@ export async function SaludSistema({ supabase }: { supabase: SupabaseClient }) {
       )}
     >
       <p>
-        <span className="font-bold text-foreground">Último cruce completo: </span>
+        <span className="font-bold text-foreground">Última revisión diaria: </span>
         {ultimo
-          ? `${formatoFechaHoraIso(ultimo.iniciado_en)} (${ultimo.origen === "cron" ? "automático" : "botón"}) — ${
+          ? `${formatoFechaHoraIso(ultimo.iniciado_en)} — ${
               { ok: "sin errores", error: "FALLÓ", en_curso: "en curso", omitido: "omitido" }[ultimo.estado]
             }`
           : "todavía no hay registro."}
         {falloCruce && ultimo?.error && <span className="block text-destructive">{ultimo.error}</span>}
         {atrasado && ultimo && !falloCruce && (
-          <span className="block">Hace más de 36 horas que no corre: revisa el cron en Vercel o usa «Actualizar cruce».</span>
+          <span className="block">Hace más de 36 horas que no corre: revisa el cron en Vercel (Settings → Cron Jobs).</span>
         )}
       </p>
       {hayErrores && (

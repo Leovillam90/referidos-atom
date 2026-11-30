@@ -10,7 +10,6 @@
  * desde la terminal.
  */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { auth, sheets } from "@googleapis/sheets";
 import nodemailer from "nodemailer";
 import configVercel from "../../vercel.json";
 import { pesosCOP } from "./formato";
@@ -25,7 +24,6 @@ import { limpiarCorreo, problemaCorreo, TEMPORALES_INICIALES } from "./correo-va
 import { bloqueActualCorreo, bloqueSqlCorreo } from "./correo-sql";
 import { SITIO_PRODUCCION } from "./sitio";
 import { AGENDA_CAPACITACION_POR_DEFECTO, WHATSAPP_CAPACITACION_POR_DEFECTO } from "./config-programa";
-import { HOJA_ACTIVA } from "./fuente-activaciones";
 
 export type Estado = "ok" | "error" | "aviso";
 export type Resultado = { estado: Estado; titulo: string; detalle?: string; solucion?: string };
@@ -41,8 +39,6 @@ type Variable = {
   para: string;
   donde: string;
   formato?: (v: string) => string | null;
-  /** Solo se exige mientras la Google Sheet esté activa (ver fuente-activaciones.ts) */
-  hoja?: true;
 };
 
 const VARIABLES: Variable[] = [
@@ -66,7 +62,7 @@ const VARIABLES: Variable[] = [
   },
   {
     nombre: "SUPABASE_SECRET_KEY",
-    para: "guardar referidos y cruces desde el servidor",
+    para: "guardar referidos y correr las tareas diarias desde el servidor",
     donde: "Supabase → Project Settings → API Keys → Secret key.",
     formato: (v) =>
       v === leer("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")
@@ -74,38 +70,6 @@ const VARIABLES: Variable[] = [
         : /^(sb_secret_|eyJ)/.test(v)
           ? null
           : "debe empezar por sb_secret_",
-  },
-  {
-    nombre: "GOOGLE_SERVICE_ACCOUNT_EMAIL",
-    hoja: true,
-    para: "leer la Google Sheet",
-    donde: "Campo client_email del archivo JSON de la cuenta de servicio.",
-    formato: (v) => (v.endsWith(".iam.gserviceaccount.com") ? null : "debe terminar en .iam.gserviceaccount.com"),
-  },
-  {
-    nombre: "GOOGLE_PRIVATE_KEY",
-    hoja: true,
-    para: "leer la Google Sheet",
-    donde: "Campo private_key del JSON, entre comillas y con los \\n.",
-    formato: (v) =>
-      v.includes("BEGIN PRIVATE KEY") && v.includes("END PRIVATE KEY") ? null : "no parece una llave privada completa",
-  },
-  {
-    nombre: "GOOGLE_SHEET_ID",
-    hoja: true,
-    para: "saber qué hoja leer",
-    donde: "En la URL de la hoja, lo que va entre /d/ y /edit.",
-    formato: (v) => (/^[A-Za-z0-9_-]{20,}$/.test(v) ? null : "no parece un ID de Google Sheet"),
-  },
-  { nombre: "GOOGLE_SHEET_RANGE", hoja: true, para: "pestaña de afiliados", donde: "Nombre de la pestaña, ej. Afiliados." },
-  { nombre: "SHEET_COL_CORREO", hoja: true, para: "columna de correo", donde: "Título exacto de la columna en la hoja." },
-  { nombre: "SHEET_COL_TELEFONO", hoja: true, para: "columna de teléfono", donde: "Título exacto de la columna en la hoja." },
-  { nombre: "SHEET_COL_PLAN", hoja: true, para: "columna de plan", donde: "Título exacto de la columna en la hoja." },
-  {
-    nombre: "SHEET_COL_ESTADO",
-    hoja: true,
-    para: "saber si el afiliado está activo",
-    donde: "Título exacto de la columna de estado en la hoja, ej. ESTADO MANUAL.",
   },
   {
     nombre: "POLITICA_DATOS_VERSION",
@@ -119,7 +83,7 @@ const VARIABLES: Variable[] = [
   },
   {
     nombre: "CRON_SECRET",
-    para: "proteger el cruce diario",
+    para: "proteger las tareas diarias (cron)",
     donde: "Una clave larga al azar (ver .env.example).",
     formato: (v) => (v.length >= 32 ? null : "es muy corta; usa al menos 32 caracteres"),
   },
@@ -138,7 +102,6 @@ const VARIABLES: Variable[] = [
 const SECRETAS = [
   "SUPABASE_SECRET_KEY",
   "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-  "GOOGLE_PRIVATE_KEY",
   "CRON_SECRET",
   "SMTP_PASSWORD",
   "SUPABASE_ACCESS_TOKEN",
@@ -198,41 +161,11 @@ const ok = (titulo: string, detalle?: string): Resultado => ({ estado: "ok", tit
 const error = (titulo: string, solucion: string, detalle?: string): Resultado => ({ estado: "error", titulo, detalle, solucion });
 const aviso = (titulo: string, solucion: string, detalle?: string): Resultado => ({ estado: "aviso", titulo, detalle, solucion });
 
-/** ¿Se entiende como fecha? (mismos formatos que fechaDeHoja en hoja-afiliados.ts) */
-function esFechaDeHoja(v: unknown) {
-  if (typeof v === "number") return Number.isFinite(v) && v > 0;
-  return /^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4})/.test(String(v ?? "").trim());
-}
-
-/** Igual que public.normalizar_nombre_plan() en schema.sql. */
-function normalizarPlan(t: string | null | undefined) {
-  const s = String(t ?? "")
-    .trim()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/^plan\s+/, "")
-    .replace(/\s+/g, " ");
-  return s || null;
-}
-
-function normalizarTitulo(t: unknown) {
-  return String(t ?? "")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-
 // ---------------------------------------------------------------------
 // 1. Variables de entorno
 // ---------------------------------------------------------------------
 function revisarVariables(): Grupo {
-  // Con la hoja desactivada (el módulo de activaciones es la única fuente)
-  // ya no se piden las variables GOOGLE_* ni SHEET_*
-  const resultados: Resultado[] = VARIABLES.filter((v) => HOJA_ACTIVA || !v.hoja).map((v) => {
+  const resultados: Resultado[] = VARIABLES.map((v) => {
     const valor = leer(v.nombre);
     if (!valor) {
       return error(`${v.nombre} falta`, `Agrégala en .env.local. ${v.donde} ${DONDE_VERCEL}`, `Sirve para: ${v.para}.`);
@@ -245,11 +178,6 @@ function revisarVariables(): Grupo {
     return ok(`${v.nombre} presente`);
   });
 
-  if (leer("SHEET_COL_COMISION")) {
-    resultados.push(
-      aviso("SHEET_COL_COMISION ya no se usa", "Puedes borrarla: el bono sale de la tabla planes."),
-    );
-  }
   return { titulo: "Variables de entorno", resultados };
 }
 
@@ -689,216 +617,7 @@ async function revisarReglasCorreo(admin: SupabaseClient | null): Promise<Grupo>
 }
 
 // ---------------------------------------------------------------------
-// 5. Google Sheet
-// ---------------------------------------------------------------------
-async function revisarHoja(planes: PlanBD[] | null): Promise<Grupo> {
-  const resultados: Resultado[] = [];
-  const grupo = { titulo: "Google Sheet de afiliados", resultados };
-
-  const correoCuenta = leer("GOOGLE_SERVICE_ACCOUNT_EMAIL");
-  const llave = leer("GOOGLE_PRIVATE_KEY").replace(/\\n/g, "\n");
-  const idHoja = leer("GOOGLE_SHEET_ID");
-  const rango = leer("GOOGLE_SHEET_RANGE");
-  if (!correoCuenta || !llave || !idHoja || !rango) {
-    resultados.push(
-      error("No se puede probar la hoja", "Configura GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, GOOGLE_SHEET_ID y GOOGLE_SHEET_RANGE."),
-    );
-    return grupo;
-  }
-
-  const cliente = new auth.JWT({
-    email: correoCuenta,
-    key: llave,
-    scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
-  });
-  const api = sheets({ version: "v4", auth: cliente });
-
-  // Acceso a la hoja
-  let pestanas: string[] = [];
-  try {
-    const r = await conLimite(
-      api.spreadsheets.get({ spreadsheetId: idHoja, fields: "properties.title,sheets.properties.title" }),
-    );
-    pestanas = (r.data.sheets ?? []).map((s) => s.properties?.title ?? "").filter(Boolean);
-    resultados.push(ok(`Acceso a la hoja «${r.data.properties?.title ?? "sin título"}»`));
-  } catch (e) {
-    const m = mensaje(e);
-    if (/permission|403/i.test(m))
-      resultados.push(
-        error(
-          "La cuenta de servicio no tiene permiso para leer la hoja",
-          `En la hoja: Compartir → agrega ${correoCuenta} como Lector.`,
-          m,
-        ),
-      );
-    else if (/not found|404/i.test(m))
-      resultados.push(error("No se encontró la hoja", "Revisa GOOGLE_SHEET_ID (lo que va entre /d/ y /edit en la URL).", m));
-    else if (/invalid_grant|private key|PEM|DECODER|invalid_client/i.test(m))
-      resultados.push(
-        error(
-          "Google rechazó la cuenta de servicio",
-          "Revisa GOOGLE_SERVICE_ACCOUNT_EMAIL y GOOGLE_PRIVATE_KEY (deben venir del mismo archivo JSON y la llave no debe estar borrada en Google Cloud).",
-          m,
-        ),
-      );
-    else if (/has not been used|disabled|SERVICE_DISABLED/i.test(m))
-      resultados.push(error("La Google Sheets API no está habilitada", "Google Cloud → APIs y servicios → habilita Google Sheets API.", m));
-    else resultados.push(error("No se pudo abrir la hoja", "Revisa las variables GOOGLE_*.", m));
-    return grupo;
-  }
-
-  // Pestaña
-  const pestana = rango.split("!")[0].replace(/^'|'$/g, "").trim();
-  if (!pestanas.includes(pestana)) {
-    resultados.push(
-      error(
-        `La pestaña «${pestana}» no existe`,
-        "Corrige GOOGLE_SHEET_RANGE con el nombre exacto de la pestaña.",
-        `Pestañas de la hoja: ${pestanas.join(", ") || "(ninguna)"}`,
-      ),
-    );
-    return grupo;
-  }
-  resultados.push(ok(`La pestaña «${pestana}» existe`));
-
-  // Columnas y filas
-  let filas: unknown[][] = [];
-  let titulos: unknown[] = [];
-  try {
-    const r = await conLimite(
-      api.spreadsheets.values.get({ spreadsheetId: idHoja, range: rango, valueRenderOption: "UNFORMATTED_VALUE" }),
-    );
-    [titulos = [], ...filas] = (r.data.values ?? []) as unknown[][];
-  } catch (e) {
-    resultados.push(error("No se pudieron leer los datos de la pestaña", "Revisa GOOGLE_SHEET_RANGE.", mensaje(e)));
-    return grupo;
-  }
-
-  const normalizados = titulos.map(normalizarTitulo);
-  const encontrados = titulos.map((t) => `"${String(t)}"`).join(", ") || "(ninguno)";
-  const indices: Record<string, number> = {};
-  for (const [clave, variable] of [
-    ["correo", "SHEET_COL_CORREO"],
-    ["telefono", "SHEET_COL_TELEFONO"],
-    ["plan", "SHEET_COL_PLAN"],
-    ["estado", "SHEET_COL_ESTADO"],
-  ] as const) {
-    const nombre = leer(variable);
-    const i = nombre ? normalizados.indexOf(normalizarTitulo(nombre)) : -1;
-    indices[clave] = i;
-    if (!nombre) resultados.push(error(`Columna de ${clave}: falta ${variable}`, `Configura ${variable}.`));
-    else if (i < 0)
-      resultados.push(
-        error(
-          `Columna de ${clave} («${nombre}») no encontrada`,
-          `Corrige ${variable} con el título exacto de la primera fila.`,
-          `Títulos en la primera fila: ${encontrados}`,
-        ),
-      );
-    else resultados.push(ok(`Columna de ${clave} encontrada («${String(titulos[i])}»)`));
-  }
-
-  const conDatos = filas.filter((f) => f.some((c) => String(c ?? "").trim() !== ""));
-  resultados.push(
-    conDatos.length > 0
-      ? ok(`Se leyeron ${conDatos.length} filas de afiliados`)
-      : aviso("La pestaña no tiene filas de afiliados", "Revisa que los datos estén en esa pestaña, debajo de los títulos."),
-  );
-
-  // Valores de la columna de estado (no son datos personales)
-  if (indices.estado >= 0) {
-    const activo = (leer("SHEET_VALOR_ACTIVO") || "ACTIVE").toLowerCase();
-    const conteo = new Map<string, number>();
-    for (const f of conDatos) {
-      const v = String(f[indices.estado] ?? "").trim() || "(vacío)";
-      conteo.set(v, (conteo.get(v) ?? 0) + 1);
-    }
-    const lista = [...conteo.entries()].map(([v, c]) => `${v} (${c})`).join(", ");
-    const activos = [...conteo.entries()].filter(([v]) => v.toLowerCase() === activo).reduce((a, [, c]) => a + c, 0);
-    resultados.push(
-      activos > 0
-        ? ok(`${activos} afiliados con el estado activo «${activo.toUpperCase()}»`, `Valores de la columna: ${lista}`)
-        : error(
-            `Ningún afiliado tiene el estado activo «${activo.toUpperCase()}»`,
-            "Revisa SHEET_VALOR_ACTIVO (por defecto ACTIVE): debe ser el valor exacto que significa «activo».",
-            `Valores de la columna: ${lista || "(ninguno)"}`,
-          ),
-    );
-  }
-
-  // Columna opcional con la fecha de activación
-  const colFecha = leer("SHEET_COL_FECHA_ACTIVACION");
-  if (!colFecha) {
-    resultados.push(
-      aviso(
-        "SHEET_COL_FECHA_ACTIVACION no configurada: se usa la fecha en que el cruce detecta el estado activo",
-        "Es opcional. Si la hoja tiene una columna con la fecha de activación, escribe su título en esa variable.",
-      ),
-    );
-  } else {
-    const i = normalizados.indexOf(normalizarTitulo(colFecha));
-    if (i < 0) {
-      resultados.push(
-        error(
-          `Columna de fecha de activación («${colFecha}») no encontrada`,
-          "Corrige SHEET_COL_FECHA_ACTIVACION con el título exacto o bórrala.",
-          `Títulos en la primera fila: ${encontrados}`,
-        ),
-      );
-    } else {
-      const valores = conDatos.map((f) => f[i]).filter((v) => String(v ?? "").trim() !== "");
-      const validas = valores.filter(esFechaDeHoja).length;
-      resultados.push(
-        validas === valores.length
-          ? ok(`Columna de fecha de activación encontrada («${String(titulos[i])}»)`, `${validas} filas con fecha.`)
-          : aviso(
-              `${valores.length - validas} fecha(s) de activación no se entienden`,
-              "Usa formato de fecha de Google Sheets, AAAA-MM-DD o DD/MM/AAAA. Esas filas usan la fecha detectada por el cruce.",
-            ),
-      );
-    }
-  }
-
-  // Planes de la hoja que no coinciden con la tabla planes
-  if (indices.plan >= 0 && planes) {
-    const conocidos = new Set<string>();
-    for (const p of planes) {
-      for (const n of [p.nombre, p.id, ...(p.alias ?? [])]) {
-        const k = normalizarPlan(n);
-        if (k) conocidos.add(k);
-      }
-    }
-    const sinCoincidencia = new Map<string, number>();
-    let sinPlan = 0;
-    for (const f of conDatos) {
-      const texto = String(f[indices.plan] ?? "").trim();
-      const k = normalizarPlan(texto);
-      if (!k) sinPlan++;
-      else if (!conocidos.has(k)) sinCoincidencia.set(texto, (sinCoincidencia.get(texto) ?? 0) + 1);
-    }
-    const extra = sinPlan ? ` ${sinPlan} fila(s) no tienen plan.` : "";
-    if (sinCoincidencia.size === 0) {
-      resultados.push(ok("Todos los planes de la hoja coinciden con un plan o alias", extra.trim() || undefined));
-    } else {
-      const lista = [...sinCoincidencia.entries()]
-        .slice(0, 10)
-        .map(([n, c]) => `«${n}» (${c})`)
-        .join(", ");
-      resultados.push(
-        aviso(
-          `${sinCoincidencia.size} nombre(s) de plan de la hoja no coinciden con ningún plan o alias`,
-          "Agrega esos nombres en la columna alias del plan correcto (Supabase → Table Editor → planes). Mientras tanto, esos referidos quedan «por pagar» sin bono.",
-          `${lista}.${extra}`,
-        ),
-      );
-    }
-  }
-
-  return grupo;
-}
-
-// ---------------------------------------------------------------------
-// 6. Correo SMTP
+// 5. Correo SMTP
 // ---------------------------------------------------------------------
 async function revisarCorreo(): Promise<Grupo> {
   const resultados: Resultado[] = [];
@@ -962,7 +681,7 @@ async function revisarCorreo(): Promise<Grupo> {
 }
 
 // ---------------------------------------------------------------------
-// 7. Página de gracias
+// 6. Página de gracias
 // ---------------------------------------------------------------------
 /** ¿Responde el link? (sin descargar todo el contenido) */
 async function responde(url: string) {
@@ -1106,7 +825,7 @@ async function revisarPaginaGracias(): Promise<Grupo> {
 }
 
 // ---------------------------------------------------------------------
-// 8. Sitio y Supabase Auth
+// 7. Sitio y Supabase Auth
 // ---------------------------------------------------------------------
 async function revisarSitio(): Promise<Grupo> {
   const resultados: Resultado[] = [];
@@ -1199,7 +918,7 @@ async function revisarSitio(): Promise<Grupo> {
 }
 
 // ---------------------------------------------------------------------
-// 9. Anti-robots (Cloudflare Turnstile)
+// 8. Anti-robots (Cloudflare Turnstile)
 // ---------------------------------------------------------------------
 async function revisarTurnstile(): Promise<Grupo> {
   const resultados: Resultado[] = [];
@@ -1246,7 +965,7 @@ async function revisarTurnstile(): Promise<Grupo> {
 }
 
 // ---------------------------------------------------------------------
-// 10. Cruce diario
+// 9. Tareas diarias
 // ---------------------------------------------------------------------
 function revisarCron(): Grupo {
   const resultados: Resultado[] = [];
@@ -1260,20 +979,23 @@ function revisarCron(): Grupo {
   );
 
   const crons = (configVercel as { crons?: { path: string; schedule: string }[] }).crons ?? [];
-  const cruce = crons.find((c) => c.path === "/api/cruce");
+  const diario = crons.find((c) => c.path === "/api/tareas-diarias");
   resultados.push(
-    cruce
+    diario
       ? ok(
-          "Cruce diario configurado en vercel.json",
-          cruce.schedule === "0 11 * * *" ? "Todos los días a las 6:00 a. m. hora Colombia." : `Horario (UTC): ${cruce.schedule}`,
+          "Tareas diarias configuradas en vercel.json",
+          diario.schedule === "0 11 * * *" ? "Todos los días a las 6:00 a. m. hora Colombia." : `Horario (UTC): ${diario.schedule}`,
         )
-      : error("vercel.json no tiene el cruce diario", 'Agrega en vercel.json: "crons": [{ "path": "/api/cruce", "schedule": "0 11 * * *" }]'),
+      : error(
+          "vercel.json no tiene las tareas diarias",
+          'Agrega en vercel.json: "crons": [{ "path": "/api/tareas-diarias", "schedule": "0 11 * * *" }]',
+        ),
   );
-  return { titulo: "Cruce diario (Vercel Cron)", resultados };
+  return { titulo: "Tareas diarias (Vercel Cron)", resultados };
 }
 
 // ---------------------------------------------------------------------
-// 11. Correo diario de pagos pendientes (super_admin)
+// 10. Correo diario de pagos pendientes (super_admin)
 // ---------------------------------------------------------------------
 async function revisarResumenAdmin(admin: SupabaseClient | null): Promise<Grupo> {
   const resultados: Resultado[] = [];
@@ -1334,7 +1056,7 @@ async function revisarResumenAdmin(admin: SupabaseClient | null): Promise<Grupo>
 export async function verificarConfiguracion(): Promise<Grupo[]> {
   const variables = revisarVariables();
   const { grupo: supabase, admin } = await revisarSupabase();
-  const [{ grupos: bd, planes }, celular, reglasCorreo, correo, sitio, gracias, turnstile] = await Promise.all([
+  const [{ grupos: bd }, celular, reglasCorreo, correo, sitio, gracias, turnstile] = await Promise.all([
     revisarBaseDeDatos(admin),
     revisarCelular(admin),
     revisarReglasCorreo(admin),
@@ -1343,14 +1065,8 @@ export async function verificarConfiguracion(): Promise<Grupo[]> {
     revisarPaginaGracias(),
     revisarTurnstile(),
   ]);
-  const hoja: Grupo = HOJA_ACTIVA
-    ? await revisarHoja(planes)
-    : {
-        titulo: "Google Sheet de afiliados",
-        resultados: [ok("Desactivada: la fuente de activaciones es /admin/activaciones (no se piden sus variables)")],
-      };
   const resumenAdmin = await revisarResumenAdmin(admin);
-  return [variables, supabase, ...bd, celular, reglasCorreo, hoja, correo, gracias, turnstile, sitio, revisarCron(), resumenAdmin];
+  return [variables, supabase, ...bd, celular, reglasCorreo, correo, gracias, turnstile, sitio, revisarCron(), resumenAdmin];
 }
 
 export function contar(grupos: Grupo[]) {

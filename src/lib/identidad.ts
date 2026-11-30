@@ -1,7 +1,7 @@
 /**
  * Identidad de una persona en el programa.
  *
- * Cada persona (referente, referido o fila de la hoja de afiliados) tiene
+ * Cada persona (referente, referido o cliente de una activación) tiene
  * un CONJUNTO de identificadores normalizados: su correo, su teléfono y su
  * cuenta Dropi. Dos personas son "la misma" si CUALQUIER identificador de
  * una coincide con CUALQUIER identificador de la otra, sin importar en qué
@@ -10,8 +10,8 @@
  * Estas reglas deben coincidir con public.normalizar_correo_identidad(),
  * public.normalizar_dropi(), public.normalizar_dropi_telefono() y
  * public.identificadores_persona() en supabase/schema.sql: la base de
- * datos es la que manda; aquí se usan para dar mensajes claros y para el
- * cruce con la hoja.
+ * datos es la que manda; aquí se usan para dar mensajes claros y para la
+ * carga de activaciones.
  *
  * Este archivo no importa nada (ni "server-only" ni atajos "@/..."):
  * así lo pueden usar las pruebas y los scripts de la terminal.
@@ -72,11 +72,6 @@ export function identificadoresPersona(p: DatosPersona): string[] {
   return [...new Set(ids)].sort();
 }
 
-/** Identificadores de una fila de la hoja de afiliados (buyer_email y TELEFONO). */
-export function identificadoresHoja(correo: string | null | undefined, telefono: string | null | undefined): string[] {
-  return identificadoresPersona({ correo, telefono });
-}
-
 /** ¿Algún identificador de A coincide con alguno de B? (todas las combinaciones) */
 export function coinciden(a: readonly string[], b: readonly string[]): boolean {
   if (a.length === 0 || b.length === 0) return false;
@@ -87,34 +82,6 @@ export function coinciden(a: readonly string[], b: readonly string[]): boolean {
 /** ¿Son la misma persona? */
 export function mismaPersona(a: DatosPersona, b: DatosPersona): boolean {
   return coinciden(identificadoresPersona(a), identificadoresPersona(b));
-}
-
-/**
- * Busca a un referido en el índice de la hoja usando TODOS sus
- * identificadores: primero como correo, luego como teléfono.
- */
-export function buscarEnHoja<A>(
-  ids: readonly string[],
-  indice: { porCorreo: Map<string, A>; porTelefono: Map<string, A> },
-): { afiliado: A; cruce_por: "correo" | "telefono" } | null {
-  for (const id of ids) {
-    const a = indice.porCorreo.get(id);
-    if (a) return { afiliado: a, cruce_por: "correo" };
-  }
-  for (const id of ids) {
-    const a = indice.porTelefono.get(id);
-    if (a) return { afiliado: a, cruce_por: "telefono" };
-  }
-  return null;
-}
-
-/**
- * Regla del cruce: si la fila de la hoja (buyer_email o TELEFONO) coincide
- * con cualquier identificador del REFERENTE, es un posible auto-referido.
- * La base de datos vuelve a hacer esta comparación en aplicar_cruce().
- */
-export function esPosibleAutoReferido(idsHoja: readonly string[], idsReferente: readonly string[]): boolean {
-  return coinciden(idsHoja, idsReferente);
 }
 
 /** ¿El correo es de alguno de los dominios (lista separada por comas)? Acepta subdominios. */

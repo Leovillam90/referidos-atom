@@ -74,23 +74,23 @@ test("los ejemplos de cada país son celulares válidos y no son secuencias", ()
   assert.equal(ejemploCelular("CO"), "310 482 7756");
 });
 
-test('cruce: TELEFONO "+57 310 482 7756" de la hoja = "3104827756" del formulario (Colombia)', () => {
+test('normalización: "+57 310 482 7756" = "3104827756" del formulario (Colombia)', () => {
   const formulario = validarCelular("3104827756", "CO");
   assert.ok(formulario.ok);
   assert.equal(normalizarTelefono("+57 310 482 7756"), formulario.telefono);
   assert.equal(mismaPersona({ telefono: "+57 310 482 7756" }, { telefono: formulario.telefono }), true);
 });
 
-test('cruce: TELEFONO "3104827756" sin indicativo se toma como Colombia', () => {
+test('normalización: "3104827756" sin indicativo se toma como Colombia', () => {
   assert.equal(normalizarTelefono("3104827756"), "573104827756");
-  // Google Sheets puede entregar el número como número, no como texto
+  // Excel puede entregar el número como número, no como texto
   assert.equal(normalizarTelefono(3104827756), "573104827756");
   // Con indicativo pero sin "+": se detecta el país
   assert.equal(normalizarTelefono("525548273956"), "525548273956");
   assert.equal(normalizarTelefono("573104827756"), "573104827756");
 });
 
-test("cruce: un TELEFONO inválido en la hoja se ignora (no falla)", () => {
+test("normalización: un teléfono inválido da null (no falla)", () => {
   assert.equal(normalizarTelefono("no tiene"), null);
   assert.equal(normalizarTelefono("123"), null);
   assert.equal(normalizarTelefono(""), null);

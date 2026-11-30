@@ -80,7 +80,7 @@ export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen>
           .returns<{ referente_id: string; valor_pagado: number | string }[]>()
       : Promise.resolve({ data: [], error: null }),
     supabase.from("referidos").select("id", contar).eq("estado_bono", "posible_auto_referido"),
-    // Registrados hace más de 7 días, vigentes y todavía sin aparecer activos en la hoja
+    // Registrados hace más de 7 días, vigentes y todavía sin activación en el módulo
     supabase
       .from("referidos")
       .select("id", contar)

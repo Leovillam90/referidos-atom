@@ -5,7 +5,7 @@ import { logError, registrarError } from "@/lib/registro";
 import { BUCKET_CARGAS } from "./servidor";
 
 /**
- * Tareas diarias (las corre el cron de /api/cruce, después del cruce):
+ * Tareas diarias (las corre el cron de /api/tareas-diarias, después de la revisión diaria):
  *   1. Correo al referente por cada bono que pasó a «por pagar» (una sola
  *      vez por bono). Es el único correo de bonos: cargar una activación
  *      NUNCA envía correos.

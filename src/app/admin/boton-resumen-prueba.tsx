@@ -3,9 +3,9 @@
 import { useActionState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { probarResumenAdmin, type EstadoCruce } from "./acciones";
+import { probarResumenAdmin, type EstadoAccion } from "./acciones";
 
-const inicial: EstadoCruce = { ok: false };
+const inicial: EstadoAccion = { ok: false };
 
 /** Solo con RESUMEN_ADMIN_MODO_PRUEBA=true: envía el resumen de hoy a quien lo pide. */
 export function BotonResumenPrueba() {
