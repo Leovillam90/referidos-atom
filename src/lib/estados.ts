@@ -25,18 +25,18 @@ export const ESTADOS_BONO: {
   { id: "por_pagar", titulo: "Por pagar", detalle: "Cumplió la permanencia: falta pagarle al referente" },
   { id: "pagado", titulo: "Pagado", detalle: "Pago registrado" },
   { id: "vencido", titulo: "Vencido", detalle: "Pasó el plazo sin activarse" },
-  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya era cliente de ATOM al registrarse (hoja o módulo de activaciones)" },
+  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya era cliente de ATOM al registrarse (según el módulo de activaciones)" },
   { id: "no_aplica", titulo: "No aplica", detalle: "Referente suspendido o anulado por el super_admin" },
   {
     id: "posible_auto_referido",
     titulo: "Posible auto-referido",
-    detalle: "Su fila en la hoja de afiliados coincide con los datos del referente. Revísalo",
+    detalle: "Los datos con que se activó en ATOM coinciden con los del referente. Revísalo",
     tituloReferente: "En revisión",
   },
   {
     id: "afiliado_duplicado",
     titulo: "Afiliado ya bonificado",
-    detalle: "Esa fila de la hoja de afiliados ya generó bono con otro referido. Revísalo",
+    detalle: "Ese mismo cliente de ATOM ya generó bono con otro referido. Revísalo",
     tituloReferente: "En revisión",
   },
   {

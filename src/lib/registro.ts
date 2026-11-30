@@ -9,7 +9,7 @@ export { ocultarDatos, textoError };
 /**
  * Escribe el error en el log del servidor (sin datos personales). Con
  * `guardar: true` también lo deja en la tabla errores_sistema, que el
- * super_admin ve en /admin (para fallas de correo, hoja o anti-robots).
+ * super_admin ve en /admin (para fallas de correo o anti-robots).
  * Nunca lanza: si no se puede guardar, solo queda el log.
  */
 export async function registrarError(origen: string, e: unknown, opciones: { guardar?: boolean } = {}) {

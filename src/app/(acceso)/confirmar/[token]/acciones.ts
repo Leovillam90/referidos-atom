@@ -2,7 +2,6 @@
 
 import { after } from "next/server";
 import { avisarAlReferente } from "@/lib/avisos";
-import { cruzarReferidos } from "@/lib/cruce";
 import { leerReglas } from "@/lib/reglas";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { huellaToken, TOKEN_VALIDO } from "@/lib/token";
@@ -38,13 +37,8 @@ export async function confirmarRegistro(_anterior: EstadoConfirmacion, formData:
   const r = data as { resultado: string; referido_id?: string };
   if (r.resultado === "ok" && r.referido_id) {
     const id = r.referido_id;
-    // Después de responder: cruce con la hoja y correo al referente
+    // Después de responder: correo al referente
     after(async () => {
-      try {
-        await cruzarReferidos({ referidoId: id });
-      } catch (e) {
-        await registrarError("cruce inmediato", e, { guardar: true });
-      }
       try {
         const reglas = await leerReglas(admin);
         await avisarAlReferente(id, reglas.dias_vigencia_registro);

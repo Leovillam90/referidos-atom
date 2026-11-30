@@ -18,7 +18,7 @@ export default function PaginaEstado() {
         <div className="grid gap-1">
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Estado de la configuración</h1>
           <p className="text-sm text-muted-foreground">
-            Revisa variables, base de datos, Google Sheet, correo y enlaces. Nunca se muestra el valor de una clave.
+            Revisa variables, base de datos, correo y enlaces. Nunca se muestra el valor de una clave.
             También puedes correrlo en la terminal con <code className="font-mono">npm run verificar</code>.
           </p>
         </div>

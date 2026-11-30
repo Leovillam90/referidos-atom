@@ -79,8 +79,8 @@ test.describe("acceso negado", () => {
   });
 
   test("el cron exige CRON_SECRET", async ({ request }) => {
-    expect((await request.get("/api/cruce")).status()).toBe(401);
-    expect((await request.get("/api/cruce", { headers: { authorization: "Bearer otra-clave-cualquiera-123456" } })).status()).toBe(401);
+    expect((await request.get("/api/tareas-diarias")).status()).toBe(401);
+    expect((await request.get("/api/tareas-diarias", { headers: { authorization: "Bearer otra-clave-cualquiera-123456" } })).status()).toBe(401);
   });
 
   test("/api/salud exige clave o sesión de super_admin", async ({ request }) => {

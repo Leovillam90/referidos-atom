@@ -8,8 +8,8 @@
  *
  *   Sin .env.e2e  → Supabase apunta a http://127.0.0.1:54321 (Supabase
  *                   local; si no está corriendo, las páginas que leen la
- *                   base muestran su mensaje de error). Sin hoja, sin
- *                   correo real y sin Turnstile.
+ *                   base muestran su mensaje de error). Sin correo
+ *                   real y sin Turnstile.
  *   Con .env.e2e  → la base de PRUEBAS que configures ahí (Supabase local
  *                   con "supabase start" o un proyecto aparte). Se
  *                   rechaza si es el mismo proyecto de .env.local.
@@ -57,10 +57,6 @@ const urlPrueba = (env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "");
 const urlProduccion = (produccion.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "");
 if (urlProduccion && urlPrueba === urlProduccion) {
   console.error("✖ .env.e2e apunta al MISMO proyecto de Supabase que .env.local (producción). Usa una base de pruebas.");
-  process.exit(1);
-}
-if (pruebas.GOOGLE_SHEET_ID && pruebas.GOOGLE_SHEET_ID === produccion.GOOGLE_SHEET_ID) {
-  console.error("✖ .env.e2e usa la hoja REAL de afiliados. Las pruebas usan una hoja simulada: quita GOOGLE_SHEET_ID.");
   process.exit(1);
 }
 

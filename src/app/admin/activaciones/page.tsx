@@ -10,7 +10,6 @@ import { TarjetaResumen } from "@/components/tarjeta-resumen";
 import { exigirSuperAdmin } from "@/lib/datos-admin";
 import { formatoFecha, formatoPesos } from "@/lib/formato";
 import { fechaEnPalabras } from "@/lib/activaciones/fechas";
-import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import {
   contarActivaciones,
   POR_PAGINA,
@@ -87,16 +86,6 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
         </div>
       </div>
 
-      {HOJA_ACTIVA && (
-        <Aviso>
-          <p>
-            <span className="font-bold">Migración en curso:</span> la Google Sheet y este módulo conviven. El cruce diario
-            con la hoja sigue funcionando, pero <strong>no toca</strong> a los referidos que ya tienen una activación aquí
-            (prima el módulo). Cuando termines de cargar los clientes previos y las activaciones actuales, avisa para
-            desactivar la hoja.
-          </p>
-        </Aviso>
-      )}
 
       {cifras.lotesPorAprobar > 0 && (
         <Aviso tono="alerta">

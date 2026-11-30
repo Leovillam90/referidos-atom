@@ -4,8 +4,8 @@
  * base de pruebas (Supabase local con "supabase start" o un proyecto
  * aparte, con supabase/schema.sql ejecutado). Ver README → Pruebas.
  *
- * La hoja de afiliados se SIMULA llamando aplicar_cruce() con datos de
- * prueba (no se lee la hoja real). Los correos de Supabase Auth quedan
+ * La activación del cliente se SIMULA llamando aplicar_cruce() (función
+ * interna de la base) con datos de prueba. Los correos de Supabase Auth quedan
  * capturados en Supabase local (Mailpit) y la app no envía correos
  * (SMTP vacío).
  */
@@ -128,7 +128,7 @@ test.describe("flujos con base de pruebas", () => {
     await expect(page.getByText(/Ya estás registrado en el programa/)).toBeVisible();
   });
 
-  test("cruce simulado: ACTIVE → en_verificacion; el referente lo ve en su panel", async ({ page }) => {
+  test("activación simulada → en_verificacion; el referente lo ve en su panel", async ({ page }) => {
     // Simula que la persona se registró hace 2 días y no estaba en la hoja
     await admin.rpc("aplicar_cruce", { datos: [{ id: referidoId, en_hoja: false, activo: false }] });
     await admin.rpc("aplicar_cruce", {

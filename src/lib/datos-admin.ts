@@ -33,7 +33,7 @@ export type ReferidoAdmin = {
   en_hoja: boolean | null;
   cliente_previo: boolean | null;
   fecha_activacion: string | null;
-  fecha_activacion_origen: "hoja" | "cruce" | null;
+  fecha_activacion_origen: "hoja" | "cruce" | "modulo" | null;
   activo_desde: string | null;
   bono_fijado_en: string | null;
   fecha_por_pagar: string | null;
@@ -162,7 +162,7 @@ const COLUMNAS_REFERIDO =
   "es_referente, revision, pagado_con_riesgo_en, riesgo_revisado_en, " +
   "created_at, referente:referentes(nombre, correo, codigo, suspendido), pago:pagos(id, fecha_pago, valor_pagado)";
 
-/** Filtro de la vista de referidos: un estado del bono, "sin_cruce" o "pagado_con_riesgo". */
+/** Filtro de la vista de referidos: un estado del bono, "sin_cruce" (sin activación) o "pagado_con_riesgo". */
 export type FiltroReferidos = EstadoBono | "sin_cruce" | "pagado_con_riesgo" | "todos";
 
 /** ¿Tiene la alerta «pagado con riesgo» sin revisar? */
@@ -181,7 +181,7 @@ export function traerReferidos(
       .order("created_at", { ascending: false })
       .range(desde, hasta);
     const filtro = opciones.filtro ?? "todos";
-    // "Sin cruce" = no aparece en la hoja o todavía no se ha revisado
+    // "Sin activación" = todavía no aparece como cliente activo de ATOM
     if (filtro === "sin_cruce") q = q.or("afiliado_atom.is.null,afiliado_atom.eq.false");
     else if (filtro === "pagado_con_riesgo") q = q.not("pagado_con_riesgo_en", "is", null).is("riesgo_revisado_en", null);
     else if (filtro !== "todos") q = q.eq("estado_bono", filtro);
@@ -320,7 +320,7 @@ export type EjecucionCruce = {
 };
 export type ErrorSistema = { origen: string; mensaje: string; created_at: string };
 
-/** Último cruce completo y fallas de servicios externos de los últimos 7 días (para /admin). */
+/** Última revisión diaria y fallas de servicios externos de los últimos 7 días (para /admin). */
 export async function traerSaludSistema(supabase: SupabaseClient) {
   const hace7Dias = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const [{ data: ultimo }, { data: errores, count }] = await Promise.all([
@@ -343,7 +343,7 @@ export async function traerSaludSistema(supabase: SupabaseClient) {
     ultimo: ultimo ?? null,
     errores: errores ?? [],
     totalErrores: count ?? 0,
-    // Sin cruce en más de 36 horas: el cron diario probablemente no corrió
+    // Sin revisión en más de 36 horas: el cron diario probablemente no corrió
     atrasado: !ultimo || Date.now() - new Date(ultimo.iniciado_en).getTime() > 36 * 3_600_000,
   };
 }

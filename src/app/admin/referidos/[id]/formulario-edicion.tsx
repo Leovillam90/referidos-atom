@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Motivo } from "@/components/campo-motivo";
 import { ESTADOS_BONO, ESTADOS_MANUALES, type EstadoBono, type Plan } from "@/lib/estados";
 import { formatoPesos } from "@/lib/formato";
-import { editarReferido, revisarRiesgoPago, volverAUsarHoja, type EstadoEdicion } from "../../acciones";
+import { editarReferido, revisarRiesgoPago, volverAReglas, type EstadoEdicion } from "../../acciones";
 
 const inicial: EstadoEdicion = { ok: false };
 const selectClase =
@@ -122,7 +122,7 @@ export function FormularioEdicion({ id, planes, valores }: Props) {
         </div>
       </div>
 
-      <Motivo error={e.motivo} ayuda="Ej. Se activó dentro del plazo, pero la hoja se actualizó tarde." />
+      <Motivo error={e.motivo} ayuda="Ej. Se activó dentro del plazo, pero la activación se cargó tarde." />
 
       {estado.mensaje && (
         <p role={estado.ok ? "status" : "alert"} className={estado.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
@@ -137,8 +137,8 @@ export function FormularioEdicion({ id, planes, valores }: Props) {
   );
 }
 
-export function BotonVolverAHoja({ id }: { id: string }) {
-  const [estado, accion, enviando] = useActionState(volverAUsarHoja, inicial);
+export function BotonVolverAReglas({ id }: { id: string }) {
+  const [estado, accion, enviando] = useActionState(volverAReglas, inicial);
   return (
     <form action={accion} className="grid gap-2">
       <input type="hidden" name="id" value={id} />

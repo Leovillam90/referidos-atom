@@ -3,8 +3,6 @@
 import { randomUUID } from "node:crypto";
 import { refresh } from "next/cache";
 import { after } from "next/server";
-import { cruceCompleto, cruzarReferidos } from "@/lib/cruce";
-import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import { correoPagoRegistrado, enviarCorreo } from "@/lib/correo";
 import { verificarSuperAdmin } from "@/lib/datos-admin";
 import { tipoRealSoporte } from "@/lib/archivos";
@@ -38,51 +36,8 @@ function mensajeBD(error: { message?: string; code?: string }) {
   return "No se pudo guardar. Intenta de nuevo.";
 }
 
-// ---------------------------------------------------------------------
-// Cruce con la hoja
-// ---------------------------------------------------------------------
-export type EstadoCruce = { ok: boolean; mensaje?: string };
-
-export async function actualizarCruce(): Promise<EstadoCruce> {
-  const { esSuperAdmin } = await verificarSuperAdmin();
-  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
-  if (!HOJA_ACTIVA) {
-    return { ok: false, mensaje: "El cruce con la hoja está desactivado: la fuente de activaciones es /admin/activaciones." };
-  }
-
-  try {
-    const completo = await cruceCompleto("admin");
-    if (completo.estado === "ocupado") {
-      return { ok: false, mensaje: "Ya hay un cruce en curso (el automático o el de otro super_admin). Espera un minuto y vuelve a revisar." };
-    }
-    const r = completo.resumen;
-    refresh();
-    return {
-      ok: true,
-      mensaje:
-        `Listo: se revisaron ${r.revisados} referidos contra ${r.filasHoja} filas de la hoja. ` +
-        `${r.activos} están activos (ESTADO activo), ${r.enHojaNoActivos} aparecen con otro estado y ` +
-        `${r.sinCruce} no aparecen. ${r.cambios} cambiaron desde el último cruce.` +
-        (r.vencidos ? ` ${r.vencidos} vencieron por pasar el plazo sin activarse.` : "") +
-        (r.telefonosInvalidosHoja
-          ? ` ${r.telefonosInvalidosHoja} filas de la hoja tienen un TELEFONO inválido: se cruzaron solo por buyer_email.`
-          : "") +
-        (r.omitidos ? ` ${r.omitidos} no se tocaron (pagados, vencidos, ya clientes o editados a mano).` : "") +
-        (r.sinPlan
-          ? ` Atención: ${r.sinPlan} activos tienen un plan en la hoja que no coincide con la tabla de planes (quedan sin bono).`
-          : "") +
-        (r.enRevision
-          ? ` Atención: ${r.enRevision} referidos están en revisión (posible auto-referido o afiliado que ya generó bono): no generan bono hasta que los revises.`
-          : "") +
-        (r.pagadosConRiesgo
-          ? ` Atención: ${r.pagadosConRiesgo} bonos ya pagados están «con riesgo» (el referido dejó de estar activo antes de 30 días): revísalos.`
-          : ""),
-    };
-  } catch (e) {
-    await registrarError("cruce (admin)", e, { guardar: true });
-    return { ok: false, mensaje: `No se pudo hacer el cruce. ${ocultarDatos(textoError(e))}` };
-  }
-}
+/** Respuesta de las acciones con un botón (ej. el resumen de prueba). */
+export type EstadoAccion = { ok: boolean; mensaje?: string };
 
 // ---------------------------------------------------------------------
 // Correo diario de pagos pendientes
@@ -99,7 +54,7 @@ export async function cambiarResumenAdmin(formData: FormData): Promise<void> {
 }
 
 /** Modo prueba: envía el resumen de hoy solo a quien lo pide (aunque no haya pendientes). */
-export async function probarResumenAdmin(): Promise<EstadoCruce> {
+export async function probarResumenAdmin(): Promise<EstadoAccion> {
   const { usuario, esSuperAdmin } = await verificarSuperAdmin();
   if (!esSuperAdmin || !usuario?.email) return { ok: false, mensaje: SIN_PERMISO };
   try {
@@ -156,10 +111,10 @@ export async function editarReferido(_anterior: EstadoEdicion, formData: FormDat
   }
 
   refresh();
-  return { ok: true, mensaje: "Excepción guardada. Las reglas y el cruce con la hoja ya no cambian este referido." };
+  return { ok: true, mensaje: "Excepción guardada. Las reglas automáticas ya no cambian este referido." };
 }
 
-export async function volverAUsarHoja(_anterior: EstadoEdicion, formData: FormData): Promise<EstadoEdicion> {
+export async function volverAReglas(_anterior: EstadoEdicion, formData: FormData): Promise<EstadoEdicion> {
   const { supabase, esSuperAdmin } = await verificarSuperAdmin();
   if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
 
@@ -168,24 +123,11 @@ export async function volverAUsarHoja(_anterior: EstadoEdicion, formData: FormDa
   const { id, motivo } = resultado.data;
   const { error } = await supabase.rpc("volver_a_usar_hoja", { p_id: id, p_motivo: motivo });
   if (error) {
-    logError("[admin] volver a usar la hoja:", error.code, error.message);
+    logError("[admin] volver a las reglas automáticas:", error.code, error.message);
     return { ok: false, mensaje: mensajeBD(error) };
   }
-
-  // Volver a cruzarlo de una vez para que tome los datos actuales de la hoja
-  try {
-    await cruzarReferidos({ referidoId: id });
-  } catch (e) {
-    logError("[admin] cruce tras volver a la hoja:", e);
-    refresh();
-    return {
-      ok: true,
-      mensaje: "Listo, pero no se pudo leer la hoja ahora mismo. Se actualizará en el próximo cruce.",
-    };
-  }
-
   refresh();
-  return { ok: true, mensaje: "Listo: el referido volvió a seguir las reglas y la hoja de afiliados." };
+  return { ok: true, mensaje: "Listo: el referido volvió a seguir las reglas automáticas (con sus activaciones)." };
 }
 
 /** Marca como revisada la alerta «pagado con riesgo» (con lo que se decidió). */

@@ -4,9 +4,9 @@ App web para el programa de referidos de ATOM.
 
 - **Referente**: se registra, recibe un link único `/r/CODIGO` y ve solo sus referidos.
 - **Referido**: llega por el link y llena un formulario corto (sin login), con autorización de datos según la Ley 1581 de 2012.
-- **Administrador**: ve todo, ve los referidos que no cruzaron con la hoja de afiliados y exporta reportes.
+- **Administrador**: ve todo, carga los clientes y activaciones de ATOM, ve los referidos sin activación y exporta reportes.
 
-Cada referido se cruza con la Google Sheet de afiliados ATOM: primero por correo y, si no aparece, por celular (en el [formato estándar](#celular)). El resultado muestra si está activo en ATOM (columna `ESTADO MANUAL` = `ACTIVE`) y con qué plan. Cada referido genera un **bono de pago único** para su referente, según la tabla `planes` y las [reglas del programa](#reglas-del-programa).
+Los clientes y las activaciones de ATOM se cargan en el módulo de [Activaciones](#activaciones-adminactivaciones-la-fuente-de-clientes) (carga manual o masiva). Cuando se carga un cliente, el sistema busca si alguien lo refirió (por correo, celular o cuenta Dropi, con la regla de "la misma persona"). Cada referido genera un **bono de pago único** para su referente, según la tabla `planes` y las [reglas del programa](#reglas-del-programa).
 
 ---
 
@@ -22,21 +22,19 @@ Cada referido se cruza con la Google Sheet de afiliados ATOM: primero por correo
 | `src/lib/correo-valido.ts` | **Correo de los clientes** (activaciones): formato, correos de prueba, dominios mal escritos y temporales |
 | `src/lib/correo-sql.ts` | Copia esas mismas listas a la base de datos (`npm run generar-sql-correo`) |
 | `src/lib/correo-dns.ts` | Revisa en el DNS que el dominio del correo exista (solo en el servidor) |
-| `src/lib/config-hoja.ts` | Lee la configuración de la Google Sheet (solo en el servidor) |
-| `src/lib/hoja-afiliados.ts` | Lee la Google Sheet de afiliados |
-| `src/lib/cruce.ts` | Cruza los referidos con la hoja (correo → teléfono) y revisa vencimientos |
+| `src/lib/revision-diaria.ts` | Revisión diaria de los referidos: vencimientos y permanencias cumplidas |
 | `src/lib/identidad.ts` | Regla de "la misma persona" (correo, teléfono o cuenta Dropi) |
 | `src/lib/reglas.ts` | Lee las reglas del programa (tabla `reglas_programa`) |
 | `src/lib/turnstile.ts` | Verificación anti-robots de Cloudflare Turnstile (opcional) |
 | `src/app/admin/` | Panel del super_admin: referentes, referidos, edición, pagos y reportes |
 | `src/lib/correo.ts` | Correos al referente (SMTP configurable) |
 | `src/lib/config-programa.ts` | Enlaces de la página de gracias (Dropi, videos, WhatsApp) |
-| `vercel.json` | Programa el cruce automático diario en Vercel |
+| `vercel.json` | Programa las tareas diarias y el correo diario de pagos en Vercel |
 | `supabase/schema.sql` | Tablas y reglas de seguridad de la base de datos |
 | `.env.example` | Plantilla de las claves y ajustes que necesita la app |
 | `.vscode/extensions.json` | Extensiones recomendadas para VS Code |
 
-**Herramientas que usa:** Next.js (la app), Supabase (base de datos y login por link mágico al correo), Google Sheets API (lectura de afiliados), Vercel (publicación en internet).
+**Herramientas que usa:** Next.js (la app), Supabase (base de datos y login por link mágico al correo), Vercel (publicación en internet).
 
 ---
 
@@ -100,19 +98,9 @@ Esto descarga todo lo que la app necesita (carpeta `node_modules`). Solo se hace
 
 ---
 
-## Paso 3 — Preparar la Google Sheet (cuenta de servicio)
+## Paso 3 — Clientes y activaciones
 
-Una *cuenta de servicio* es un "usuario robot" de Google que la app usa para leer la hoja. Sus credenciales viven solo en el servidor; nunca llegan al navegador.
-
-1. Entra a https://console.cloud.google.com y crea un proyecto (ej. `referidos-atom`).
-2. Busca **Google Sheets API** en la barra superior y presiona **Habilitar**.
-3. Ve a **IAM y administración → Cuentas de servicio → Crear cuenta de servicio**. Ponle un nombre (ej. `lector-referidos`) y termina sin asignar roles.
-4. Entra a la cuenta creada → pestaña **Claves → Agregar clave → Crear clave nueva → JSON**. Se descarga un archivo `.json`.
-   - **Guárdalo en un lugar seguro y NO lo pongas dentro de la carpeta del proyecto.**
-5. Abre tu Google Sheet de afiliados → botón **Compartir** → pega el correo de la cuenta de servicio (termina en `...iam.gserviceaccount.com`) con permiso **Lector**.
-6. Revisa la hoja: la **primera fila** debe tener los títulos de las columnas (por ejemplo: `Correo`, `Telefono`, `Plan`, `ESTADO MANUAL`). El valor del bono no sale de la hoja: sale de la tabla `planes`.
-   - Solo cuenta como **activo** quien tenga en la columna de estado el valor `ACTIVE` (se puede cambiar con `SHEET_VALOR_ACTIVO`). `INACTIVE` o `CANCELED` aparecen en la hoja pero no están activos.
-   - (Opcional) Si la hoja tiene una columna con la **fecha en que se activó** cada afiliado, escribe su título en `SHEET_COL_FECHA_ACTIVACION`. Si no, la app usa la fecha en que el cruce vio por primera vez el estado activo.
+No hay que conectar ninguna hoja de cálculo: los clientes de ATOM y sus activaciones se cargan dentro de la app, en **/admin/activaciones** (uno por uno o con un Excel). Ver [Activaciones](#activaciones-adminactivaciones-la-fuente-de-clientes).
 
 ---
 
@@ -127,13 +115,6 @@ Una *cuenta de servicio* es un "usuario robot" de Google que la app usa para lee
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → **Project Settings → Data API** (Project URL) |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase → **Project Settings → API Keys** → *Publishable key* (o la antigua *anon*) |
 | `SUPABASE_SECRET_KEY` | Mismo lugar → *Secret key* (o la antigua *service_role*). **Es secreta.** |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Campo `client_email` del archivo JSON |
-| `GOOGLE_PRIVATE_KEY` | Campo `private_key` del JSON, entre comillas dobles, con los `\n` tal cual |
-| `GOOGLE_SHEET_ID` | En la URL de la hoja: lo que va entre `/d/` y `/edit` |
-| `GOOGLE_SHEET_RANGE` | Nombre de la pestaña con los afiliados (ej. `Afiliados`) |
-| `SHEET_COL_CORREO`, `SHEET_COL_TELEFONO`, `SHEET_COL_PLAN`, `SHEET_COL_ESTADO` | Los títulos exactos de esas columnas en la hoja (estado: `ESTADO MANUAL`) |
-| `SHEET_VALOR_ACTIVO` | (Opcional) El valor de la columna de estado que significa activo. Si queda vacía: `ACTIVE` |
-| `SHEET_COL_FECHA_ACTIVACION` | (Opcional) Título de la columna con la fecha de activación |
 | `POLITICA_DATOS_VERSION` | Una etiqueta de la versión de tu política de datos (ej. `2026-11-v1`) |
 | `TERMINOS_VERSION` | Una etiqueta de la versión de los términos del programa (`/terminos`) |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | (Opcional) Claves de Cloudflare Turnstile para frenar robots. Sin ellas los formularios funcionan igual |
@@ -141,12 +122,10 @@ Una *cuenta de servicio* es un "usuario robot" de Google que la app usa para lee
 | `LINK_DROPI_ATOM` | Link de registro en ATOM dentro de Dropi (paso 1 de la página de gracias) |
 | `LINK_VIDEOS_ACTIVACION`, `LINK_AGENDA_CAPACITACION`, `WHATSAPP_CAPACITACION` | Videos, link para agendar la capacitación y número de WhatsApp (uno solo) de la página de gracias (ya traen valores) |
 | `POLITICA_DATOS_URL` | Link del documento oficial de la política de datos (PDF). El link del formulario lleva ahí. Vacía = página interna `/politica-datos` |
-| `CRON_SECRET` | Una clave larga inventada por ti (ver cómo generarla en `.env.example`). Protege el cruce automático diario y el correo diario de pagos |
+| `CRON_SECRET` | Una clave larga inventada por ti (ver cómo generarla en `.env.example`). Protege las tareas diarias (vencimientos y permanencias) y el correo diario de pagos |
 | `RESUMEN_ADMIN_MODO_PRUEBA` | (Opcional) `true` = botón en /admin para enviarte una prueba del correo diario de pagos |
 
-> **Importante:** `.env.local` **nunca** se sube a GitHub (ya está excluido en `.gitignore`). Si alguna vez una clave secreta se filtra, genérala de nuevo en Supabase o Google.
-
-Si cambian los nombres de las columnas en la hoja, solo actualizas las variables `SHEET_COL_*`; no hay que tocar código.
+> **Importante:** `.env.local` **nunca** se sube a GitHub (ya está excluido en `.gitignore`). Si alguna vez una clave secreta se filtra, genérala de nuevo en Supabase.
 
 ---
 
@@ -187,7 +166,7 @@ Páginas disponibles:
 1. Copia tu link desde **/panel** y ábrelo en una ventana de incógnito.
 2. Llena el formulario con **otro** correo (el tuyo propio no se acepta), elige proveedor o marca y marca la autorización.
 3. Debe aparecer el mensaje "¡Listo! Recibimos tus datos".
-4. Vuelve a **/panel**: el referido aparece en la tabla. Aparece con su plan solicitado y el bono **estimado**. Si ya está en la hoja de afiliados, en unos segundos pasa a **Por pagar** (recarga la página). Al referente le llega un correo si configuraste el SMTP.
+4. Vuelve a **/panel**: el referido aparece en la tabla. Aparece con su plan solicitado y el bono **estimado**. Si esa persona ya está cargada como cliente en Activaciones, queda como **Ya era cliente** (bono 0). Al referente le llega un correo si configuraste el SMTP.
 5. Si intentas registrar a la misma persona otra vez (mismo correo, teléfono o cuenta Dropi), el formulario dice *"Ya estás registrado en el programa; si tienes dudas escríbenos por WhatsApp"*.
 
 > **Antes de publicar:** completa en `src/app/(acceso)/politica-datos/page.tsx` los datos reales de la empresa (correo de contacto, razón social) y haz revisar el texto. Si lo cambias, sube la versión en `POLITICA_DATOS_VERSION`. Si cambias `src/app/(acceso)/terminos/page.tsx`, sube también `TERMINOS_VERSION`.
@@ -218,13 +197,13 @@ Se editan en Supabase → **Table Editor → planes**, sin tocar código:
 |---|---|
 | `nombre` | Cómo se ve en el formulario y los paneles (ej. *Plan Experto*) |
 | `bono` | Valor del bono, **pago único por referido** |
-| `alias` | Otros nombres con que el plan aparece en la Google Sheet, ej. `{"Experto mensual"}` |
+| `alias` | Otros nombres con que el plan puede venir en los archivos de carga, ej. `{"Experto mensual"}` |
 | `activo` | `false` = deja de aparecer en el formulario |
 | `orden` | Orden en el formulario |
 
 Valores iniciales: Plan Escala $20.000 · Plan Experto $80.000 · Plan Control $100.000. Si cambias un bono, se recalculan los referidos que no están pagados ni editados a mano. Los ya pagados conservan el valor que se pagó.
 
-El plan de la hoja se reconoce sin importar mayúsculas, tildes ni la palabra "Plan" (`EXPERTO`, `plan experto` y `Plan Experto` son lo mismo). Si la hoja trae un nombre distinto, agrégalo en `alias`.
+El plan se reconoce sin importar mayúsculas, tildes ni la palabra "Plan" (`EXPERTO`, `plan experto` y `Plan Experto` son lo mismo). Si un archivo trae un nombre distinto, agrégalo en `alias`.
 
 ### Estados del bono
 
@@ -236,7 +215,7 @@ El plan de la hoja se reconoce sin importar mayúsculas, tildes ni la palabra "P
 | **Por pagar** | Cumplió la permanencia. Hay que pagarle al referente |
 | **Pagado** | El super_admin registró el pago. Si el referido deja de estar activo antes de 30 días desde su activación, queda la alerta **pagado con riesgo** (ver [Permanencia](#reglas-del-programa)) |
 | **Vencido** | Pasó el plazo sin activarse. Bono 0 y la persona queda libre |
-| **Ya era cliente** | Ya era cliente al registrarse (en la hoja de afiliados o en el módulo de [Activaciones](#activaciones-adminactivaciones-la-fuente-de-clientes)). Bono 0 |
+| **Ya era cliente** | Ya era cliente al registrarse (según el módulo de [Activaciones](#activaciones-adminactivaciones-la-fuente-de-clientes)). Bono 0 |
 | **Revisión manual** | El módulo de Activaciones no pudo decidir solo (ej. se activó el mismo día sin hora). Bono 0 hasta revisarlo. El referente lo ve como "En revisión" |
 | **No aplica** | El referente está suspendido, o el super_admin lo anuló |
 
@@ -259,14 +238,14 @@ Cada cambio de reglas queda en un historial (también los hechos desde el Table 
 
 1. **La misma persona.** Cada persona tiene un conjunto de identificadores: su correo, su teléfono y su cuenta Dropi. Dos personas son la misma si **cualquier** identificador de una coincide con **cualquiera** de la otra, sin importar el campo (el correo escrito como cuenta Dropi, o el teléfono escrito como cuenta Dropi, también cuentan). Todo lo que parece correo se compara en minúsculas y sin espacios (en Gmail no cuentan los puntos ni lo que va después de `+`); los celulares, en el [formato estándar](#celular) (`573104827756`); la cuenta Dropi, sin mayúsculas ni espacios. Respuestas como "no tengo" en la cuenta Dropi no cuentan. Los identificadores se guardan en la base (columnas `identificadores` con índice) y la comparación se hace allí.
 2. **No auto-referirse.** Un referente no puede registrarse en su propio link con su correo, teléfono o cuenta Dropi, en ningún campo. Si el referente cambia su teléfono o su cuenta Dropi, los anteriores siguen contando. El visitante ve un mensaje amable que no revela los datos del referente. Si los datos coinciden con **otro** referente, el registro se guarda marcado como «también es referente» para que lo revises.
-   - **En el cruce con la hoja (la capa más importante):** si el `buyer_email` o el `TELEFONO` de la fila del afiliado coincide con cualquier identificador del referente, el referido queda como **Posible auto-referido**: bono 0, aviso en /admin, y no pasa a *por pagar*. Si esa misma fila de la hoja ya generó bono con otro referido, queda como **Afiliado ya bonificado** (sin bono doble). Ambos se resuelven con una excepción manual (con motivo).
+   - **Al cargar la activación (la capa más importante):** si el correo o el celular con que el cliente se activó en ATOM coincide con cualquier identificador del referente, el referido queda como **Posible auto-referido**: bono 0, aviso en /admin, y no pasa a *por pagar*. Si ese mismo cliente ya generó bono con otro referido, queda como **Afiliado ya bonificado** (sin bono doble). Ambos se resuelven con una excepción manual (con motivo).
    - **Un solo referente por persona:** no se puede crear una segunda cuenta de referente con el correo, el teléfono o la cuenta Dropi de otro referente.
 3. **Sin duplicados.** Una persona solo puede tener un registro vigente en todo el programa, con cualquier referente. Si lo intenta de nuevo ve: *"Ya estás registrado en el programa; si tienes dudas escríbenos por WhatsApp"*.
-4. **Vigencia.** El registro es del primer referente durante los días de vigencia. Si en ese plazo no se activa, pasa a *vencido* (bono 0) y la persona queda libre: el mismo referente u otro la pueden registrar con un plazo nuevo. Los vencimientos se revisan en el cruce diario y con el botón **Actualizar cruce**. Para no perjudicar a nadie por el cruce diario, un registro solo vence después de un cruce posterior al plazo, y una activación que el cruce ve por primera vez justo después del plazo se acepta si el cruce anterior fue dentro del plazo.
-5. **Ya era cliente.** Si al registrarse la persona ya aparece en la hoja (con cualquier estado), queda como *ya era cliente* con bono 0 y el super_admin ve un aviso en /admin. Si la hoja tiene fecha de activación anterior al registro, pasa lo mismo.
-6. **Activación después del registro.** El bono solo aplica si la activación ocurre después del registro y dentro de la vigencia. Se usa la columna `SHEET_COL_FECHA_ACTIVACION` si existe; si no, la fecha en que el cruce vio por primera vez `ACTIVE` (se guarda en `fecha_activacion_detectada`).
-7. **Permanencia.** Al activarse pasa a *en verificación*. Cuando cumple los días de permanencia (10 días calendario desde la activación) sin dejar de estar `ACTIVE`, pasa a *por pagar* (y ahí se queda). Se revisa en el cruce diario y con el botón **Actualizar cruce**. Si deja de estar activo antes, vuelve a *estimado*; si se vuelve a activar, la permanencia empieza de nuevo. El referente ve en su panel la fecha en que pasa a *por pagar*.
-   - **Pagado con riesgo.** Como se paga antes de los 30 días de los Términos, el cruce sigue revisando los bonos ya pagados hasta 30 días después de la activación. Si el referido deja de estar `ACTIVE` (o ya no aparece en la hoja) en ese lapso, el referido queda con la alerta *pagado con riesgo*: aviso en /admin, filtro propio y en el correo diario, para decidir una posible compensación contra bonos futuros (Términos, 7.1). **No se descuenta nada automáticamente** y el estado sigue siendo *pagado*. En la página del referido se marca como revisada, con lo que se decidió (queda en el historial).
+4. **Vigencia.** El registro es del primer referente durante los días de vigencia. Si en ese plazo no se activa, pasa a *vencido* (bono 0) y la persona queda libre: el mismo referente u otro la pueden registrar con un plazo nuevo. Los vencimientos se revisan todos los días (tarea automática).
+5. **Ya era cliente.** Si al registrarse la persona ya está cargada como cliente en el módulo de Activaciones (o su activación es anterior al registro), queda como *ya era cliente* con bono 0 y el super_admin ve un aviso en /admin.
+6. **Activación después del registro.** El bono solo aplica si la activación (la fecha y hora cargadas en el módulo) ocurre después del registro y dentro de la vigencia.
+7. **Permanencia.** Al activarse pasa a *en verificación*. Cuando cumple los días de permanencia (10 días calendario desde la activación) sin dejar de estar activo, pasa a *por pagar* (y ahí se queda). Se revisa todos los días (tarea automática). Si el cliente deja de estar activo antes (se marca en el módulo), vuelve a *estimado*; si se reactiva, nunca genera un bono nuevo. El referente ve en su panel la fecha en que pasa a *por pagar*.
+   - **Pagado con riesgo.** Como se paga antes de los 30 días de los Términos, si un cliente con el bono ya pagado se marca como inactivo, cancelado o reembolsado dentro de los 30 días desde su activación, el referido queda con la alerta *pagado con riesgo*: aviso en /admin, filtro propio y en el correo diario, para decidir una posible compensación contra bonos futuros (Términos, 7.1). **No se descuenta nada automáticamente** y el estado sigue siendo *pagado*. En la página del referido se marca como revisada, con lo que se decidió (queda en el historial).
 8. **Bono único y fijo.** Se fija con el plan que tenga al activarse y no se recalcula si cambia de plan, cancela o se vuelve a activar, ni si cambias el bono del plan después. Una persona genera bono una sola vez en la vida del programa.
 9. **Confirmación por correo** (si está activa). El referido recibe un correo de `notificaciones@atomapp.com.co` para confirmar que lo invitó ese referente. Mientras no confirme queda *pendiente* y no ocupa a la persona: otro referente la puede registrar, y gana quien confirme primero. El plazo de vigencia empieza al confirmar. Si no confirma en los días de vigencia, vence.
 10. **Anti-abuso.** Máximo de registros por hora por link y por IP. Verificación anti-robots con Cloudflare Turnstile si configuras sus dos claves. Si no, los formularios funcionan igual y la verificación lo muestra como aviso. Además, un campo trampa invisible.
@@ -281,19 +260,19 @@ Las mismas reglas en el registro de referentes y de referidos. Se validan en el 
 
 - **Países**: selector con bandera, nombre e indicativo. Colombia (+57) por defecto y primero; luego Argentina, Bolivia, Brasil, Chile, Costa Rica, Cuba, Ecuador, El Salvador, España, Estados Unidos, Guatemala, Honduras, México, Nicaragua, Panamá, Paraguay, Perú, Puerto Rico, República Dominicana, Uruguay y Venezuela.
 - **Lo que escriba la persona** sirve: espacios, guiones, paréntesis, `+`, `00` o el indicativo. Si pega un número con `+` de otro país (ej. `+56 9 …`), el selector cambia solo a ese país. El ejemplo del campo cambia según el país (Colombia: `310 482 7756`).
-- **Formato estándar** (en la base, el cruce, la identidad, Excel y WhatsApp): E.164 **sin** el `+`, solo dígitos. Colombia `573104827756`, México `525548273956`, Argentina `5491148273956` (el 9 de celular se agrega solo). El país (CO, MX, AR…) se guarda en la columna `telefono_pais`. En pantalla se ve legible: `+57 310 482 7756`. WhatsApp: `wa.me/573104827756`. En Excel salen las columnas **País** y **Celular**.
+- **Formato estándar** (en la base, las activaciones, la identidad, Excel y WhatsApp): E.164 **sin** el `+`, solo dígitos. Colombia `573104827756`, México `525548273956`, Argentina `5491148273956` (el 9 de celular se agrega solo). El país (CO, MX, AR…) se guarda en la columna `telefono_pais`. En pantalla se ve legible: `+57 310 482 7756`. WhatsApp: `wa.me/573104827756`. En Excel salen las columnas **País** y **Celular**.
 - **Se rechaza** con el mensaje *"Escribe un celular válido de [país], por ejemplo [ejemplo]"* si:
   - no es un número válido para el país, o es un **fijo** (se aceptan los tipos celular y "fijo o celular", como en Estados Unidos);
   - es **falso** (se mira el número sin indicativo): el mismo dígito 7 o más veces seguidas; el mismo dígito en el 80 % o más de las posiciones; una secuencia de 6 o más dígitos (`123456`, `987654`); o un patrón repetido (`3003003003`, `3121212121`, `3123123123`);
   - está en la lista de **números bloqueados** (tabla `telefonos_bloqueados`, se edita en **/admin/reglas**). Valores iniciales: 573000000000, 573001234567, 573111111111, 573123456789, 573333333333 y 573999999999.
 - **Celulares sospechosos**: si un mismo celular aparece en 3 o más registros (referentes o referidos, vigentes o vencidos), aparece en /admin en «Celulares sospechosos» y con un aviso en la página del registro. No se bloquea.
-- **Hoja de afiliados** (columna `TELEFONO`): se normaliza con la misma función. Si trae indicativo (con o sin `+`), se detecta el país; si no, se toma como Colombia. Un teléfono inválido no hace fallar el cruce: se ignora, la fila se cruza por `buyer_email` y se cuenta en el mensaje del cruce.
+- **Archivos de activaciones**: el celular se normaliza con la misma función. Si trae indicativo (con o sin `+`), se detecta el país; si no, se toma como Colombia.
 - **Datos que ya estaban**: al ejecutar `supabase/schema.sql` los celulares guardados pasan al formato estándar (sin indicativo = Colombia). No se borra ni se rechaza ninguno. Para ver los inválidos, fijos, falsos, bloqueados o sospechosos: `npm run reporte-telefonos` (solo lee).
 - **Si actualizas libphonenumber-js**: corre `npm run generar-sql-telefono` (actualiza los patrones por país dentro de `supabase/schema.sql`) y vuelve a ejecutar el SQL. `npm test` avisa si quedaron desactualizados.
 
 > Ojo con los ejemplos que parecen reales pero son secuencias: `55 1234 5678` (México), `11 2345 6789` (Argentina) o `+56 9 8765 4321` (Chile) se rechazan porque contienen 12345678, 23456789 o 98765432.
 
-**Excepciones.** El super_admin puede hacer una excepción a cualquier regla desde la página del referido: cambiar estado, bono, plan, si está activo o la fecha de vencimiento. Escribe un motivo obligatorio, que queda en el historial, y el referido queda marcado como *editado a mano*, así que las reglas y el cruce dejan de cambiarlo. La única restricción es que no puede dejar a una persona con dos registros vigentes a la vez. Para liberar a una persona, marca su registro como *vencido*.
+**Excepciones.** El super_admin puede hacer una excepción a cualquier regla desde la página del referido: cambiar estado, bono, plan, si está activo o la fecha de vencimiento. Escribe un motivo obligatorio, que queda en el historial, y el referido queda marcado como *editado a mano*, así que las reglas automáticas dejan de cambiarlo. La única restricción es que no puede dejar a una persona con dos registros vigentes a la vez. Para liberar a una persona, marca su registro como *vencido*.
 
 Todas las reglas se validan en la base de datos (funciones y disparadores de `supabase/schema.sql`), además de en el servidor de la app. Aunque alguien se salte la página, no las puede evitar.
 
@@ -301,7 +280,7 @@ Todas las reglas se validan en la base de datos (funciones y disparadores de `su
 
 - **Por referente**: cada referente con sus totales (estimado, por pagar, pagado). Al entrar a uno puedes **registrar un pago**: eliges uno o varios referidos *por pagar*, la fecha, el valor (se sugiere la suma de los bonos), una nota opcional y el soporte (imagen o PDF de máximo 5 MB). El referente recibe un correo y ve el soporte en su panel.
 - **Por referente**, con filtro **Suspendidos**. En la página de cada referente puedes **suspenderlo o reactivarlo** (con motivo) y ver ese historial.
-- **Todos los referidos**, con filtros por cada estado (incluidos *vencido*, *ya era cliente*, *en verificación* y *pendiente de confirmación*) y *sin cruce con la hoja*. Al entrar a uno puedes hacer una **excepción manual**, con motivo obligatorio. Desde ese momento las reglas y el cruce ya no lo cambian, hasta que presiones **Volver a seguir las reglas**. Cada cambio queda en el **historial** con quién lo hizo, cuándo y por qué.
+- **Todos los referidos**, con filtros por cada estado (incluidos *vencido*, *ya era cliente*, *en verificación* y *pendiente de confirmación*) y *sin activación*. Al entrar a uno puedes hacer una **excepción manual**, con motivo obligatorio. Desde ese momento las reglas automáticas ya no lo cambian, hasta que presiones **Volver a seguir las reglas**. Cada cambio queda en el **historial** con quién lo hizo, cuándo y por qué.
 - **Aviso de clientes existentes**: si en los últimos 30 días se registraron personas que ya eran clientes, aparece un aviso con el link para revisarlas.
 - **Reglas** (botón en la barra): los valores de las reglas del programa, su historial, la lista de **números de celular bloqueados** y la de **dominios de correos temporales** (agregar y quitar).
 - **Celulares sospechosos**: los celulares que aparecen en 3 o más registros, con el link a cada uno.
@@ -314,7 +293,7 @@ Los referidos pagados no se pueden editar.
 
 ### Activaciones (`/admin/activaciones`): la fuente de clientes
 
-El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y cuándo se activó. **Reemplaza a la Google Sheet**: cuando se carga un cliente, el sistema busca si alguien lo refirió (por correo, celular o cuenta Dropi, con la regla de "la misma persona") y aplica las reglas del bono. La lógica del bono es **la misma** de siempre: el módulo solo le entrega los datos que antes salían de la hoja.
+El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y cuándo se activó. Cuando se carga un cliente, el sistema busca si alguien lo refirió (por correo, celular o cuenta Dropi, con la regla de "la misma persona") y aplica las reglas del bono. La lógica del bono es **la misma** de siempre: el módulo solo le entrega los datos que antes salían de la hoja.
 
 **Dos tipos de registro**
 
@@ -338,7 +317,7 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 | El bono de ese referido **ya estaba pagado** | Se asocia, pero no se toca |
 
 - **Correos**: cargar una activación **nunca** envía correos. El referente recibe un correo solo cuando su bono pasa a **por pagar** (lo envía el cron diario, una vez por bono).
-- **Estados del cliente**: activo, inactivo, cancelado, reembolsado y anulado. Si un cliente queda *inactivo* antes de cumplir la permanencia, el bono vuelve a *estimado* (igual que con la hoja).
+- **Estados del cliente**: activo, inactivo, cancelado, reembolsado y anulado. Si un cliente queda *inactivo* antes de cumplir la permanencia, el bono vuelve a *estimado*.
 - **Reembolso o cancelación** (Términos 7.1 d), contando desde la fecha de activación:
 
   | Cuándo | Bono sin pagar | Bono ya pagado |
@@ -381,27 +360,15 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 
 **Resumen diario de las 9 a. m.**: incluye los registros cargados ayer, los lotes de ayer con su estado, los lotes esperando segunda aprobación y los casos en revisión manual.
 
-#### Migración desde la Google Sheet
+### Tareas diarias
 
-Mientras se cargan los clientes previos y las activaciones actuales, **la hoja y el módulo conviven** y **prima el módulo**: el cruce diario con la hoja sigue funcionando, pero ya no toca a los referidos que tienen una activación en el módulo.
+Una vez al día (6:00 a. m. hora Colombia), Vercel llama a `/api/tareas-diarias` (ver `vercel.json` y la variable `CRON_SECRET`):
 
-Cuando todo esté cargado, se cambia `HOJA_ACTIVA` a `false` en [src/lib/fuente-activaciones.ts](src/lib/fuente-activaciones.ts) y se publica:
+1. **Revisión de los referidos**: vencimientos, pendientes sin confirmar y permanencias cumplidas (*en verificación* → *por pagar*). No cambia los referidos pagados ni los editados a mano.
+2. **Correo al referente** por cada bono que pasó a *por pagar* (una sola vez por bono).
+3. **Borrado** de los archivos de carga de activaciones de más de 90 días.
 
-- El cron y el botón **Actualizar cruce** dejan de leer la hoja (el código se conserva por si hay que volver atrás).
-- El cron diario sigue revisando vencimientos y permanencias.
-- `npm run verificar` deja de pedir las variables `GOOGLE_*` y `SHEET_*` (después se pueden borrar de Vercel).
-
-### Cómo funciona el cruce con la hoja
-
-Cada referido se busca en la Google Sheet de afiliados, primero por **correo** y, si no aparece, por **celular** (en el formato estándar; los `TELEFONO` inválidos de la hoja se ignoran y se cuentan), con la regla de "la misma persona". Se guarda si aparece en la hoja, si está activo (`ESTADO MANUAL` = `ACTIVE`), el plan y la fecha de activación. Con eso la base de datos aplica las [reglas del programa](#reglas-del-programa): ya cliente, vigencia, permanencia y bono fijo.
-
-El cruce se hace:
-
-1. Justo después de que alguien llena el formulario de referido.
-2. Cuando el super_admin presiona **Actualizar cruce con la hoja**.
-3. Automáticamente una vez al día (6:00 a. m. hora Colombia) cuando la app está en Vercel. Ver `vercel.json` y la variable `CRON_SECRET`.
-
-El cruce **no cambia** los referidos pagados, vencidos, ya clientes ni los editados a mano. Después del cruce diario y del botón se revisan los vencimientos y las permanencias cumplidas. De los pagados solo revisa, durante 30 días desde la activación, si siguen activos (alerta *pagado con riesgo*).
+El **correo diario de pagos** para los super_admin es otro cron (`/api/resumen-admin`, 9:00 a. m.).
 
 ### Correos al referente
 
@@ -419,7 +386,7 @@ Todos los días a las **9:00 a. m. hora Colombia** (`/api/resumen-admin`, segund
 - **Solo si hay algo**: bonos *por pagar* o alertas. Si no, no se envía.
 - **A cada super_admin que lo tenga activado** (por defecto, activado; se cambia en /admin, tarjeta «Correo diario de pagos pendientes»).
 - **Asunto**: `💰 [N] pagos pendientes · $[total] · Programa de Referidos ATOM`.
-- **Contenido**: total por pagar, número de bonos y de referentes; **urgentes** primero (más de 20 días hábiles en *por pagar*, con los días hábiles que faltan para el plazo de 30 de los Términos; cuenta fines de semana y festivos de Colombia); tabla por referente (bonos, total, si tiene cuenta/Wallet Dropi registrada y si en el mes llega a 1 SMMLV: lo ya pagado este mes más lo pendiente); alertas (posibles auto-referidos, celulares sospechosos, referidos con más de 7 días de registrados que siguen sin cruce con la hoja y bonos *pagado con riesgo*); botón **Ir a pagos pendientes** (/admin filtrado en *por pagar*).
+- **Contenido**: total por pagar, número de bonos y de referentes; **urgentes** primero (más de 20 días hábiles en *por pagar*, con los días hábiles que faltan para el plazo de 30 de los Términos; cuenta fines de semana y festivos de Colombia); tabla por referente (bonos, total, si tiene cuenta/Wallet Dropi registrada y si en el mes llega a 1 SMMLV: lo ya pagado este mes más lo pendiente); alertas (posibles auto-referidos, celulares sospechosos, referidos con más de 7 días de registrados que siguen sin activación y bonos *pagado con riesgo*); botón **Ir a pagos pendientes** (/admin filtrado en *por pagar*).
 - **Privacidad**: sin correos, celulares ni cuentas Dropi; solo nombres parciales ("Ana P.") y cifras.
 - **Registro**: cada envío queda en la tabla `resumenes_admin` (fecha, destinatarios, cifras) y la base impide enviarlo dos veces el mismo día. Si falla, se ve en /admin y se puede volver a intentar ese día.
 - **Modo prueba**: con `RESUMEN_ADMIN_MODO_PRUEBA=true` aparece en /admin el botón **Enviarme una prueba ahora**: lo envía solo al super_admin que lo presiona, aunque no haya pendientes, y no cuenta como el envío del día.
@@ -434,7 +401,7 @@ Hay dos formas, y las dos revisan lo mismo:
 - En la terminal: `npm run verificar` (con `npm run verificar -- --produccion` revisa además que `NEXT_PUBLIC_SITE_URL` sea `https://referidos.atomsolutionsdata.com`, como se exige en producción)
 - Pruebas automáticas: `npm test` y `npm run test:e2e` (ver **Pruebas automáticas** abajo). También `supabase/pruebas-identidad.sql` en el SQL Editor (base de datos; deshace todo al terminar)
 - Reporte de los celulares ya guardados (inválidos, fijos, falsos, bloqueados y sospechosos): `npm run reporte-telefonos` (solo lee)
-- Reporte de registros existentes que la regla de identidad habría bloqueado: `npm run reporte-identidades` (incluye la hoja; solo lee) o `supabase/reporte-identidades.sql`
+- Reporte de registros existentes que la regla de identidad habría bloqueado: `npm run reporte-identidades` (solo lee) o `supabase/reporte-identidades.sql`
 - En la app: **/admin/estado** (solo super_admin; botón **Estado** en la barra de administración)
 
 Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué hacer** en cada caso:
@@ -446,31 +413,30 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - **Reglas del correo (activaciones)**: los casos de prueba en la app y en la base de datos (deben dar igual), que las listas de `schema.sql` estén al día y cuántos dominios temporales hay en la lista
 - Que `NEXT_PUBLIC_SITE_URL` sea `https://referidos.atomsolutionsdata.com` en producción (en Vercel lo revisa solo)
 - Que haya un super_admin, los 3 planes con su bono y las reglas del programa (avisa si no hay dominios excluidos o si la confirmación por correo está activa sin SMTP)
-- Acceso a la Google Sheet: pestaña, columnas (incluida la de estado), cuántos afiliados están activos, la columna opcional de fecha y qué planes de la hoja no coinciden
 - Cloudflare Turnstile (aviso si no está configurado)
 - Conexión SMTP (sin enviar ningún correo)
 - Enlaces de la página de gracias
 - Site URL de Supabase Auth
-- Cruce diario
+- Tareas diarias (cron)
 - Correo diario de pagos: el cron en `vercel.json`, cuántos super_admin lo reciben y si el modo prueba está activo
 
 **Nunca muestra el valor de una clave.** Revisa la Site URL de Supabase Auth de forma automática solo si agregas el token opcional `SUPABASE_ACCESS_TOKEN` (ver `.env.example`); si no, te dice qué revisar a mano. En la terminal, el comando termina con código de error si hay algo ❌, así que también sirve antes de publicar.
 
 ### Monitoreo: `/api/salud` y estado del sistema en `/admin`
 
-- **`/api/salud`** revisa la conexión a Supabase, a la Google Sheet y al SMTP (sin enviar correos) y responde `200` si todo está bien o `503` si algo falla. Pide `Authorization: Bearer <SALUD_SECRET>` (o `CRON_SECRET` si no configuras `SALUD_SECRET`), o la sesión de un super_admin. Úsala con un monitor gratis (UptimeRobot o Better Stack) para que te avise por correo.
-- **En `/admin`**, arriba, se ve el último cruce completo (automático o con el botón), si falló, si lleva más de 36 horas sin correr y las fallas de correo, hoja o anti-robots de los últimos 7 días. Los registros de las personas se guardan aunque el correo o la hoja fallen.
-- Cada cruce completo queda en la tabla `ejecuciones_cruce` (inicio, fin, resultado o error). Nunca corren dos a la vez: si el cron y el botón coinciden, el segundo se omite.
+- **`/api/salud`** revisa la conexión a Supabase (y la última revisión diaria) y al SMTP (sin enviar correos) y responde `200` si todo está bien o `503` si algo falla. Pide `Authorization: Bearer <SALUD_SECRET>` (o `CRON_SECRET` si no configuras `SALUD_SECRET`), o la sesión de un super_admin. Úsala con un monitor gratis (UptimeRobot o Better Stack) para que te avise por correo.
+- **En `/admin`**, arriba, se ve la última revisión diaria, si falló, si lleva más de 36 horas sin correr y las fallas de correo o anti-robots de los últimos 7 días. Los registros de las personas se guardan aunque el correo falle.
+- Cada revisión diaria queda en la tabla `ejecuciones_cruce` (inicio, fin, resultado o error; el nombre de la tabla se conserva). Nunca corren dos a la vez.
 
 ### Pruebas automáticas
 
-**Ninguna prueba usa la base, la hoja ni el correo de producción.**
+**Ninguna prueba usa la base ni el correo de producción.**
 
 | Comando | Qué prueba | Qué necesita |
 |---|---|---|
 | `npm test` | Normalización de celular (todos los países y números falsos), correo (Gmail con puntos y "+") y cuenta Dropi; identidad cruzada; utilidades de seguridad. **Y `supabase/schema.sql` completo** en una base PostgreSQL en memoria (PGlite): estados del bono, vigencia, permanencia, ya cliente, vencido, bono único, auto-referidos, duplicados, celulares falsos, suspensión, pagos, pagado con riesgo, correo diario de pagos (contenido, privacidad, días hábiles y festivos, un envío por día), Row Level Security y permisos. **Activaciones** (`bd-activaciones`, `activaciones-archivo`): reglas de fecha (antes, después, mismo día con y sin hora, vencido), clientes previos, reactivación sin bono nuevo, duplicados, carga de Excel, CSV y ZIP, archivos con errores, macros y zip bomb, segunda aprobación, reversión de lote, edición sin justificación (falla) e intento de editar la bitácora (falla). | Nada (ni internet ni Docker). Tarda ~1 minuto. |
 | `npm run test:e2e` | Navegador real (Chrome) en PC y celular: páginas públicas, accesos negados, cabeceras de seguridad, validaciones del registro, tamaños de pantalla (360 a 1920 px), teclado y "reducir movimiento". | Google Chrome instalado. Compila la app aparte (`.next-e2e`) con variables de prueba: **ignora `.env.local`**. |
-| `npm run test:e2e` con `.env.e2e` | Además, los flujos completos: registro de referente y referido, auto-referidos, duplicados, cruce simulado, panel, acceso negado a `/admin`, suspensión. | Una base de **pruebas**: copia `.env.e2e.example` como `.env.e2e` y sigue sus pasos (Supabase local con Docker, o un segundo proyecto de Supabase). |
+| `npm run test:e2e` con `.env.e2e` | Además, los flujos completos: registro de referente y referido, auto-referidos, duplicados, activación simulada, panel, acceso negado a `/admin`, suspensión. | Una base de **pruebas**: copia `.env.e2e.example` como `.env.e2e` y sigue sus pasos (Supabase local con Docker, o un segundo proyecto de Supabase). |
 
 - Ver el informe del navegador después de `test:e2e`: `npm run test:e2e:informe`.
 - La primera vez, `npm run test:e2e` tarda unos minutos porque compila la app.
@@ -482,7 +448,7 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 
 1. Sube el proyecto a un repositorio **privado** en GitHub.
 2. Entra a https://vercel.com, inicia sesión con GitHub → **Add New → Project** → elige el repositorio → **Deploy**.
-3. En Vercel → tu proyecto → **Settings → Environment Variables**: agrega las mismas variables de `.env.local`, pero con `NEXT_PUBLIC_SITE_URL` = `https://referidos.atomsolutionsdata.com`. Para `GOOGLE_PRIVATE_KEY` pega el valor sin las comillas externas.
+3. En Vercel → tu proyecto → **Settings → Environment Variables**: agrega las mismas variables de `.env.local`, pero con `NEXT_PUBLIC_SITE_URL` = `https://referidos.atomsolutionsdata.com`.
 4. **Settings → Domains** → agrega tu dominio y crea en tu proveedor de dominio el registro DNS que Vercel te indique.
 5. Vuelve a Supabase → **Authentication → URL Configuration**: *Site URL* = `https://referidos.atomsolutionsdata.com`; *Redirect URLs* = `https://referidos.atomsolutionsdata.com/**` y `http://localhost:3000/**`. Si algún día cambias el dominio, cámbialo en los dos lugares (Vercel y Supabase).
 6. En Vercel → **Deployments** → **Redeploy** para que tome las variables.
@@ -524,7 +490,6 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - Límite de intentos por IP para pedir el link de acceso y para registrarse como referente (además del de Supabase Auth y Turnstile).
 - Los soportes de pago se revisan por su contenido (firma del archivo), no por la extensión.
 - Los mensajes de error que se guardan en los logs y en `/admin` ocultan correos, celulares y claves.
-- La Google Sheet se lee solo desde el servidor, con permiso de **solo lectura**.
 - Por cada referido se guarda la prueba de la autorización de datos (fecha, versión de la política, IP y navegador), como exige la Ley 1581 de 2012. Por cada referente, la versión y fecha de la política y de los términos que aceptó.
 - Los referentes no pueden ver la IP, el navegador ni el token de confirmación de sus referidos (permisos por columna).
 - Un referente suspendido no puede ver sus referidos, pagos ni soportes (lo impide la base de datos, no solo la página).
@@ -540,11 +505,11 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - [x] **Fase 1** — Proyecto base, esquema de base de datos, configuración y documentación.
 - [x] **Fase 2** — Registro e inicio de sesión de referentes (link mágico) y panel del referente.
 - [x] **Fase 3** — Formulario público `/r/CODIGO` con autorización de datos.
-- [x] **Fase 4** — Cruce con la Google Sheet (correo → teléfono).
-- [x] **Fase 5** — Panel de administrador, referidos sin cruce y exportación de reportes.
+- [x] **Fase 4** — Cruce de referidos con los clientes de ATOM (correo → teléfono).
+- [x] **Fase 5** — Panel de administrador, referidos sin activación y exportación de reportes.
 - [x] **Ajustes** — Rol super_admin, planes y bonos, estados del bono, edición manual con historial, pagos con soporte, página de gracias y correos.
 - [x] **Reglas del programa** — Identidad, no auto-referirse, sin duplicados, vigencia, ya cliente, permanencia, bono fijo, confirmación por correo, anti-abuso, exclusiones, suspensión, términos y excepciones con motivo.
 - [x] **Pagos** — Permanencia de 10 días, alerta *pagado con riesgo* y correo diario de pagos pendientes para los super_admin.
 - [x] **Activaciones** — Fuente única de clientes y activaciones (manual y masiva), segunda aprobación, reversión, edición con justificación y bitácora de solo inserción.
-- [ ] **Migración** — Cargar los clientes previos y las activaciones actuales; luego desactivar la hoja (`HOJA_ACTIVA = false`).
+- [x] **Migración** — Clientes previos y activaciones cargados en el módulo; la hoja de cálculo externa se retiró.
 - [ ] **Fase 6** — Publicación en Vercel con dominio propio.

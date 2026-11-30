@@ -1,6 +1,6 @@
 /**
  * CELULAR: una sola forma de leer, validar y guardar teléfonos en todo el
- * sistema (formularios, identidad, cruce con la hoja, exportación,
+ * sistema (formularios, identidad, activaciones, exportación,
  * WhatsApp y pantallas). Usa libphonenumber-js con la metadata "max":
  * las reglas de cada país NO se programan a mano.
  *
@@ -260,7 +260,7 @@ export function detectarPais(valor: string | null | undefined): CodigoPais | nul
 }
 
 // ---------------------------------------------------------------------
-// Normalización general (hoja de activos, cuenta Dropi, datos guardados)
+// Normalización general (archivos de activaciones, cuenta Dropi, datos guardados)
 // ---------------------------------------------------------------------
 
 /**
@@ -268,7 +268,7 @@ export function detectarPais(valor: string | null | undefined): CodigoPais | nul
  *  - con "+" o "00": se detecta el país con la librería;
  *  - sin indicativo: se asume Colombia (3104827756 → 573104827756);
  *  - con indicativo pero sin "+" (525512345678): se detecta el país.
- * Devuelve null si no es un número válido (así se ignora en el cruce).
+ * Devuelve null si no es un número válido.
  *   "+57 310 482 7756" → "573104827756"
  *   "0057 3204417893"  → "573204417893"
  */

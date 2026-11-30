@@ -6,7 +6,6 @@ import { redirect, unstable_rethrow } from "next/navigation";
 import { after } from "next/server";
 import { revisarCelular } from "@/lib/celular-servidor";
 import { linkWhatsAppAyuda, urlSitio } from "@/lib/config-programa";
-import { cruzarReferidos } from "@/lib/cruce";
 import { avisarAlReferente } from "@/lib/avisos";
 import { correoConfirmacionReferido, enviarCorreo } from "@/lib/correo";
 import { coinciden, identificadoresPersona } from "@/lib/identidad";
@@ -202,16 +201,11 @@ async function registrarReferidoSinCapturar(
     return fallaInesperada("insertar", valores, error.code, error.message);
   }
 
-  // DESPUÉS de responder (el referido no espera):
-  //  1. cruce con la hoja: decide si ya era cliente (si falla, lo hace el cruce diario)
-  //  2. si hay que confirmar: correo al referido con el link de confirmación
-  //     si no: correo al referente con el nombre, el plan y el bono estimado
+  // DESPUÉS de responder (el referido no espera). Si ya era cliente lo
+  // decide la base al guardarlo (módulo de activaciones).
+  //  • si hay que confirmar: correo al referido con el link de confirmación
+  //  • si no: correo al referente con el nombre, el plan y el bono estimado
   after(async () => {
-    try {
-      await cruzarReferidos({ referidoId: nuevo.id });
-    } catch (e) {
-      await registrarError("cruce inmediato", e, { guardar: true });
-    }
     try {
       const reglas = await leerReglas(admin);
       if (nuevo.requiere_confirmacion) {

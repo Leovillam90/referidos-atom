@@ -279,7 +279,7 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
     a.telefonosSospechosos &&
       `<li><strong>${plural(a.telefonosSospechosos, "celular sospechoso", "celulares sospechosos")}</strong> (el mismo número en 3 o más registros).</li>`,
     a.sinCruce7Dias &&
-      `<li><strong>${plural(a.sinCruce7Dias, "referido", "referidos")}</strong> sin cruce con la hoja después de 7 días de registrarse.</li>`,
+      `<li><strong>${plural(a.sinCruce7Dias, "referido", "referidos")}</strong> sin activación después de 7 días de registrarse.</li>`,
   ].filter(Boolean);
   // ----- e) Activaciones (módulo): cargas de ayer y pendientes
   const act = r.activaciones;

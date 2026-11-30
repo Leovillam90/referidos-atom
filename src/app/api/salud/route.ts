@@ -2,8 +2,6 @@ import { NextResponse, type NextRequest } from "next/server";
 import { claveAutorizada } from "@/lib/clave-servidor";
 import { verificarConexionCorreo } from "@/lib/correo";
 import { verificarSuperAdmin } from "@/lib/datos-admin";
-import { verificarConexionHoja } from "@/lib/hoja-afiliados";
-import { HOJA_ACTIVA } from "@/lib/fuente-activaciones";
 import { ocultarDatos, textoError } from "@/lib/registro";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 
@@ -33,7 +31,7 @@ async function revisar(fn: () => Promise<string | void>, ms = 15_000): Promise<S
 
 /**
  * Salud de la app para monitoreo (UptimeRobot, Better Stack, etc.).
- * Revisa la conexión a Supabase, a la Google Sheet y al servidor SMTP.
+ * Revisa la conexión a Supabase (y la última revisión diaria) y al servidor SMTP.
  * Responde 200 si todo funciona y 503 si algo falla.
  * Acceso: "Authorization: Bearer SALUD_SECRET" (o CRON_SECRET si no
  * configuraste SALUD_SECRET), o con la sesión de un super_admin.
@@ -46,7 +44,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
-  const [supabase, hoja, correo] = await Promise.all([
+  const [supabase, correo] = await Promise.all([
     revisar(async () => {
       const { error } = await crearClienteAdmin().from("reglas_programa").select("id").limit(1);
       if (error) throw new Error(error.message);
@@ -57,16 +55,14 @@ export async function GET(request: NextRequest) {
         .order("iniciado_en", { ascending: false })
         .limit(1)
         .maybeSingle<{ estado: string; iniciado_en: string }>();
-      return ultimo ? `último cruce: ${ultimo.estado} (${ultimo.iniciado_en})` : "sin cruces registrados";
+      return ultimo ? `última revisión diaria: ${ultimo.estado} (${ultimo.iniciado_en})` : "sin revisiones registradas";
     }),
-    // Con la hoja desactivada (módulo de activaciones como única fuente) no se revisa
-    revisar(async () => (HOJA_ACTIVA ? verificarConexionHoja() : "desactivada: la fuente es el módulo de activaciones")),
     revisar(async () => ((await verificarConexionCorreo()) === "sin_configurar" ? "SMTP sin configurar" : undefined)),
   ]);
 
-  const ok = supabase.ok && hoja.ok && correo.ok;
+  const ok = supabase.ok && correo.ok;
   return NextResponse.json(
-    { ok, revisado_en: new Date().toISOString(), servicios: { supabase, hoja, correo } },
+    { ok, revisado_en: new Date().toISOString(), servicios: { supabase, correo } },
     { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } },
   );
 }

@@ -2,14 +2,12 @@
  * npm run reporte-identidades
  * Revisa los registros EXISTENTES con la regla de identidad cruzada y
  * muestra cuáles habrían sido bloqueados o marcados. SOLO LEE: no cambia
- * nada en la base ni en la hoja. Tapa parte de correos y teléfonos.
+ * nada en la base. Tapa parte de correos y teléfonos.
  */
 import { loadEnvConfig } from "@next/env";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
-  buscarEnHoja,
   coinciden,
-  identificadoresHoja,
   identificadoresPersona,
   normalizarCorreoIdentidad,
   normalizarDropi,
@@ -134,39 +132,6 @@ async function principal() {
   }
   if (!n) console.log("  Ninguno.");
 
-  // 5. Cruce con la hoja
-  console.log("\n── 5. Cruce con la hoja de afiliados ──");
-  let indice;
-  try {
-    const { leerAfiliados } = await import("../src/lib/hoja-afiliados");
-    indice = await leerAfiliados();
-  } catch (e) {
-    console.log(`  No se pudo leer la hoja: ${e instanceof Error ? e.message : e}`);
-    return;
-  }
-  console.log(`  Filas en la hoja: ${indice.filas}`);
-  const porFila = new Map<number, Referido[]>();
-  n = 0;
-  for (const r of referidos) {
-    const hallado = buscarEnHoja(idsDe.get(r.id)!, indice);
-    if (!hallado) continue;
-    const a = hallado.afiliado;
-    porFila.set(a.fila, [...(porFila.get(a.fila) ?? []), r]);
-    if (coinciden(identificadoresHoja(a.correo, a.telefono), idsRef.get(r.referente_id) ?? [])) {
-      n++;
-      console.log(
-        `  • POSIBLE AUTO-REFERIDO: ${etiqueta(r)} → fila ${a.fila} de la hoja (${tapar(a.correo)} / ${tapar(a.telefono)}) coincide con su referente ${porId.get(r.referente_id)?.nombre}`,
-      );
-    }
-  }
-  if (!n) console.log("  Ningún posible auto-referido.");
-  let m = 0;
-  for (const [fila, lista] of porFila) {
-    if (lista.length < 2) continue;
-    m++;
-    console.log(`  • Fila ${fila} de la hoja asociada a ${lista.length} referidos: ${lista.map(etiqueta).join(" | ")}`);
-  }
-  if (!m) console.log("  Ninguna fila de la hoja asociada a más de un referido.");
   console.log("");
 }
 

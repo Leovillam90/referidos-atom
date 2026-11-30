@@ -16,7 +16,7 @@ import { nombrePlan, SIN_BONO, tituloEstado, type Plan } from "@/lib/estados";
 import { formatoFecha, formatoFechaHoraIso, formatoPesos } from "@/lib/formato";
 import { traerPlanes } from "@/lib/planes";
 import { EncabezadoAdmin } from "../../encabezado";
-import { BotonRevisarRiesgo, BotonVolverAHoja, FormularioEdicion } from "./formulario-edicion";
+import { BotonRevisarRiesgo, BotonVolverAReglas, FormularioEdicion } from "./formulario-edicion";
 
 export const metadata: Metadata = { title: "Referido · Administración · Referidos ATOM" };
 
@@ -70,7 +70,7 @@ async function Contenido({ id }: { id: string }) {
         >
           <p>
             <span className="font-bold">Pagado con riesgo:</span> el bono ya se pagó, pero el{" "}
-            {formatoFecha(r.pagado_con_riesgo_en)} el cruce lo encontró sin estar activo en ATOM, antes de cumplir 30 días
+            {formatoFecha(r.pagado_con_riesgo_en)} se registró que dejó de estar activo en ATOM, antes de cumplir 30 días
             desde su activación{r.fecha_activacion ? ` (${formatoFecha(r.fecha_activacion)})` : ""}. Según los Términos
             (7.1), ATOM puede compensar el bono contra bonos futuros del referente o pedir su restitución. No se descontó
             nada automáticamente.
@@ -84,9 +84,9 @@ async function Contenido({ id }: { id: string }) {
         <div role="alert" className="grid gap-1 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm">
           {r.revision === "posible_auto_referido" && (
             <p>
-              <span className="font-bold">Posible auto-referido:</span> el correo o el teléfono de su fila en la hoja de
-              afiliados coincide con los datos (actuales o anteriores) de su referente. No genera bono. Si lo revisaste
-              y es válido, haz una excepción manual con el motivo.
+              <span className="font-bold">Posible auto-referido:</span> el correo o el celular con que se activó en ATOM
+              coincide con los datos (actuales o anteriores) de su referente. No genera bono. Si lo revisaste y es
+              válido, haz una excepción manual con el motivo.
             </p>
           )}
           {r.revision === "revision_manual" && (
@@ -101,8 +101,8 @@ async function Contenido({ id }: { id: string }) {
           )}
           {r.revision === "afiliado_duplicado" && (
             <p>
-              <span className="font-bold">Afiliado ya bonificado:</span> esa misma fila de la hoja de afiliados ya generó
-              bono con otro referido. No genera un segundo bono salvo excepción manual.
+              <span className="font-bold">Afiliado ya bonificado:</span> ese mismo cliente de ATOM ya generó bono con otro
+              referido. No genera un segundo bono salvo excepción manual.
             </p>
           )}
           {sospechoso && <AvisoTelefonoSospechoso registros={sospechoso.registros} />}
@@ -121,7 +121,7 @@ async function Contenido({ id }: { id: string }) {
         </CardHeader>
         <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
           <Dato titulo="Plan solicitado">{nombrePlan(planes, r.plan_solicitado) ?? "—"}</Dato>
-          <Dato titulo="Plan en la hoja">{r.plan_hoja ?? "—"}</Dato>
+          <Dato titulo="Plan detectado">{r.plan_hoja ?? "—"}</Dato>
           <Dato titulo="Plan afiliado">{nombrePlan(planes, r.plan_afiliado_id) ?? "—"}</Dato>
           <Dato titulo="Activo en ATOM">
             <Activo valor={r.afiliado_atom} />
@@ -138,8 +138,8 @@ async function Contenido({ id }: { id: string }) {
             {r.estado_bono === "pagado"
               ? "Pagado: ya no cambia"
               : r.editado_manual
-                ? "Excepción manual (las reglas y el cruce no lo cambian)"
-                : "Sigue las reglas y la hoja de afiliados"}
+                ? "Excepción manual (las reglas automáticas no lo cambian)"
+                : "Sigue las reglas automáticas"}
           </Dato>
           <Dato titulo="Confirmación por correo">
             {!r.requiere_confirmacion
@@ -155,13 +155,19 @@ async function Contenido({ id }: { id: string }) {
                 ? `Hasta el ${formatoFecha(r.vence_en)}`
                 : "Empieza al confirmar"}
           </Dato>
-          <Dato titulo="En la hoja">
+          <Dato titulo="Aparece como cliente de ATOM">
             {r.en_hoja === null ? "Sin revisar" : r.en_hoja ? "Sí" : "No"}
             {r.cliente_previo && <span className="text-sea-green"> · ya era cliente al registrarse</span>}
           </Dato>
           <Dato titulo="Fecha de activación">
             {r.fecha_activacion
-              ? `${formatoFecha(r.fecha_activacion)} (${r.fecha_activacion_origen === "hoja" ? "según la hoja" : "detectada por el cruce"})`
+              ? `${formatoFecha(r.fecha_activacion)} (${
+                  r.fecha_activacion_origen === "modulo"
+                    ? "módulo de activaciones"
+                    : r.fecha_activacion_origen === "cruce"
+                      ? "detectada en la revisión diaria"
+                      : "registro anterior al módulo"
+                })`
               : "—"}
           </Dato>
           <Dato titulo="Activo sin interrupción desde">{r.activo_desde ? formatoFecha(r.activo_desde) : "—"}</Dato>
@@ -172,7 +178,7 @@ async function Contenido({ id }: { id: string }) {
                 ? formatoFecha(r.fecha_por_pagar)
                 : "—"}
           </Dato>
-          <Dato titulo="Último cruce">{r.cruce_actualizado_en ? formatoFechaHoraIso(r.cruce_actualizado_en) : "Nunca"}</Dato>
+          <Dato titulo="Última revisión">{r.cruce_actualizado_en ? formatoFechaHoraIso(r.cruce_actualizado_en) : "Nunca"}</Dato>
           <Dato titulo="Autorización de datos">
             {formatoFechaHoraIso(r.autorizado_en)} · versión {r.version_politica}
           </Dato>
@@ -192,7 +198,7 @@ async function Contenido({ id }: { id: string }) {
             <CardTitle>Excepción manual</CardTitle>
             <CardDescription>
               Para hacer una excepción a cualquier regla (vigencia, ya cliente, permanencia, bono). Al guardar, el
-              referido queda marcado como &quot;editado a mano&quot;: las reglas y el cruce con la hoja dejan de cambiarlo.
+              referido queda marcado como &quot;editado a mano&quot;: las reglas automáticas dejan de cambiarlo.
               El motivo es obligatorio y queda en el historial.
             </CardDescription>
           </CardHeader>
@@ -211,9 +217,9 @@ async function Contenido({ id }: { id: string }) {
             {r.editado_manual && (
               <div className="grid gap-2 border-t pt-4">
                 <p className="text-sm text-muted-foreground">
-                  ¿Quieres que vuelva a seguir las reglas y la hoja de afiliados? Se recalculan su estado y su bono.
+                  ¿Quieres que vuelva a seguir las reglas automáticas? Se recalculan su estado y su bono.
                 </p>
-                <BotonVolverAHoja id={r.id} />
+                <BotonVolverAReglas id={r.id} />
               </div>
             )}
           </CardContent>
@@ -243,13 +249,13 @@ async function Contenido({ id }: { id: string }) {
 
 const CAMPOS: Record<string, string> = {
   afiliado_atom: "Activo en ATOM",
-  plan_hoja: "Plan en la hoja",
+  plan_hoja: "Plan detectado",
   plan_afiliado_id: "Plan afiliado",
   bono: "Bono",
   estado_bono: "Estado",
   editado_manual: "Editado a mano",
   pago_id: "Pago",
-  en_hoja: "En la hoja",
+  en_hoja: "Aparece como cliente",
   confirmado_en: "Confirmó por correo",
   vence_en: "Vence",
   vencido_en: "Venció",

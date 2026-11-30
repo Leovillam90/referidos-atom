@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * Pruebas de punta a punta: npm run test:e2e
- * El servidor de pruebas NUNCA usa la base ni la hoja de producción (ver
+ * El servidor de pruebas NUNCA usa la base de producción (ver
  * scripts/servidor-e2e.ts). Corre en PC y en celular.
  * Usa el Chrome instalado en el computador (no descarga navegadores).
  */
