@@ -203,6 +203,51 @@ export function validarCelular(valor: string | null | undefined, paisElegido: st
   return { ok: true, telefono: sinMas(numero), pais, nacional: numero.nationalNumber };
 }
 
+// ---------------------------------------------------------------------
+// Celular SIN selector de país (módulo de activaciones: formulario y archivos)
+// ---------------------------------------------------------------------
+
+export type ResultadoCelularLibre =
+  | { ok: true; telefono: string; pais: CodigoPais }
+  | { ok: false; motivo: MotivoRechazo; mensaje: string };
+
+/**
+ * Las MISMAS reglas que validarCelular() (libphonenumber, solo celulares,
+ * números falsos y lista de bloqueados) para un número escrito sin elegir
+ * país: con "+", "00" o el indicativo pegado se detecta el país; sin
+ * indicativo se asume Colombia (3104827756 → 573104827756).
+ * La base de datos lo repite con public.problema_celular_libre().
+ */
+export function validarCelularLibre(
+  valor: string | number | null | undefined,
+  bloqueados?: ReadonlySet<string>,
+): ResultadoCelularLibre {
+  const texto = String(valor ?? "").trim();
+  const corto = texto.length > 30 ? `${texto.slice(0, 27)}…` : texto;
+  const no = (motivo: MotivoRechazo, mensaje: string): ResultadoCelularLibre => ({ ok: false, motivo, mensaje });
+  const d = texto.replace(/\D/g, "");
+  if (!d) return no("vacio", "es obligatorio");
+
+  let numero: PhoneNumber | undefined;
+  if (/[a-z]/i.test(texto)) numero = undefined;
+  else if (texto.startsWith("+") || d.startsWith("00")) numero = leerNumero(texto);
+  else {
+    const colombia = leerNumero(d, "CO");
+    numero = colombia?.isValid() ? colombia : leerNumero(`+${d}`);
+  }
+  if (!numero || !numero.isValid()) {
+    return no("invalido", `«${corto}» no es un celular válido (con indicativo, ej. 573104827756)`);
+  }
+  const pais = paisDelNumero(numero);
+  if (!pais) return no("otro_pais", `«${corto}» es de un país que no aceptamos`);
+  const tipo = numero.getType();
+  if (tipo !== "MOBILE" && tipo !== "FIXED_LINE_OR_MOBILE") return no("fijo", `«${corto}» es un número fijo: escribe un celular`);
+  if (esNumeroFalso(numero.nationalNumber)) return no("falso", `«${corto}» parece un número inventado (repetido o en secuencia)`);
+  const telefono = sinMas(numero);
+  if (bloqueados?.has(telefono)) return no("bloqueado", `«${corto}» está en la lista de números bloqueados`);
+  return { ok: true, telefono, pais };
+}
+
 /**
  * Si lo escrito empieza por "+" (o "00") con el indicativo de un país de
  * la lista, devuelve ese país (para cambiar el selector). Si no, null.

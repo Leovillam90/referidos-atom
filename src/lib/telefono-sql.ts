@@ -1,5 +1,6 @@
 /**
- * Arma la función public.celular_pais() de supabase/schema.sql con los
+ * Arma las funciones public.celulares_paises() y public.celular_pais() de
+ * supabase/schema.sql con los
  * patrones de CELULAR de cada país, sacados de la metadata "max" de
  * libphonenumber-js. Así la base de datos valida igual que la app sin
  * programar las reglas por país a mano.
@@ -34,17 +35,25 @@ export function bloqueSqlCelular(): string {
   const filas = PAISES.map((p) => `    ('${p.iso}', '${p.indicativo}', '${patronCelular(p.iso)}')`).join(",\n");
   return [
     INICIO_BLOQUE,
+    "create or replace function public.celulares_paises()",
+    "returns table (pais text, indicativo text, patron_celular text)",
+    "language sql",
+    "immutable",
+    "set search_path = public, pg_catalog",
+    "as $$",
+    "  select v.pais, v.indicativo, v.patron_celular",
+    "  from (values",
+    filas,
+    "  ) as v(pais, indicativo, patron_celular);",
+    "$$;",
+    "",
     "create or replace function public.celular_pais(p_pais text)",
     "returns table (indicativo text, patron_celular text)",
     "language sql",
     "immutable",
     "set search_path = public, pg_catalog",
     "as $$",
-    "  select v.indicativo, v.patron_celular",
-    "  from (values",
-    filas,
-    "  ) as v(pais, indicativo, patron_celular)",
-    "  where v.pais = p_pais;",
+    "  select c.indicativo, c.patron_celular from public.celulares_paises() c where c.pais = p_pais;",
     "$$;",
     FIN_BLOQUE,
   ].join("\n");

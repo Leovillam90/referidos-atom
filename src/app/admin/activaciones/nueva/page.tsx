@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { exigirSuperAdmin } from "@/lib/datos-admin";
 import { hoyColombia } from "@/lib/activaciones/fechas";
-import { traerReferidosPendientes } from "@/lib/activaciones/servidor";
+import { traerListasValidacion, traerReferidosPendientes } from "@/lib/activaciones/servidor";
 import { traerPlanes } from "@/lib/planes";
 import { EncabezadoAdmin } from "../../encabezado";
 import { Volver } from "../componentes";
@@ -23,7 +23,11 @@ export default function PaginaNueva() {
 
 async function Contenido() {
   const { supabase, datos } = await exigirSuperAdmin();
-  const [planes, pendientes] = await Promise.all([traerPlanes(supabase), traerReferidosPendientes(datos)]);
+  const [planes, pendientes, listas] = await Promise.all([
+    traerPlanes(supabase),
+    traerReferidosPendientes(datos),
+    traerListasValidacion(supabase),
+  ]);
   return (
     <>
       <div className="grid gap-1">
@@ -31,7 +35,9 @@ async function Contenido() {
         <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Nueva activación</h1>
         <p className="max-w-2xl text-sm text-muted-foreground">
           Registra un cliente de ATOM. Antes de guardar verás qué pasará con el bono. Si ya existe un registro para esa
-          persona (por correo, celular o cuenta Dropi), el sistema te avisa y no crea otro.
+          persona (por correo, celular o cuenta Dropi), el sistema te avisa y no crea otro. El correo y el celular deben
+          ser reales y válidos: no se aceptan correos de prueba, temporales o mal escritos, ni números fijos, inventados
+          o bloqueados. El celular es obligatorio en una activación nueva.
         </p>
       </div>
       <Card>
@@ -46,6 +52,7 @@ async function Contenido() {
           <FormularioNueva
             planes={planes.map((p) => ({ id: p.id, nombre: p.nombre, bono: p.bono }))}
             hoy={hoyColombia()}
+            temporales={listas.temporales}
             pendientes={pendientes.map((r) => ({
               id: r.id,
               nombre: r.nombre,

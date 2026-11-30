@@ -20,6 +20,7 @@
 --    errores_sistema      → fallas de correo, hoja o anti-robots (se ven en /admin)
 --    resumenes_admin      → cada correo diario de pagos pendientes a los super_admin
 --    telefonos_bloqueados → celulares que no se aceptan (/admin/reglas)
+--    dominios_correo_temporales → correos temporales que no se aceptan en activaciones (/admin/reglas)
 --    Storage "soportes-pagos" → comprobantes de pago (bucket PRIVADO)
 --
 --  Seguridad (Row Level Security):
@@ -281,13 +282,13 @@ $$;
 -- ---------------------------------------------------------------------
 
 -- >>> CELULARES POR PAÍS (generado con: npm run generar-sql-telefono; no editar a mano)
-create or replace function public.celular_pais(p_pais text)
-returns table (indicativo text, patron_celular text)
+create or replace function public.celulares_paises()
+returns table (pais text, indicativo text, patron_celular text)
 language sql
 immutable
 set search_path = public, pg_catalog
 as $$
-  select v.indicativo, v.patron_celular
+  select v.pais, v.indicativo, v.patron_celular
   from (values
     ('CO', '57', '333301[0-5]\d{3}|3333(?:00|2[5-9]|[3-9]\d)\d{4}|(?:3(?:24[1-9]|3(?:00|3[0-24-9]))|9408)\d{6}|3(?:0[0-5]|1\d|2[0-3]|5[01]|70)\d{7}'),
     ('AR', '54', '93(?:7(?:1[15]|81)|8(?:21|4[16]|69|9[12]))[46]\d{5}|9(?:2(?:2(?:2[59]|44|52)|3(?:26|44)|47[35]|9(?:[07]2|2[26]|34|46))|3327)[45]\d{5}|9(?:2(?:657|9(?:54|66))|3(?:48[27]|7(?:55|77)|8(?:65|78)))[2-8]\d{5}|9(?:2(?:284|3(?:02|23)|477|622|920)|3(?:4(?:46|89|92)|541))[2-7]\d{5}|(?:675\d|9(?:11[0-8]\d|2(?:2(?:0[45]|1[2-6]|3[3-6])|3(?:[06]4|7[45])|494|6(?:04|1[2-8]|[36][45]|4[3-6])|80[45]|9(?:[17][4-6]|[48][45]|9[3-6]))|3(?:364|4(?:1[2-8]|[25][4-6]|3[3-6]|84)|5(?:1[2-9]|[38][4-6])|6(?:2[45]|44)|7[069][45]|8(?:0[45]|1[2-7]|3[4-6]|5[3-6]|7[2-6]|8[3-68]))))\d{6}|9(?:2(?:2(?:62|81)|320|9(?:42|83))|3(?:329|4(?:62|7[16])|5(?:43|64)|7(?:18|5[17])))[2-6]\d{5}|92(?:2(?:21|4[23]|6[145]|7[1-4]|8[356]|9[267])|3(?:16|3[13-8]|43|5[346-8]|9[3-5])|6(?:2[46]|4[78]|5[1568])|9(?:03|2[1457-9]|3[1356]|4[08]|[56][23]|82))4\d{5}|9(?:2(?:257|3(?:24|46|92)|9(?:01|23|64))|3(?:4(?:42|64)|5(?:25|37|4[47]|71)|7(?:35|72)|825))[3-6]\d{5}|9(?:2(?:2(?:02|2[3467]|4[156]|5[45]|6[6-8]|91)|3(?:1[47]|25|[45][25]|96)|47[48]|625|932)|3(?:38[2578]|4(?:0[0-24-9]|3[78]|4[457]|58|6[035-9]|72|83|9[136-8])|5(?:2[124]|[368][23]|4[2689]|7[2-6])|7(?:16|2[15]|3[14]|4[13]|5[468]|7[3-5]|8[26])|8(?:2[67]|3[278]|4[3-5]|5[78]|6[1-378]|[78]7|94)))[4-6]\d{5}'),
@@ -311,8 +312,16 @@ as $$
     ('DO', '1', '8[024]9[2-9]\d{6}'),
     ('UY', '598', '9[1-9]\d{6}'),
     ('VE', '58', '4(?:1[24-8]|2[246])\d{7}')
-  ) as v(pais, indicativo, patron_celular)
-  where v.pais = p_pais;
+  ) as v(pais, indicativo, patron_celular);
+$$;
+
+create or replace function public.celular_pais(p_pais text)
+returns table (indicativo text, patron_celular text)
+language sql
+immutable
+set search_path = public, pg_catalog
+as $$
+  select c.indicativo, c.patron_celular from public.celulares_paises() c where c.pais = p_pais;
 $$;
 -- <<< CELULARES POR PAÍS
 
@@ -474,6 +483,295 @@ begin
     raise exception 'TELEFONO_INVALIDO' using errcode = 'P0001', detail = v_problema;
   end if;
   return new;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- CELULAR SIN PAÍS (módulo de activaciones: el número llega con su
+-- indicativo, ej. 573104827756). Mismas reglas que validarCelularLibre()
+-- en src/lib/telefono.ts: celular válido de un país de la lista, no
+-- falso y no bloqueado. null = está bien; si no:
+--   'invalido' | 'falso' | 'bloqueado'
+-- ---------------------------------------------------------------------
+create or replace function public.problema_celular_libre(p_telefono text)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  c record;
+  v_nacional text;
+begin
+  if coalesce(p_telefono, '') !~ '^[1-9][0-9]{6,14}$' then
+    return 'invalido';
+  end if;
+  for c in select * from public.celulares_paises() loop
+    v_nacional := substr(p_telefono, length(c.indicativo) + 1);
+    if left(p_telefono, length(c.indicativo)) = c.indicativo and v_nacional ~ ('^(?:' || c.patron_celular || ')$') then
+      if public.telefono_es_falso(v_nacional) then
+        return 'falso';
+      end if;
+      if exists (select 1 from public.telefonos_bloqueados b where b.telefono = p_telefono) then
+        return 'bloqueado';
+      end if;
+      return null;
+    end if;
+  end loop;
+  return 'invalido';
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- CORREO de los clientes (módulo de activaciones). Mismas reglas que
+-- src/lib/correo-valido.ts, con las MISMAS listas (bloque generado):
+--   • obligatorio, sin espacios y con formato usuario@dominio.ext;
+--   • no de prueba (test@, prueba@, @example.com, correo@correo.com…);
+--   • no mal escrito (gmial.com, hotmial.com, gmail.co…: se sugiere la corrección);
+--   • no de un servicio de correos temporales (dominios_correo_temporales,
+--     se edita en /admin/reglas).
+-- Que el dominio exista (DNS) solo lo revisa el servidor de la app.
+-- ---------------------------------------------------------------------
+
+-- >>> REGLAS DE CORREO (generado con: npm run generar-sql-correo; no editar a mano)
+create or replace function public.reglas_correo()
+returns jsonb
+language sql
+immutable
+set search_path = public, pg_catalog
+as $$
+  select '{
+    "formato": "^[a-z0-9_%+-]+(\\.[a-z0-9_%+-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,24}$",
+    "usuario_prueba": "^(test|tests|testing|tester|prueba|pruebas|ejemplo|example|demo|fake|falso|asdf|asdfg|qwerty|sincorreo|nocorreo|notiene|noaplica|ninguno|usuario|xxx+|a+)[0-9._-]*$",
+    "etiquetas_prueba": ["example","ejemplo","prueba","pruebas","test","testing","fake","falso","sincorreo","nocorreo","nomail","noemail","asdf","qwerty","dominio","midominio","tudominio","sudominio"],
+    "dominios_prueba": ["correo.com","correo.co","correo.com.co","usuario.com","cliente.com","empresa.com","email.co"],
+    "terminaciones_reservadas": ["test","example","invalid","localhost","local","lan","internal"],
+    "corregidos": {"gmial.com":"gmail.com","gamil.com":"gmail.com","gmai.com":"gmail.com","gmal.com":"gmail.com","gmil.com":"gmail.com","gnail.com":"gmail.com","gmaill.com":"gmail.com","gmail.com.co":"gmail.com","gemail.com":"gmail.com","gimail.com":"gmail.com","g-mail.com":"gmail.com","googlemail.co":"googlemail.com","hotmial.com":"hotmail.com","hotmal.com":"hotmail.com","hotmai.com":"hotmail.com","hotmil.com":"hotmail.com","hotamil.com":"hotmail.com","homail.com":"hotmail.com","hormail.com":"hotmail.com","hotmaill.com":"hotmail.com","jotmail.com":"hotmail.com","hotmail.com.co":"hotmail.com","hotmeil.com":"hotmail.com","outlok.com":"outlook.com","outllok.com":"outlook.com","otlook.com":"outlook.com","outlook.com.co":"outlook.com","yahooo.com":"yahoo.com","yaho.com":"yahoo.com","yahho.com":"yahoo.com","yhaoo.com":"yahoo.com","iclod.com":"icloud.com","icoud.com":"icloud.com","icloud.co":"icloud.com","live.co":"live.com","msn.co":"msn.com","aol.co":"aol.com"},
+    "proveedores": [{"dominio":"gmail.com","difuso":true,"solo_com":true},{"dominio":"hotmail.com","difuso":true,"solo_com":false},{"dominio":"outlook.com","difuso":true,"solo_com":false},{"dominio":"yahoo.com","difuso":true,"solo_com":false},{"dominio":"icloud.com","difuso":true,"solo_com":true},{"dominio":"protonmail.com","difuso":true,"solo_com":true},{"dominio":"live.com","difuso":false,"solo_com":false}],
+    "parecidos_reales": ["ymail","email","mail","gmx","cloud"],
+    "terminaciones_malas_proveedor": ["co","cm","om","c","con","cmo","ocm","vom","xom","comm","coom","cpm","cim","comn"],
+    "terminaciones_malas": ["con","cmo","ocm","vom","xom","comm","coom","cpm","cim","comn"],
+    "temporales_iniciales": ["mailinator.com","yopmail.com","yopmail.fr","yopmail.net","guerrillamail.com","guerrillamail.info","guerrillamail.net","guerrillamail.org","sharklasers.com","grr.la","10minutemail.com","10minutemail.net","temp-mail.org","temp-mail.io","tempmail.com","tempmail.net","tempmail.dev","tempmailo.com","tempr.email","discard.email","throwawaymail.com","trashmail.com","trashmail.de","getnada.com","nada.email","maildrop.cc","mailnesia.com","mintemail.com","mohmal.com","dispostable.com","emailondeck.com","fakeinbox.com","fakemail.net","mailcatch.com","spamgourmet.com","mytemp.email","tmpmail.org","tmpmail.net","burnermail.io","inboxkitten.com","moakt.com","emailfake.com","generator.email","mail.tm","mail.gw","jetable.org","mailpoof.com","linshiyouxiang.net","spam4.me","tempail.com","minuteinbox.com","dropmail.me"]
+  }'::jsonb;
+$$;
+-- <<< REGLAS DE CORREO
+
+-- Dominios de correos temporales. Los edita el super_admin en
+-- /admin/reglas. La lista inicial se carga solo la primera vez (si el
+-- super_admin quita uno, no vuelve a aparecer al re-ejecutar).
+do $$ begin
+  if to_regclass('public.dominios_correo_temporales') is null then
+    create table public.dominios_correo_temporales (
+      dominio    text primary key
+                   check (length(dominio) <= 120 and dominio ~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$'),
+      nota       text check (nota is null or length(nota) <= 200),
+      creado_por uuid references auth.users (id) on delete set null,
+      created_at timestamptz not null default now()
+    );
+    insert into public.dominios_correo_temporales (dominio, nota)
+    select t.d, 'Valor inicial' from jsonb_array_elements_text(public.reglas_correo() -> 'temporales_iniciales') as t(d)
+    on conflict do nothing;
+  end if;
+end $$;
+
+-- ¿a y b se diferencian en UNA sola edición (una letra de más, de menos,
+-- cambiada o dos seguidas invertidas)? Igual que casiIgual() en la app.
+create or replace function public.casi_igual(a text, b text)
+returns boolean
+language plpgsql
+immutable
+set search_path = public, pg_catalog
+as $$
+declare
+  la int := length(a);
+  lb int := length(b);
+  i int;
+  j int;
+  n int := 0;
+  d1 int;
+  d2 int;
+  corto text;
+  largo text;
+  salto boolean := false;
+begin
+  if a is null or b is null or a = b or abs(la - lb) > 1 then
+    return false;
+  end if;
+  if la = lb then
+    for i in 1..la loop
+      if substr(a, i, 1) <> substr(b, i, 1) then
+        n := n + 1;
+        if n = 1 then
+          d1 := i;
+        elsif n = 2 then
+          d2 := i;
+        else
+          return false;
+        end if;
+      end if;
+    end loop;
+    if n = 1 then
+      return true;
+    end if;
+    return n = 2 and d2 = d1 + 1 and substr(a, d1, 1) = substr(b, d2, 1) and substr(a, d2, 1) = substr(b, d1, 1);
+  end if;
+  if la < lb then
+    corto := a;
+    largo := b;
+  else
+    corto := b;
+    largo := a;
+  end if;
+  i := 1;
+  j := 1;
+  while i <= length(corto) and j <= length(largo) loop
+    if substr(corto, i, 1) = substr(largo, j, 1) then
+      i := i + 1;
+      j := j + 1;
+    else
+      if salto then
+        return false;
+      end if;
+      salto := true;
+      j := j + 1;
+    end if;
+  end loop;
+  return true;
+end;
+$$;
+
+-- Dominio corregido si parece mal escrito (gmial.com → gmail.com). null si está bien.
+create or replace function public.sugerir_dominio_correo(p_dominio text)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_catalog
+as $$
+declare
+  r jsonb := public.reglas_correo();
+  v_partes text[] := string_to_array(p_dominio, '.');
+  v_n int := cardinality(string_to_array(p_dominio, '.'));
+  v_etiqueta text := split_part(p_dominio, '.', 1);
+  v_resto text := substr(p_dominio, length(split_part(p_dominio, '.', 1)) + 2);
+  v_mala boolean;
+  p jsonb;
+  pe text;
+  pr text;
+begin
+  if r -> 'corregidos' ? p_dominio then
+    return r -> 'corregidos' ->> p_dominio;
+  end if;
+  v_mala := (r -> 'terminaciones_malas_proveedor') ? v_resto;
+  for p in select x.value from jsonb_array_elements(r -> 'proveedores') with ordinality as x(value, orden) order by x.orden loop
+    pe := split_part(p ->> 'dominio', '.', 1);
+    pr := substr(p ->> 'dominio', length(pe) + 2);
+    if v_etiqueta = pe then
+      if v_resto <> pr and ((p ->> 'solo_com')::boolean or v_mala) then
+        return p ->> 'dominio';
+      end if;
+    elsif (p ->> 'difuso')::boolean and not ((r -> 'parecidos_reales') ? v_etiqueta) and public.casi_igual(v_etiqueta, pe) then
+      return case when (p ->> 'solo_com')::boolean or v_mala then p ->> 'dominio' else pe || '.' || v_resto end;
+    end if;
+  end loop;
+  if (r -> 'terminaciones_malas') ? v_partes[v_n] then
+    return array_to_string(v_partes[1:v_n - 1], '.') || '.com';
+  end if;
+  return null;
+end;
+$$;
+
+-- ¿Qué tiene de malo el correo (ya en minúsculas y sin espacios a los
+-- lados)? null = está bien; si no, {motivo, sugerencia?}. Mismo orden y
+-- mismos motivos que problemaCorreo() en la app:
+--   vacio | espacios | formato | prueba | mal_escrito | temporal
+create or replace function public.problema_correo(p_correo text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  r jsonb := public.reglas_correo();
+  c text := coalesce(p_correo, '');
+  v_usuario text;
+  v_dominio text;
+  v_partes text[];
+  v_sugerido text;
+begin
+  if c = '' then
+    return jsonb_build_object('motivo', 'vacio');
+  end if;
+  if c ~ '\s' then
+    return jsonb_build_object('motivo', 'espacios');
+  end if;
+  if length(c) > 254 or c !~ (r ->> 'formato') then
+    return jsonb_build_object('motivo', 'formato');
+  end if;
+  v_usuario := substring(c from '^(.*)@[^@]*$');
+  v_dominio := substring(c from '@([^@]*)$');
+  if length(v_usuario) > 64 then
+    return jsonb_build_object('motivo', 'formato');
+  end if;
+  v_partes := string_to_array(v_dominio, '.');
+  if v_usuario ~ (r ->> 'usuario_prueba')
+     or (r -> 'dominios_prueba') ? v_dominio
+     or (r -> 'etiquetas_prueba') ? v_partes[1]
+     or (r -> 'terminaciones_reservadas') ? v_partes[cardinality(v_partes)] then
+    return jsonb_build_object('motivo', 'prueba');
+  end if;
+  v_sugerido := public.sugerir_dominio_correo(v_dominio);
+  if v_sugerido is not null then
+    return jsonb_build_object('motivo', 'mal_escrito', 'sugerencia', v_usuario || '@' || v_sugerido);
+  end if;
+  if exists (select 1 from public.dominios_correo_temporales t
+              where v_dominio = t.dominio or right(v_dominio, length(t.dominio) + 1) = '.' || t.dominio) then
+    return jsonb_build_object('motivo', 'temporal');
+  end if;
+  return null;
+end;
+$$;
+
+-- Correo y celular de una activación (o de una fila de un lote): el
+-- mensaje para el super_admin, o null si están bien. El celular es
+-- obligatorio en una activación nueva; en un cliente previo es opcional,
+-- pero si viene debe ser válido.
+create or replace function public.problema_contacto_activacion(p_tipo text, p_correo text, p_celular text)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v jsonb;
+  v_cel text;
+begin
+  v := public.problema_correo(lower(trim(coalesce(p_correo, ''))));
+  if v is not null then
+    return 'Correo: ' || case v ->> 'motivo'
+      when 'vacio' then 'es obligatorio'
+      when 'espacios' then 'no puede tener espacios'
+      when 'formato' then 'no es un correo válido (debe ser usuario@dominio.com)'
+      when 'prueba' then 'parece un correo de prueba: escribe el correo real del cliente'
+      when 'mal_escrito' then 'el dominio parece mal escrito: ¿quisiste decir ' || (v ->> 'sugerencia') || '?'
+      when 'temporal' then 'es de un servicio de correos temporales: no se acepta'
+      else 'no es válido'
+    end;
+  end if;
+  if nullif(trim(coalesce(p_celular, '')), '') is null then
+    return case when p_tipo = 'activacion_nueva' then 'Celular: es obligatorio en una activación nueva' end;
+  end if;
+  v_cel := public.problema_celular_libre(p_celular);
+  if v_cel is null then
+    return null;
+  end if;
+  return 'Celular: ' || case v_cel
+    when 'falso' then 'parece un número inventado (repetido o en secuencia)'
+    when 'bloqueado' then 'está en la lista de números bloqueados'
+    else 'no es un celular válido (con indicativo, ej. 573104827756)'
+  end;
 end;
 $$;
 
@@ -1604,10 +1902,11 @@ create table if not exists public.lotes_activaciones (
   id                   uuid primary key default gen_random_uuid(),
   tipo                 text not null check (tipo in ('cliente_previo', 'activacion_nueva')),
   --  subiendo → validando → validado | pendiente_aprobacion → aprobado → procesando →
-  --  completo | parcial | fallido → (revertido). También rechazado y descartado.
+  --  completo | parcial | fallido → (revertido). También rechazado, descartado y
+  --  con_errores (TODO O NADA: alguna fila tiene error → no se puede confirmar).
   estado               text not null default 'subiendo' check (estado in (
                          'subiendo', 'validando', 'rechazado', 'validado', 'pendiente_aprobacion', 'aprobado',
-                         'procesando', 'completo', 'parcial', 'fallido', 'descartado', 'revertido')),
+                         'procesando', 'completo', 'parcial', 'fallido', 'descartado', 'revertido', 'con_errores')),
   archivo_nombre       text not null check (length(archivo_nombre) between 1 and 200),
   archivo_path         text check (archivo_path is null or length(archivo_path) <= 300),
   archivo_tamano       bigint check (archivo_tamano is null or archivo_tamano between 1 and 10485760),
@@ -1634,6 +1933,12 @@ create table if not exists public.lotes_activaciones (
   motivo_reversion     text check (motivo_reversion is null or length(motivo_reversion) <= 1000),
   actualizado_en       timestamptz not null default now()
 );
+
+-- Bases creadas antes del estado con_errores
+alter table public.lotes_activaciones drop constraint if exists lotes_activaciones_estado_check;
+alter table public.lotes_activaciones add constraint lotes_activaciones_estado_check check (estado in (
+  'subiendo', 'validando', 'rechazado', 'validado', 'pendiente_aprobacion', 'aprobado',
+  'procesando', 'completo', 'parcial', 'fallido', 'descartado', 'revertido', 'con_errores'));
 
 create index if not exists lotes_activaciones_creado_idx on public.lotes_activaciones (creado_en desc);
 create index if not exists lotes_activaciones_sha_idx on public.lotes_activaciones (archivo_sha256);
@@ -1824,6 +2129,10 @@ $$;
 
 -- ---------------------------------------------------------------------
 -- Una sola activación (no anulada) por PERSONA (identidad cruzada).
+-- Al CREAR también se revisan el correo y el celular con las reglas
+-- estrictas (problema_contacto_activacion): ni el servidor ni el SQL
+-- Editor pueden guardar uno inválido. Los registros ya existentes no se
+-- tocan (y sus datos de contacto no se pueden editar).
 -- ---------------------------------------------------------------------
 create or replace function public.validar_activacion()
 returns trigger
@@ -1834,6 +2143,8 @@ as $$
 declare
   v_ids text[];
   v_otra uuid;
+  v_problema text;
+  v_celular text := nullif(trim(coalesce(new.celular, '')), '');
 begin
   new.nombre := trim(new.nombre);
   new.buyer_email := lower(trim(new.buyer_email));
@@ -1862,6 +2173,14 @@ begin
       raise exception 'Este registro está anulado: no se puede cambiar' using errcode = '22023';
     end if;
     return new;
+  end if;
+
+  -- El celular se revisa como lo escribieron (normalizar no lo "arregla")
+  v_problema := public.problema_contacto_activacion(
+    new.tipo, new.buyer_email,
+    case when v_celular is null then null else coalesce(new.celular, v_celular) end);
+  if v_problema is not null then
+    raise exception '%', v_problema using errcode = '22023';
   end if;
 
   if new.estado <> 'anulado' then
@@ -2794,9 +3113,11 @@ set search_path = public
 as $$
 declare
   n int;
+  v_tipo text;
 begin
   perform public.exigir_super_admin_activaciones();
-  if not exists (select 1 from public.lotes_activaciones where id = p_lote and estado = 'validando') then
+  select tipo into v_tipo from public.lotes_activaciones where id = p_lote and estado = 'validando';
+  if not found then
     raise exception 'Este lote no está en validación' using errcode = '22023';
   end if;
   if (select count(*) from public.lotes_activaciones_filas where lote_id = p_lote) + jsonb_array_length(p_filas) > 5000 then
@@ -2808,6 +3129,17 @@ begin
          coalesce(r.errores, '{}'::text[])
     from jsonb_to_recordset(p_filas) as r(orden int, archivo text, fila int, datos jsonb, original jsonb, estado text, errores text[]);
   get diagnostics n = row_count;
+
+  -- La base vuelve a revisar el correo y el celular de las filas válidas
+  -- (por si alguien se salta la validación del servidor)
+  update public.lotes_activaciones_filas f
+     set estado = 'error', errores = array[x.problema]
+    from (select g.id,
+                 public.problema_contacto_activacion(v_tipo, g.datos ->> 'buyer_email', nullif(g.datos ->> 'celular', '')) as problema
+            from public.lotes_activaciones_filas g
+           where g.lote_id = p_lote and g.estado = 'valida'
+             and g.orden in (select (e ->> 'orden')::int from jsonb_array_elements(p_filas) e)) x
+   where f.id = x.id and x.problema is not null;
   return n;
 end;
 $$;
@@ -2865,8 +3197,20 @@ as $$
   from public.lotes_activaciones_filas where lote_id = p_lote;
 $$;
 
+-- Campo de un mensaje de error de una fila ("Correo: …" → "Correo"), para
+-- la bitácora sin guardar el valor rechazado.
+create or replace function public.campo_de_error(p_error text)
+returns text
+language sql
+immutable
+set search_path = public, pg_catalog
+as $$
+  select coalesce(substring(p_error from '^(Nombre|Correo|Celular|Cuenta Dropi|Plan|Fecha|Hora|Estado|Notas):'), 'Otro');
+$$;
+
 -- Vista previa por partes: aplica las reglas a las filas pendientes sin
--- guardarlas. Devuelve cuántas faltan; con 0, el lote queda validado.
+-- guardarlas. Devuelve cuántas faltan; con 0, el lote queda validado
+-- (o "con_errores" si alguna fila tiene error: TODO O NADA).
 create or replace function public.simular_lote(p_lote uuid, p_limite int, p_ctx jsonb)
 returns jsonb
 language plpgsql
@@ -2882,6 +3226,8 @@ declare
   v_pendientes int;
   v_bonos int;
   v_valor numeric;
+  v_errores int;
+  v_aprobar boolean;
 begin
   perform public.exigir_super_admin_activaciones();
   perform public.fijar_contexto_bitacora(p_ctx);
@@ -2922,12 +3268,16 @@ begin
   v_resumen := public.resumen_lote(p_lote);
   v_bonos := (v_resumen ->> 'bonos')::int;
   v_valor := (v_resumen ->> 'valor_bonos')::numeric;
+  v_errores := (v_resumen ->> 'errores')::int;
+  v_aprobar := v_errores = 0 and (v_bonos > 20 or v_valor > 1000000);
+  -- TODO O NADA: si alguna fila tiene error, el lote no se puede confirmar
+  -- (queda "con_errores"); hay que corregir el archivo y subirlo de nuevo.
   update public.lotes_activaciones
      set resumen = v_resumen,
          bonos_previstos = v_bonos,
          valor_bonos_previsto = v_valor,
-         requiere_aprobacion = (v_bonos > 20 or v_valor > 1000000),
-         estado = case when (v_bonos > 20 or v_valor > 1000000) then 'pendiente_aprobacion' else 'validado' end,
+         requiere_aprobacion = v_aprobar,
+         estado = case when v_errores > 0 then 'con_errores' when v_aprobar then 'pendiente_aprobacion' else 'validado' end,
          validado_en = now(),
          actualizado_en = now()
    where id = p_lote
@@ -2935,6 +3285,26 @@ begin
   perform public.anotar_bitacora('lote_validacion', null, p_lote, null, null,
     jsonb_build_object('estado', l.estado, 'resumen', v_resumen, 'archivo_sha256', l.archivo_sha256,
                        'archivo_repetido_de', l.archivo_repetido_de), null);
+  if v_errores > 0 then
+    -- Intento rechazado: qué filas y qué campos fallaron, SIN los valores
+    perform public.anotar_bitacora('intento_rechazado', null, p_lote, null, null,
+      jsonb_build_object(
+        'origen', 'carga_masiva',
+        'tipo', l.tipo,
+        'filas_con_error', v_errores,
+        'por_campo', (select coalesce(jsonb_object_agg(c.campo, c.n), '{}'::jsonb) from (
+            select public.campo_de_error(m.texto) as campo, count(*) as n
+              from public.lotes_activaciones_filas f, unnest(f.errores) as m(texto)
+             where f.lote_id = p_lote and f.estado = 'error'
+             group by 1) c),
+        'filas', (select coalesce(jsonb_agg(jsonb_build_object(
+                    'fila', f.fila, 'archivo', f.archivo,
+                    'campos', (select jsonb_agg(distinct public.campo_de_error(m.texto)) from unnest(f.errores) as m(texto)))
+                    order by f.orden), '[]'::jsonb)
+                    from (select * from public.lotes_activaciones_filas
+                           where lote_id = p_lote and estado = 'error' order by orden limit 500) f)),
+      null);
+  end if;
   return jsonb_build_object('pendientes', 0, 'estado', l.estado);
 end;
 $$;
@@ -2974,12 +3344,19 @@ set search_path = public
 as $$
 declare
   l public.lotes_activaciones;
+  v_errores int;
 begin
   perform public.exigir_super_admin_activaciones();
   perform public.fijar_contexto_bitacora(p_ctx);
   select * into l from public.lotes_activaciones where id = p_lote for update;
   if not found then
     raise exception 'El lote no existe' using errcode = 'P0002';
+  end if;
+  -- TODO O NADA: con una sola fila con error no se confirma nada
+  select count(*) into v_errores from public.lotes_activaciones_filas where lote_id = p_lote and estado = 'error';
+  if l.estado = 'con_errores' or v_errores > 0 then
+    raise exception 'El lote tiene % fila(s) con error: no se puede confirmar. Descarga el reporte, corrige el archivo y súbelo de nuevo (no se guardó nada).',
+      v_errores using errcode = '22023';
   end if;
   if l.estado = 'pendiente_aprobacion' then
     raise exception 'Este lote necesita la aprobación de un segundo super_admin antes de confirmarlo' using errcode = '22023';
@@ -3145,12 +3522,31 @@ begin
   perform public.fijar_contexto_bitacora(p_ctx);
   update public.lotes_activaciones
      set estado = 'descartado', actualizado_en = now()
-   where id = p_lote and estado in ('subiendo', 'validando', 'rechazado', 'validado', 'pendiente_aprobacion', 'aprobado');
+   where id = p_lote and estado in ('subiendo', 'validando', 'rechazado', 'validado', 'pendiente_aprobacion', 'aprobado', 'con_errores');
   if not found then
     raise exception 'Este lote ya no se puede descartar' using errcode = '22023';
   end if;
   delete from public.lotes_activaciones_filas where lote_id = p_lote;
   perform public.anotar_bitacora('lote_descartado', null, p_lote, null, null, null, null);
+end;
+$$;
+
+-- Intento RECHAZADO de la carga manual (correo, celular u otro campo
+-- inválido). El servidor envía qué campos fallaron y por qué, con los
+-- valores tapados (a•••@gmial.com, 57•••••••756): nunca el dato completo.
+create or replace function public.registrar_intento_rechazado(p_detalle jsonb, p_ctx jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.exigir_super_admin_activaciones();
+  if p_detalle is null or jsonb_typeof(p_detalle) <> 'object' or length(p_detalle::text) > 4000 then
+    raise exception 'Detalle no válido' using errcode = '22023';
+  end if;
+  perform public.fijar_contexto_bitacora(p_ctx);
+  perform public.anotar_bitacora('intento_rechazado', null, null, null, null, p_detalle, null);
 end;
 $$;
 
@@ -3359,7 +3755,10 @@ begin
     'rechazar_lote(uuid, text, jsonb)', 'agregar_filas_lote(uuid, jsonb)', 'simular_lote(uuid, integer, jsonb)',
     'aprobar_lote(uuid, jsonb)', 'confirmar_lote(uuid, jsonb)', 'procesar_lote(uuid, integer, jsonb)',
     'revertir_lote(uuid, text, jsonb)', 'descartar_lote(uuid, jsonb)', 'resolver_nota_ajuste(uuid, text, jsonb)',
-    'archivos_activaciones_por_borrar()', 'marcar_archivos_borrados(uuid[])', 'marcar_revision_sin_hoja()'
+    'archivos_activaciones_por_borrar()', 'marcar_archivos_borrados(uuid[])', 'marcar_revision_sin_hoja()',
+    'registrar_intento_rechazado(jsonb, jsonb)', 'campo_de_error(text)',
+    'problema_contacto_activacion(text, text, text)', 'problema_correo(text)', 'problema_celular_libre(text)',
+    'sugerir_dominio_correo(text)', 'casi_igual(text, text)', 'reglas_correo()', 'celulares_paises()'
   ] loop
     execute format('revoke all on function public.%s from public, anon, authenticated, service_role', f);
   end loop;
@@ -3370,13 +3769,15 @@ begin
     'crear_lote_activaciones(text, text, bigint, jsonb)', 'registrar_archivo_lote(uuid, text, text, bigint)',
     'rechazar_lote(uuid, text, jsonb)', 'agregar_filas_lote(uuid, jsonb)', 'simular_lote(uuid, integer, jsonb)',
     'aprobar_lote(uuid, jsonb)', 'confirmar_lote(uuid, jsonb)', 'procesar_lote(uuid, integer, jsonb)',
-    'revertir_lote(uuid, text, jsonb)', 'descartar_lote(uuid, jsonb)', 'resolver_nota_ajuste(uuid, text, jsonb)'
+    'revertir_lote(uuid, text, jsonb)', 'descartar_lote(uuid, jsonb)', 'resolver_nota_ajuste(uuid, text, jsonb)',
+    'registrar_intento_rechazado(jsonb, jsonb)'
   ] loop
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;
-  -- Del servidor (cron diario, con la clave secreta)
+  -- Del servidor (cron diario y "npm run verificar", con la clave secreta)
   foreach f in array array[
-    'archivos_activaciones_por_borrar()', 'marcar_archivos_borrados(uuid[])', 'marcar_revision_sin_hoja()'
+    'archivos_activaciones_por_borrar()', 'marcar_archivos_borrados(uuid[])', 'marcar_revision_sin_hoja()',
+    'problema_correo(text)', 'problema_celular_libre(text)'
   ] loop
     execute format('grant execute on function public.%s to service_role', f);
   end loop;
@@ -4088,6 +4489,7 @@ alter table public.pagos                enable row level security;
 alter table public.referidos_historial  enable row level security;
 alter table public.registros_intentos   enable row level security;
 alter table public.telefonos_bloqueados enable row level security;
+alter table public.dominios_correo_temporales enable row level security;
 alter table public.ejecuciones_cruce    enable row level security;
 alter table public.errores_sistema      enable row level security;
 alter table public.resumenes_admin      enable row level security;
@@ -4106,6 +4508,9 @@ drop policy if exists "super_admin ve el historial"       on public.referidos_hi
 drop policy if exists "super_admin ve bloqueados"         on public.telefonos_bloqueados;
 drop policy if exists "super_admin agrega bloqueados"     on public.telefonos_bloqueados;
 drop policy if exists "super_admin quita bloqueados"      on public.telefonos_bloqueados;
+drop policy if exists "super_admin ve temporales"         on public.dominios_correo_temporales;
+drop policy if exists "super_admin agrega temporales"     on public.dominios_correo_temporales;
+drop policy if exists "super_admin quita temporales"      on public.dominios_correo_temporales;
 drop policy if exists "super_admin ve ejecuciones"        on public.ejecuciones_cruce;
 drop policy if exists "super_admin ve errores"            on public.errores_sistema;
 drop policy if exists "super_admin ve resumenes"          on public.resumenes_admin;
@@ -4188,6 +4593,22 @@ create policy "super_admin quita bloqueados"
   to authenticated
   using (public.es_super_admin());
 
+-- dominios_correo_temporales: solo el super_admin la ve y la edita (/admin/reglas)
+create policy "super_admin ve temporales"
+  on public.dominios_correo_temporales for select
+  to authenticated
+  using (public.es_super_admin());
+
+create policy "super_admin agrega temporales"
+  on public.dominios_correo_temporales for insert
+  to authenticated
+  with check (public.es_super_admin() and creado_por = auth.uid());
+
+create policy "super_admin quita temporales"
+  on public.dominios_correo_temporales for delete
+  to authenticated
+  using (public.es_super_admin());
+
 -- ejecuciones del cruce y errores del sistema: solo el super_admin los ve
 create policy "super_admin ve ejecuciones"
   on public.ejecuciones_cruce for select
@@ -4230,9 +4651,13 @@ revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon, authenticated;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 revoke update on public.telefonos_bloqueados from authenticated;
+revoke all on public.dominios_correo_temporales from anon;
+revoke update on public.dominios_correo_temporales from authenticated;
 
 grant usage on schema public to authenticated, service_role;
 grant select, insert, delete on public.telefonos_bloqueados to authenticated;
+grant select, insert, delete on public.dominios_correo_temporales to authenticated;
+grant select, insert, update, delete on public.dominios_correo_temporales to service_role;
 grant select on public.super_admins, public.reglas_programa, public.reglas_historial, public.referentes,
                 public.referentes_historial, public.planes, public.pagos, public.referidos_historial,
                 public.ejecuciones_cruce, public.errores_sistema, public.resumenes_admin
@@ -4348,7 +4773,7 @@ as $$
                         'planes','referidos','pagos','referidos_historial','registros_intentos',
                         'telefonos_bloqueados','ejecuciones_cruce','errores_sistema','resumenes_admin',
                         'lotes_activaciones','lotes_activaciones_filas','activaciones','activaciones_vinculos',
-                        'notas_ajuste_pago','bitacora_activaciones'])
+                        'notas_ajuste_pago','bitacora_activaciones','dominios_correo_temporales'])
            with ordinality as t(nombre, orden)
       left join pg_class c on c.relname = t.nombre and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
     ),
@@ -4395,7 +4820,8 @@ as $$
         'crear_activacion','previsualizar_activacion','editar_activacion','previsualizar_edicion_activacion',
         'crear_lote_activaciones','registrar_archivo_lote','agregar_filas_lote','simular_lote','aprobar_lote',
         'confirmar_lote','procesar_lote','revertir_lote','descartar_lote','resolver_nota_ajuste',
-        'archivos_activaciones_por_borrar','marcar_archivos_borrados','marcar_revision_sin_hoja','vincular_referido_nuevo'
+        'archivos_activaciones_por_borrar','marcar_archivos_borrados','marcar_revision_sin_hoja','vincular_referido_nuevo',
+        'problema_correo','problema_celular_libre','problema_contacto_activacion','registrar_intento_rechazado'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (
