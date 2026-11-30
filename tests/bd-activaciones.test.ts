@@ -267,12 +267,12 @@ test("edición recalcula las reglas: cambiar la fecha a antes del registro → y
 });
 
 test("reactivación: retoma el MISMO bono y nunca genera uno nuevo", async () => {
-  // a) Con bono fijado: inactivo → estimado; reactivado → el mismo bono
+  // a) Con bono fijado: inactivo (sin reembolso) → estimado; reactivado → el mismo bono
   const correo = `react${n}@correo-prueba.co`;
   const id = await referidoHace(3, correo);
   const a = await crearActivacion({ buyer_email: correo, fecha: hace(1) });
   const fijado = (await leerReferido(b, id)).bono_fijado_en;
-  await editar(a.id as string, { estado: "cancelado" }, "El cliente canceló su plan en ATOM");
+  await editar(a.id as string, { estado: "inactivo" }, "El cliente dejó de usar su plan en ATOM");
   assert.equal((await leerReferido(b, id)).estado_bono, "estimado");
   const r = await editar(a.id as string, { estado: "activo" }, "El cliente volvió a pagar su plan");
   assert.equal(r.accion, "reactivacion");
@@ -288,6 +288,62 @@ test("reactivación: retoma el MISMO bono y nunca genera uno nuevo", async () =>
   const y = await leerReferido(b, id2);
   assert.equal(y.bono_fijado_en, null);
   assert.notEqual(y.estado_bono, "en_verificacion");
+});
+
+// ---------------------------------------------------------------------
+// Reembolso o cancelación (Términos 7.1 d)
+// ---------------------------------------------------------------------
+test("reembolso DENTRO de 30 días y sin pagar → no_aplica, bono 0, en la bitácora; reactivar no lo revive", async () => {
+  const correo = `reemb1-${n}@correo-prueba.co`;
+  const id = await referidoHace(20, correo);
+  const a = await crearActivacion({ buyer_email: correo, fecha: hace(15) });
+  assert.equal(a.resultado, "por_pagar");
+  const r = await editar(a.id as string, { estado: "reembolsado" }, "ATOM le devolvió el dinero al cliente");
+  assert.equal(r.regla_7_1d, true);
+  const x = await leerReferido(b, id);
+  assert.equal(x.estado_bono, "no_aplica");
+  assert.equal(Number(x.bono), 0);
+  const [e] = await b.sql<Record<string, unknown>>(
+    `select * from public.bitacora_activaciones where activacion_id = $1 and accion = 'edicion'`, [a.id]);
+  assert.match(String((e.despues as { regla?: string }).regla), /7\.1 d/);
+  assert.equal(((e.despues as { referidos: { estado_bono: string }[] }).referidos)[0].estado_bono, "no_aplica");
+
+  // Reactivar nunca genera un bono nuevo
+  await editar(a.id as string, { estado: "activo" }, "El cliente volvió a pagar su plan");
+  assert.equal((await leerReferido(b, id)).estado_bono, "no_aplica");
+  // Si la activación se anula (error de carga), el referido vuelve a como estaba
+  await editar(a.id as string, { estado: "anulado" }, "Se cargó el cliente equivocado");
+  const y = await leerReferido(b, id);
+  assert.equal(y.estado_bono, "estimado");
+  assert.equal(y.editado_manual, false);
+});
+
+test("cancelación dentro de 30 días con el bono YA PAGADO → sigue pagado, alerta pagado con riesgo", async () => {
+  const correo = `reemb2-${n}@correo-prueba.co`;
+  const id = await referidoHace(20, correo);
+  const a = await crearActivacion({ buyer_email: correo, fecha: hace(15) });
+  await comoAdmin(`select public.registrar_pago($1, $2, current_date, 80000, null, $3)`, [ref.id, [id], `${ref.id}/s.pdf`]);
+  const r = await editar(a.id as string, { estado: "cancelado" }, "El cliente canceló su plan en ATOM");
+  assert.equal(r.regla_7_1d, false);
+  const x = await leerReferido(b, id);
+  assert.equal(x.estado_bono, "pagado");
+  assert.equal(Number(x.bono), 80000);
+  assert.ok(x.pagado_con_riesgo_en, "queda la alerta de pagado con riesgo");
+});
+
+test("reembolso DESPUÉS de 30 días desde la activación → el bono no cambia", async () => {
+  const correo = `reemb3-${n}@correo-prueba.co`;
+  const id = await referidoHace(45, correo);
+  await b.db.exec(`alter table public.referidos disable trigger user`);
+  await b.sql(`update public.referidos set vence_en = now() + interval '1 day' where id = $1`, [id]); // registro vigente al activarse
+  await b.db.exec(`alter table public.referidos enable trigger user`);
+  const a = await crearActivacion({ buyer_email: correo, fecha: hace(40) });
+  assert.equal(a.resultado, "por_pagar");
+  const r = await editar(a.id as string, { estado: "reembolsado" }, "ATOM le devolvió el dinero al cliente");
+  assert.equal(r.regla_7_1d, false);
+  const x = await leerReferido(b, id);
+  assert.equal(x.estado_bono, "por_pagar");
+  assert.equal(Number(x.bono), 80000);
 });
 
 test("bono PAGADO: la edición no lo toca y deja una nota de ajuste", async () => {

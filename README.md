@@ -335,7 +335,13 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 | El bono de ese referido **ya estaba pagado** | Se asocia, pero no se toca |
 
 - **Correos**: cargar una activación **nunca** envía correos. El referente recibe un correo solo cuando su bono pasa a **por pagar** (lo envía el cron diario, una vez por bono).
-- **Estados del cliente**: activo, inactivo, cancelado, reembolsado y anulado. Si un cliente deja de estar activo antes de cumplir la permanencia, el bono vuelve a *estimado* (igual que con la hoja).
+- **Estados del cliente**: activo, inactivo, cancelado, reembolsado y anulado. Si un cliente queda *inactivo* antes de cumplir la permanencia, el bono vuelve a *estimado* (igual que con la hoja).
+- **Reembolso o cancelación** (Términos 7.1 d), contando desde la fecha de activación:
+
+  | Cuándo | Bono sin pagar | Bono ya pagado |
+  |---|---|---|
+  | Dentro de los 30 días | Pasa a **no aplica**, bono $0 (queda en la bitácora; reactivar no lo revive) | No se toca: alerta **pagado con riesgo** y nota de ajuste |
+  | Después de 30 días | No cambia | No cambia (queda la nota de ajuste) |
 - **Reactivación**: cambiar un cliente inactivo o cancelado a *activo*, con justificación. **Nunca genera un bono nuevo** (bono único, Términos 6 y 7.3): si ya tenía bono, retoma el mismo; si no, no se genera ninguno.
 - **Nunca se borra nada**: un registro equivocado se marca como **anulado** (con justificación) y lo que había cambiado en el referido vuelve a como estaba.
 

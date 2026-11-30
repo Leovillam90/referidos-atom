@@ -158,7 +158,9 @@ async function Contenido({ id }: { id: string }) {
               Puedes cambiar el plan, la fecha, la hora, el estado y el referido asociado. La justificación es
               obligatoria y antes de guardar verás cómo cambia el bono. Un bono ya pagado no se modifica: queda una nota de
               ajuste. Para reactivar a un cliente inactivo o cancelado, cambia el estado a «Activo» (nunca genera un bono
-              nuevo). Para anularlo, elige «Anulado».
+              nuevo). Si lo marcas como reembolsado o cancelado dentro de los 30 días desde su activación y el bono no se ha
+              pagado, el bono pasa a «no aplica» (bono $0, Términos 7.1 d); después de 30 días no cambia. Para anularlo,
+              elige «Anulado».
             </CardDescription>
           </CardHeader>
           <CardContent>

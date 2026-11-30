@@ -1711,6 +1711,11 @@ create table if not exists public.activaciones_vinculos (
 
 create unique index if not exists activaciones_vinculos_referido_idx on public.activaciones_vinculos (referido_id);
 
+-- true = el módulo dejó al referido en "no aplica" porque el cliente se
+-- reembolsó o canceló dentro de los 30 días (Términos 7.1 d). Si la
+-- activación se anula o se vuelve a aplicar, ese referido sí se restaura.
+alter table public.activaciones_vinculos add column if not exists por_reembolso boolean not null default false;
+
 -- Bono YA PAGADO que una edición dejaría distinto: no se toca el pago,
 -- queda una nota para tenerla en cuenta en el siguiente pago del referente.
 create table if not exists public.notas_ajuste_pago (
@@ -1921,7 +1926,8 @@ set search_path = public
 as $$
 begin
   update public.referidos
-     set en_hoja = (f ->> 'en_hoja')::boolean,
+     set editado_manual = false,  -- solo se restauran los que maneja el módulo
+         en_hoja = (f ->> 'en_hoja')::boolean,
          afiliado_atom = (f ->> 'afiliado_atom')::boolean,
          cruce_por = (f ->> 'cruce_por')::public.metodo_cruce,
          plan_hoja = f ->> 'plan_hoja',
@@ -1962,14 +1968,14 @@ declare
   v record;
 begin
   for v in
-    select l.referido_id, l.antes, x.estado_bono, x.editado_manual
+    select l.referido_id, l.antes, l.por_reembolso, x.estado_bono, x.editado_manual
       from public.activaciones_vinculos l
       join public.referidos x on x.id = l.referido_id
      where l.activacion_id = p_activacion
      order by l.referido_id
        for update of x
   loop
-    if v.estado_bono = 'pagado' or v.editado_manual then
+    if v.estado_bono = 'pagado' or (v.editado_manual and not v.por_reembolso) then
       if p_todos then
         delete from public.activaciones_vinculos where activacion_id = p_activacion and referido_id = v.referido_id;
       end if;
@@ -2449,6 +2455,8 @@ declare
   v_ref text := p_cambios ->> 'referido';
   v_notas int := 0;
   v_pagados uuid[];
+  v_ts timestamptz;
+  v_regla_71d boolean := false;
   v record;
 begin
   select * into a from public.activaciones where id = p_id for update;
@@ -2535,8 +2543,14 @@ begin
     v_res := public.aplicar_activacion(a.id);
   elsif n.estado is distinct from a.estado then
     -- Solo cambió el estado (activo ↔ inactivo / cancelado / reembolsado)
+    --   Reembolsado o cancelado (Términos 7.1 d):
+    --     • dentro de los 30 días desde la activación y sin pagar → el bono
+    --       pasa a "no aplica" con bono 0 (definitivo: reactivar no lo revive);
+    --     • ya pagado → no se toca (alerta "pagado con riesgo", más abajo);
+    --     • después de 30 días → el reembolso no cambia el bono.
+    v_ts := (n.fecha_activacion + coalesce(n.hora_activacion, time '00:00'))::timestamp at time zone 'America/Bogota';
     for v in
-      select x.id, x.bono_fijado_en, x.cliente_previo
+      select x.id, x.bono_fijado_en, x.cliente_previo, x.estado_bono
         from public.activaciones_vinculos l join public.referidos x on x.id = l.referido_id
        where l.activacion_id = a.id and x.estado_bono <> 'pagado' and not x.editado_manual
        for update of x
@@ -2546,6 +2560,17 @@ begin
         if v.bono_fijado_en is not null or v.cliente_previo then
           update public.referidos set afiliado_atom = true, activo_desde = now() where id = v.id;
         end if;
+      elsif n.estado in ('reembolsado', 'cancelado') and v_ts is not null and now() >= v_ts + interval '30 days' then
+        null;  -- Después de 30 días desde la activación: no cambia el bono
+      elsif n.estado in ('reembolsado', 'cancelado') and v_ts is not null
+            and v.estado_bono not in ('ya_cliente', 'vencido', 'no_aplica') then
+        perform set_config('app.accion', 'Módulo de activaciones: ' || n.estado || ' dentro de 30 días (Términos 7.1 d)', true);
+        update public.referidos
+           set estado_bono = 'no_aplica', bono = 0, editado_manual = true,
+               afiliado_atom = false, activo_desde = null, fecha_por_pagar = null
+         where id = v.id;
+        update public.activaciones_vinculos set por_reembolso = true where activacion_id = a.id and referido_id = v.id;
+        v_regla_71d := true;
       else
         update public.referidos set afiliado_atom = false, activo_desde = null where id = v.id;
       end if;
@@ -2590,9 +2615,10 @@ begin
   perform public.anotar_bitacora(
     v_accion, a.id, a.lote_id, n.referido_id,
     v_antes || jsonb_build_object('referidos', v_ref_antes),
-    public.foto_activacion(n) || jsonb_build_object('referidos', public.referidos_de_activacion(a.id)),
+    public.foto_activacion(n) || jsonb_build_object('referidos', public.referidos_de_activacion(a.id))
+      || case when v_regla_71d then jsonb_build_object('regla', 'Términos 7.1 d: reembolso o cancelación dentro de 30 días, bono no aplica') else '{}'::jsonb end,
     p_justificacion);
-  return v_res || jsonb_build_object('accion', v_accion, 'notas_ajuste', v_notas);
+  return v_res || jsonb_build_object('accion', v_accion, 'notas_ajuste', v_notas, 'regla_7_1d', v_regla_71d);
 end;
 $$;
 

@@ -138,13 +138,14 @@ export async function guardarEdicion(id: string, cambios: CambiosEdicion, justif
     p_ctx: await contextoBitacora(),
   });
   if (error) return { ok: false, mensaje: mensajeBD(error, "editar") };
-  const r = data as { accion: string; notas_ajuste: number; resultado?: string };
+  const r = data as { accion: string; notas_ajuste: number; resultado?: string; regla_7_1d?: boolean };
   refresh();
   return {
     ok: true,
     resultado: r.resultado ?? null,
     mensaje:
       (r.accion === "anulacion" ? "Registro anulado." : r.accion === "reactivacion" ? "Cliente reactivado." : "Cambios guardados.") +
+      (r.regla_7_1d ? " Se aplicó la regla 7.1 d de los Términos: el bono quedó «no aplica» (bono $0)." : "") +
       (r.notas_ajuste ? ` Se dejó ${r.notas_ajuste === 1 ? "una nota" : `${r.notas_ajuste} notas`} de ajuste para el siguiente pago (el bono ya estaba pagado).` : ""),
   };
 }
