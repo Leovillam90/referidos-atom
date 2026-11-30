@@ -20,6 +20,9 @@ import { formatoEstandarPosible, validarCelular } from "./telefono";
 import { CASOS_RECHAZADOS, CASOS_VALIDOS } from "./telefono-casos";
 import type { CodigoPais as CasoPais } from "./telefono";
 import { bloqueActual, bloqueSqlCelular } from "./telefono-sql";
+import { CASOS_CORREO } from "./correo-casos";
+import { limpiarCorreo, problemaCorreo, TEMPORALES_INICIALES } from "./correo-valido";
+import { bloqueActualCorreo, bloqueSqlCorreo } from "./correo-sql";
 import { SITIO_PRODUCCION } from "./sitio";
 import { AGENDA_CAPACITACION_POR_DEFECTO, WHATSAPP_CAPACITACION_POR_DEFECTO } from "./config-programa";
 import { HOJA_ACTIVA } from "./fuente-activaciones";
@@ -624,6 +627,64 @@ async function revisarCelular(admin: SupabaseClient | null): Promise<Grupo> {
         : ok("Ningún celular aparece en 3 o más registros"),
     );
   }
+  return grupo;
+}
+
+// ---------------------------------------------------------------------
+// Reglas del CORREO de los clientes (activaciones): las de la app
+// (src/lib/correo-valido.ts) y las de la base (public.problema_correo).
+// ---------------------------------------------------------------------
+async function revisarReglasCorreo(admin: SupabaseClient | null): Promise<Grupo> {
+  const SCHEMA = "Ejecuta de nuevo todo supabase/schema.sql en Supabase → SQL Editor.";
+  const resultados: Resultado[] = [];
+  const grupo = { titulo: "Reglas del correo (activaciones)", resultados };
+
+  const fallas = CASOS_CORREO.filter((c) => (problemaCorreo(limpiarCorreo(c.texto), TEMPORALES_INICIALES)?.motivo ?? null) !== c.motivo);
+  resultados.push(
+    fallas.length
+      ? error("Las reglas del correo en la app no dan lo esperado", "Revisa src/lib/correo-valido.ts.", fallas.map((c) => `"${c.texto}"`).join(" · "))
+      : ok(`Reglas del correo en la app: ${CASOS_CORREO.length} casos de prueba correctos`),
+  );
+
+  const ruta = join(process.cwd(), "supabase", "schema.sql");
+  if (existsSync(ruta)) {
+    const alDia = bloqueActualCorreo(readFileSync(ruta, "utf8")) === bloqueSqlCorreo();
+    resultados.push(
+      alDia
+        ? ok("supabase/schema.sql tiene las listas de correo de la app")
+        : error("supabase/schema.sql tiene las listas de correo desactualizadas", "Corre npm run generar-sql-correo y vuelve a ejecutar supabase/schema.sql."),
+    );
+  }
+
+  if (!admin) {
+    resultados.push(error("No se pudieron revisar las reglas del correo en la base de datos", "Primero arregla la conexión con la clave secreta."));
+    return grupo;
+  }
+
+  // Los temporales dependen de la lista editable: no se comparan aquí
+  try {
+    const casos = CASOS_CORREO.filter((c) => c.motivo !== "temporal");
+    const respuestas = await Promise.all(casos.map((c) => admin.rpc("problema_correo", { p_correo: limpiarCorreo(c.texto) })));
+    const conError = respuestas.find((r) => r.error);
+    if (conError?.error) {
+      resultados.push(error("Falta la función problema_correo en la base de datos", SCHEMA, limpiar(conError.error.message)));
+    } else {
+      const distintos = casos
+        .filter((c, i) => (((respuestas[i].data as { motivo?: string } | null)?.motivo ?? null) !== c.motivo))
+        .map((c) => `"${c.texto}"`);
+      resultados.push(
+        distintos.length
+          ? error("La base de datos no valida el correo igual que la app", SCHEMA, distintos.join(" · "))
+          : ok(`La base de datos valida el correo igual que la app (${casos.length} casos)`),
+      );
+    }
+  } catch (e) {
+    resultados.push(error("No se pudieron probar las reglas del correo en la base de datos", SCHEMA, mensaje(e)));
+  }
+
+  const { count, error: eT } = await admin.from("dominios_correo_temporales").select("dominio", { count: "exact" }).limit(1);
+  if (eT) resultados.push(error("Falta la tabla dominios_correo_temporales", SCHEMA, limpiar(eT.message)));
+  else resultados.push(ok(`Lista de dominios de correos temporales: ${count ?? 0} dominio(s)`, "Se edita en /admin/reglas."));
   return grupo;
 }
 
@@ -1273,9 +1334,10 @@ async function revisarResumenAdmin(admin: SupabaseClient | null): Promise<Grupo>
 export async function verificarConfiguracion(): Promise<Grupo[]> {
   const variables = revisarVariables();
   const { grupo: supabase, admin } = await revisarSupabase();
-  const [{ grupos: bd, planes }, celular, correo, sitio, gracias, turnstile] = await Promise.all([
+  const [{ grupos: bd, planes }, celular, reglasCorreo, correo, sitio, gracias, turnstile] = await Promise.all([
     revisarBaseDeDatos(admin),
     revisarCelular(admin),
+    revisarReglasCorreo(admin),
     revisarCorreo(),
     revisarSitio(),
     revisarPaginaGracias(),
@@ -1288,7 +1350,7 @@ export async function verificarConfiguracion(): Promise<Grupo[]> {
         resultados: [ok("Desactivada: la fuente de activaciones es /admin/activaciones (no se piden sus variables)")],
       };
   const resumenAdmin = await revisarResumenAdmin(admin);
-  return [variables, supabase, ...bd, celular, hoja, correo, gracias, turnstile, sitio, revisarCron(), resumenAdmin];
+  return [variables, supabase, ...bd, celular, reglasCorreo, hoja, correo, gracias, turnstile, sitio, revisarCron(), resumenAdmin];
 }
 
 export function contar(grupos: Grupo[]) {

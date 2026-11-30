@@ -1,14 +1,22 @@
 /**
  * npm test — lectura de los archivos de carga masiva (src/lib/activaciones):
  * Excel, CSV y ZIP; columnas flexibles; fechas; errores por fila;
- * repetidos; y los controles de seguridad (macros, tipo real, zip bomb).
+ * repetidos; correo y celular estrictos; y los controles de seguridad
+ * (macros, tipo real, zip bomb).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { strToU8, zipSync } from "fflate";
 import { ErrorArchivo, leerArchivoCarga, leerCsv } from "../src/lib/activaciones/archivo";
-import { COLUMNAS_PLANTILLA, interpretarTablas, validarRegistro, type PlanCarga } from "../src/lib/activaciones/filas";
+import {
+  COLUMNAS_PLANTILLA,
+  dominiosPorRevisar,
+  interpretarTablas,
+  marcarDominiosInexistentes,
+  validarRegistro,
+  type PlanCarga,
+} from "../src/lib/activaciones/filas";
 import { fechaEnPalabras, leerFecha, leerHora } from "../src/lib/activaciones/fechas";
 import { libroExcel, plantillaExcel, textoSeguro } from "../src/lib/activaciones/excel";
 
@@ -52,20 +60,24 @@ test("Excel: lee fechas nativas, números de celular y columnas con otros nombre
 });
 
 test("Excel: usa la primera hoja VISIBLE", async () => {
-  const bytes = await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "", "", "Plan Control", "01/11/2026", ""]], { hojaOculta: true });
+  const bytes = await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "3104827756", "", "Plan Control", "01/11/2026", ""]], { hojaOculta: true });
   const r = await leer("carga.xlsx", bytes);
   assert.ok(r.ok);
   assert.equal(r.filas[0].datos?.plan_id, "control");
 });
 
 test("CSV: separador ; o , con comillas, tildes (UTF-8 y Windows-1252) y alias de plan", async () => {
-  const csv = 'Nombre;Correo;Plan;Fecha\r\n"Pérez, Ana";ana@correo-prueba.co;Escala mensual;2026-11-05\r\n';
+  const csv = 'Nombre;Correo;Celular;Plan;Fecha\r\n"Pérez, Ana";ana@correo-prueba.co;3104827756;Escala mensual;2026-11-05\r\n';
   const r = await leer("carga.csv", strToU8(csv));
   assert.ok(r.ok, !r.ok ? r.error : "");
   assert.equal(r.filas[0].datos?.nombre, "Pérez, Ana");
   assert.equal(r.filas[0].datos?.plan_id, "escala");
 
-  const latin1 = new Uint8Array([...Buffer.from("Nombre,Correo,Plan,Fecha\nJos", "latin1"), 0xe9, ...Buffer.from(",jose@correo-prueba.co,Experto,05/11/2026\n", "latin1")]);
+  const latin1 = new Uint8Array([
+    ...Buffer.from("Nombre,Correo,Celular,Plan,Fecha\nJos", "latin1"),
+    0xe9,
+    ...Buffer.from(",jose@correo-prueba.co,3159082241,Experto,05/11/2026\n", "latin1"),
+  ]);
   const r2 = await leer("carga.csv", latin1);
   assert.ok(r2.ok);
   assert.equal(r2.filas[0].datos?.nombre, "José");
@@ -74,8 +86,8 @@ test("CSV: separador ; o , con comillas, tildes (UTF-8 y Windows-1252) y alias d
 });
 
 test("ZIP con varios .xlsx y .csv: se leen todos (ignora la basura de macOS)", async () => {
-  const uno = await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "", "", "Experto", "05/11/2026", ""]]);
-  const dos = strToU8("Nombre,Correo,Plan,Fecha\nLuis Gómez,luis@correo-prueba.co,Control,06/11/2026\n");
+  const uno = await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "3104827756", "", "Experto", "05/11/2026", ""]]);
+  const dos = strToU8("Nombre,Correo,Celular,Plan,Fecha\nLuis Gómez,luis@correo-prueba.co,3159082241,Control,06/11/2026\n");
   const zip = zipSync({ "a.xlsx": uno, "b.csv": dos, "__MACOSX/._a.xlsx": strToU8("x") });
   const r = await leer("lote.zip", zip);
   assert.ok(r.ok, !r.ok ? r.error : "");
@@ -87,10 +99,10 @@ test("ZIP con varios .xlsx y .csv: se leen todos (ignora la basura de macOS)", a
 test("archivo con errores: cada fila dice qué está mal; las demás siguen siendo válidas", async () => {
   const bytes = await xlsx([
     TITULOS,
-    ["Ana Pérez", "ana@correo-prueba.co", "", "", "Experto", "05/11/2026", ""],
+    ["Ana Pérez", "ana@correo-prueba.co", "3104827756", "", "Experto", "05/11/2026", ""],
     ["B", "no-es-correo", "123", "", "Plan Oro", "31/02/2026", "25:00"],
-    ["Carlos Ruiz", "carlos@correo-prueba.co", "", "", "Experto", "05/12/2026", ""],
-    ["Dora Díaz", "dora@correo-prueba.co", "", "", "Experto", "", ""],
+    ["Carlos Ruiz", "carlos@correo-prueba.co", "3159082241", "", "Experto", "05/12/2026", ""],
+    ["Dora Díaz", "dora@correo-prueba.co", "3204417893", "", "Experto", "", ""],
   ]);
   const r = await leer("carga.xlsx", bytes);
   assert.ok(r.ok);
@@ -120,7 +132,7 @@ test("la misma persona dos veces en el archivo: repetida (igual) o error (distin
   const bytes = await xlsx([
     TITULOS,
     ["Ana Pérez", "ana@correo-prueba.co", "573104827756", "", "Experto", "05/11/2026", ""],
-    ["Ana P", "ANA@correo-prueba.co", "", "", "Experto", "05/11/2026", ""],
+    ["Ana P", "ANA@correo-prueba.co", "573104827756", "", "Experto", "05/11/2026", ""],
     ["Ana Otra", "otra@correo-prueba.co", "+57 310 482 7756", "", "Control", "06/11/2026", ""],
   ]);
   const r = await leer("carga.xlsx", bytes);
@@ -130,8 +142,8 @@ test("la misma persona dos veces en el archivo: repetida (igual) o error (distin
 });
 
 test("más de 5.000 filas: se rechaza toda la carga", async () => {
-  const filas = ["Nombre,Correo,Plan,Fecha"];
-  for (let i = 0; i < 5001; i++) filas.push(`Cliente ${i},c${i}@correo-prueba.co,Experto,05/11/2026`);
+  const filas = ["Nombre,Correo,Celular,Plan,Fecha"];
+  for (let i = 0; i < 5001; i++) filas.push(`Cliente ${i},c${i}@correo-prueba.co,3104827756,Experto,05/11/2026`);
   const r = await leer("grande.csv", strToU8(filas.join("\n")));
   assert.equal(r.ok, false);
   if (!r.ok) assert.match(r.error, /5\.000 filas/);
@@ -233,7 +245,7 @@ test("plantilla: identifica por correo de la cuenta Dropi y celular, sin columna
   const textos: string[] = [];
   ayuda.eachRow((r) => textos.push((r.values as unknown[]).slice(1).join(" | ")));
   assert.ok(textos.some((t) => t.startsWith("Correo de la cuenta Dropi | Obligatorio")));
-  assert.ok(textos.some((t) => t.startsWith("Celular | Muy recomendado")));
+  assert.ok(textos.some((t) => t.startsWith("Celular | ") && t.includes("Obligatorio en activaciones nuevas")));
   assert.ok(textos.some((t) => t.startsWith("Títulos anteriores")));
   assert.ok(!textos.some((t) => t.startsWith("Cuenta Dropi |")));
 });
@@ -256,8 +268,8 @@ test("títulos anteriores: «Correo (buyer_email)» y «Cuenta Dropi» siguen fu
 
   // Solo «Cuenta Dropi» (sin columna de correo): se usa como el correo
   const solo = await leer("solo.xlsx", await xlsx([
-    ["Nombre", "Cuenta Dropi", "Plan", "Fecha"],
-    ["Ana Pérez", "Ana@Correo-Prueba.co", "Experto", "05/11/2026"],
+    ["Nombre", "Cuenta Dropi", "Celular", "Plan", "Fecha"],
+    ["Ana Pérez", "Ana@Correo-Prueba.co", "3104827756", "Experto", "05/11/2026"],
   ]));
   assert.ok(solo.ok, !solo.ok ? solo.error : "");
   assert.equal(solo.filas[0].datos?.buyer_email, "ana@correo-prueba.co");
@@ -275,4 +287,111 @@ test("carga manual: sin cuenta Dropi, con correo de la cuenta Dropi y celular", 
   assert.equal(r.datos.buyer_email, "ana@correo-prueba.co");
   assert.equal(r.datos.celular, "573104827756");
   assert.equal(r.datos.cuenta_dropi, null);
+});
+
+// ---------------------------------------------------------------------
+// Correo y celular estrictos
+// ---------------------------------------------------------------------
+const LISTAS = { temporales: ["yopmail.com", "mailinator.com"], bloqueados: new Set(["573159082241"]) };
+
+test("carga: correo mal escrito (con la corrección), de prueba, temporal o con espacios → error de la fila", async () => {
+  const bytes = await xlsx([
+    TITULOS,
+    ["Ana Pérez", "ana@gmial.com", "3104827756", "", "Experto", "05/11/2026", ""],
+    ["Beto Ruiz", "beto@hotmail.co", "3204417893", "", "Experto", "05/11/2026", ""],
+    ["Carla Díaz", "test@gmail.com", "3014827395", "", "Experto", "05/11/2026", ""],
+    ["Dora Gil", "correo@correo.com", "3124827395", "", "Experto", "05/11/2026", ""],
+    ["Eva Mora", "eva@example.com", "3134827395", "", "Experto", "05/11/2026", ""],
+    ["Fede Paz", "fede@yopmail.com", "3144827395", "", "Experto", "05/11/2026", ""],
+    ["Gina Sol", "gina perez@gmail.com", "3164827395", "", "Experto", "05/11/2026", ""],
+    ["Hugo Luz", "hugo@gmail.com", "3174827395", "", "Experto", "05/11/2026", ""],
+  ]);
+  const r = interpretarTablas(await leerArchivoCarga("carga.xlsx", bytes), "activacion_nueva", PLANES, HOY, LISTAS);
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.deepEqual(r.filas.map((f) => f.estado), ["error", "error", "error", "error", "error", "error", "error", "valida"]);
+  const e = r.filas.map((f) => f.errores.join(" | "));
+  assert.match(e[0], /Correo: «gmial\.com» parece mal escrito: ¿quisiste decir ana@gmail\.com\?/);
+  assert.match(e[1], /¿quisiste decir beto@hotmail\.com\?/);
+  assert.match(e[2], /correo de prueba/);
+  assert.match(e[3], /correo de prueba/);
+  assert.match(e[4], /correo de prueba/);
+  assert.match(e[5], /correos temporales/);
+  assert.match(e[6], /espacios/);
+});
+
+test("carga: celular fijo, inventado, bloqueado o mal escrito → error; vacío → obligatorio en activaciones nuevas", async () => {
+  const bytes = await xlsx([
+    TITULOS,
+    ["Ana Pérez", "ana@correo-prueba.co", "6012345678", "", "Experto", "05/11/2026", ""],
+    ["Beto Ruiz", "beto@correo-prueba.co", "3000000000", "", "Experto", "05/11/2026", ""],
+    ["Carla Díaz", "carla@correo-prueba.co", "3123456789", "", "Experto", "05/11/2026", ""],
+    ["Dora Gil", "dora@correo-prueba.co", "+57 315 908 2241", "", "Experto", "05/11/2026", ""],
+    ["Eva Mora", "eva@correo-prueba.co", "31048", "", "Experto", "05/11/2026", ""],
+    ["Fede Paz", "fede@correo-prueba.co", "", "", "Experto", "05/11/2026", ""],
+    ["Gina Sol", "gina@correo-prueba.co", "+52 55 4827 3956", "", "Experto", "05/11/2026", ""],
+  ]);
+  const r = interpretarTablas(await leerArchivoCarga("carga.xlsx", bytes), "activacion_nueva", PLANES, HOY, LISTAS);
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.deepEqual(r.filas.map((f) => f.estado), ["error", "error", "error", "error", "error", "error", "valida"]);
+  const e = r.filas.map((f) => f.errores.join(" | "));
+  assert.match(e[0], /Celular: .*número fijo/);
+  assert.match(e[1], /Celular: .*inventado/);
+  assert.match(e[2], /Celular: .*inventado/);
+  assert.match(e[3], /Celular: .*bloqueados/);
+  assert.match(e[4], /Celular: .*no es un celular válido/);
+  assert.match(e[5], /Celular: es obligatorio en una activación nueva/);
+  assert.equal(r.filas[6].datos?.celular, "525548273956", "México en E.164 sin +");
+});
+
+test("clientes previos: el celular es opcional, pero si viene debe ser válido", async () => {
+  const bytes = await xlsx([
+    TITULOS,
+    ["Ana Pérez", "ana@correo-prueba.co", "", "", "Experto", "", ""],
+    ["Beto Ruiz", "beto@correo-prueba.co", "6012345678", "", "Experto", "", ""],
+    ["Carla Díaz", "carla@correo-prueba.co", "310 482 7756", "", "Experto", "", ""],
+  ]);
+  const r = await leer("carga.xlsx", bytes, "cliente_previo");
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.deepEqual(r.filas.map((f) => f.estado), ["valida", "error", "valida"]);
+  assert.equal(r.filas[0].datos?.celular, null);
+  assert.equal(r.filas[2].datos?.celular, "573104827756");
+  // Activaciones nuevas: sin columna de celular, el archivo no sirve
+  const sinColumna = await leer("carga.csv", strToU8("Nombre,Correo,Plan,Fecha\nAna,ana@correo-prueba.co,Experto,05/11/2026\n"));
+  assert.equal(sinColumna.ok, false);
+  if (!sinColumna.ok) assert.match(sinColumna.error, /«Celular»/);
+});
+
+test("dominio que no existe (DNS) → error de la fila; si el DNS no responde, no se rechaza", async () => {
+  const bytes = await xlsx([
+    TITULOS,
+    ["Ana Pérez", "ana@noexiste-xyz.co", "3104827756", "", "Experto", "05/11/2026", ""],
+    ["Beto Ruiz", "beto@lento.co", "3204417893", "", "Experto", "05/11/2026", ""],
+    ["Carla Díaz", "carla@gmail.com", "3014827395", "", "Experto", "05/11/2026", ""],
+  ]);
+  const r = await leer("carga.xlsx", bytes);
+  assert.ok(r.ok);
+  assert.deepEqual(dominiosPorRevisar(r.filas).sort(), ["gmail.com", "lento.co", "noexiste-xyz.co"]);
+  marcarDominiosInexistentes(r.filas, new Map([["noexiste-xyz.co", "no_existe"], ["lento.co", "desconocido"], ["gmail.com", "existe"]]));
+  assert.deepEqual(r.filas.map((f) => f.estado), ["error", "valida", "valida"]);
+  assert.match(r.filas[0].errores[0], /Correo: el dominio «noexiste-xyz\.co» no existe/);
+  assert.equal(r.filas[0].datos, null);
+});
+
+test("carga manual: correo o celular inválido → error junto al campo y no se puede guardar", () => {
+  const base = { nombre: "Ana Pérez", plan: "experto", fecha: "2026-11-05", estado: "activo" };
+  const malo = validarRegistro({ ...base, correo: "ana@hotmial.com", celular: "3111111111" }, "activacion_nueva", PLANES, HOY, LISTAS);
+  assert.equal(malo.datos, null);
+  assert.match(malo.errores?.correo ?? "", /¿quisiste decir ana@hotmail\.com\?/);
+  assert.match(malo.errores?.celular ?? "", /inventado/);
+
+  const sinCelular = validarRegistro({ ...base, correo: "ana@correo-prueba.co" }, "activacion_nueva", PLANES, HOY, LISTAS);
+  assert.match(sinCelular.errores?.celular ?? "", /obligatorio/);
+
+  const previo = validarRegistro({ ...base, correo: "ana@correo-prueba.co" }, "cliente_previo", PLANES, HOY, LISTAS);
+  assert.ok(previo.datos, JSON.stringify(previo.errores));
+
+  const temporal = validarRegistro({ ...base, correo: "ana@mailinator.com", celular: "3104827756" }, "activacion_nueva", PLANES, HOY, LISTAS);
+  assert.match(temporal.errores?.correo ?? "", /temporales/);
+  const bloqueado = validarRegistro({ ...base, correo: "ana@correo-prueba.co", celular: "315 908 2241" }, "activacion_nueva", PLANES, HOY, LISTAS);
+  assert.match(bloqueado.errores?.celular ?? "", /bloqueados/);
 });

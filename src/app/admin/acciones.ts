@@ -304,6 +304,37 @@ export async function quitarTelefonoBloqueado(formData: FormData): Promise<void>
 }
 
 // ---------------------------------------------------------------------
+// Dominios de correos temporales (/admin/reglas): no se aceptan en las
+// activaciones (formulario, carga masiva y base de datos)
+// ---------------------------------------------------------------------
+export async function agregarDominioTemporal(_anterior: EstadoEdicion, formData: FormData): Promise<EstadoEdicion> {
+  const { supabase, usuario, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin || !usuario) return { ok: false, mensaje: SIN_PERMISO };
+
+  const dominio = leer(formData, "dominio").trim().toLowerCase().replace(/^.*@/, "").replace(/^www\./, "");
+  if (dominio.length > 120 || !/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/.test(dominio)) {
+    return { ok: false, errores: { dominio: "Escribe solo el dominio, ej. yopmail.com" } };
+  }
+  const nota = leer(formData, "nota").trim().slice(0, 200) || null;
+  const { error } = await supabase.from("dominios_correo_temporales").insert({ dominio, nota, creado_por: usuario.id });
+  if (error) {
+    if (error.code === "23505") return { ok: false, errores: { dominio: "Ese dominio ya está en la lista" } };
+    logError("[admin] agregar dominio temporal:", error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  refresh();
+  return { ok: true, mensaje: `Listo: los correos de ${dominio} ya no se aceptan en las activaciones.` };
+}
+
+export async function quitarDominioTemporal(formData: FormData): Promise<void> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return;
+  const { error } = await supabase.from("dominios_correo_temporales").delete().eq("dominio", leer(formData, "dominio"));
+  if (error) logError("[admin] quitar dominio temporal:", error.code, error.message);
+  refresh();
+}
+
+// ---------------------------------------------------------------------
 // Pagos
 // ---------------------------------------------------------------------
 

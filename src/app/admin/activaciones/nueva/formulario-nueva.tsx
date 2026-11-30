@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatoFecha, formatoPesos } from "@/lib/formato";
-import { formatoTelefono } from "@/lib/telefono";
+import { formatoTelefono, validarCelularLibre } from "@/lib/telefono";
+import { validarCorreo } from "@/lib/correo-valido";
 import { fechaEnPalabras } from "@/lib/activaciones/fechas";
 import { explicarResultado, RESULTADOS, type Previsto } from "@/lib/activaciones/textos";
 import type { Campo } from "@/lib/activaciones/filas";
@@ -26,17 +27,32 @@ type Pendiente = {
   referente: string | null;
 };
 
-type Props = { planes: { id: string; nombre: string; bono: number }[]; hoy: string; pendientes: Pendiente[] };
+type Props = { planes: { id: string; nombre: string; bono: number }[]; hoy: string; pendientes: Pendiente[]; temporales: readonly string[] };
 
 const sinTildes = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-export function FormularioNueva({ planes, hoy, pendientes }: Props) {
+/**
+ * Correo y celular en el navegador, con las MISMAS reglas que el servidor
+ * y la base de datos (que lo vuelven a revisar: esto solo avisa antes).
+ */
+function revisarContacto(campo: "correo" | "celular", valor: string, tipo: string, temporales: readonly string[]): string | null {
+  if (campo === "correo") {
+    const r = validarCorreo(valor, temporales);
+    return r.ok ? null : r.mensaje;
+  }
+  if (!valor.trim()) return tipo === "activacion_nueva" ? "es obligatorio en una activación nueva" : null;
+  const r = validarCelularLibre(valor);
+  return r.ok ? null : r.mensaje;
+}
+
+export function FormularioNueva({ planes, hoy, pendientes, temporales }: Props) {
   const router = useRouter();
   const [valores, setValores] = useState<Record<string, string>>({ tipo: "activacion_nueva", estado: "activo", plan: planes[0]?.id ?? "" });
   const [referido, setReferido] = useState<Pendiente | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [previsto, setPrevisto] = useState<{ clave: string; p: Previsto } | null>(null);
   const [errores, setErrores] = useState<Partial<Record<Campo, string>>>({});
+  const [tocados, setTocados] = useState<Partial<Record<"correo" | "celular", boolean>>>({});
   const [mensaje, setMensaje] = useState<{ ok: boolean; texto: string } | null>(null);
   const [trabajando, iniciar] = useTransition();
 
@@ -73,7 +89,17 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
   function cambiar(campo: string, valor: string) {
     setValores((v) => ({ ...v, [campo]: valor }));
     setMensaje(null);
+    // El error del servidor de ese campo se reemplaza por la revisión en vivo
+    if (campo in errores) setErrores((e) => ({ ...e, [campo]: undefined }));
   }
+
+  // Error del correo y del celular mientras se escribe (después de salir del campo)
+  const enVivo = (campo: "correo" | "celular") =>
+    tocados[campo] ? revisarContacto(campo, valores[campo] ?? "", valores.tipo, temporales) : null;
+  const errorCampo = (id: Campo) => errores[id] ?? (id === "correo" || id === "celular" ? enVivo(id) : null);
+  const contactoMalo =
+    revisarContacto("correo", valores.correo ?? "", valores.tipo, temporales) !== null ||
+    revisarContacto("celular", valores.celular ?? "", valores.tipo, temporales) !== null;
 
   function elegir(r: Pendiente) {
     setReferido(r);
@@ -88,6 +114,9 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
 
   function verVistaPrevia() {
     setMensaje(null);
+    // Se muestran los errores junto a los campos; el servidor igual lo
+    // revisa (y deja el intento rechazado en la bitácora).
+    setTocados({ correo: true, celular: true });
     iniciar(async () => {
       const r = await previsualizarManual(entrada);
       if (!r.ok) {
@@ -113,19 +142,28 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
     });
   }
 
-  const campo = (id: Campo, etiqueta: string, props: React.ComponentProps<typeof Input> = {}) => (
-    <div className="grid gap-1.5">
-      <Label htmlFor={id}>{etiqueta}</Label>
-      <Input
-        id={id}
-        value={valores[id] ?? ""}
-        onChange={(e) => cambiar(id, e.target.value)}
-        aria-invalid={errores[id] ? true : undefined}
-        {...props}
-      />
-      {errores[id] && <p className="text-xs text-destructive">{errores[id]}</p>}
-    </div>
-  );
+  const campo = (id: Campo, etiqueta: string, props: React.ComponentProps<typeof Input> = {}) => {
+    const error = errorCampo(id);
+    return (
+      <div className="grid gap-1.5">
+        <Label htmlFor={id}>{etiqueta}</Label>
+        <Input
+          id={id}
+          value={valores[id] ?? ""}
+          onChange={(e) => cambiar(id, e.target.value)}
+          onBlur={id === "correo" || id === "celular" ? () => setTocados((t) => ({ ...t, [id]: true })) : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          {...props}
+        />
+        {error && (
+          <p id={`${id}-error`} className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   const tono = vistaVigente?.resultado ? RESULTADOS[vistaVigente.resultado]?.tono : undefined;
 
@@ -200,8 +238,12 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         {campo("nombre", "Nombre del cliente", { autoComplete: "off", maxLength: 120 })}
-        {campo("correo", "Correo de la cuenta Dropi", { type: "email", autoComplete: "off" })}
-        {campo("celular", "Celular (muy recomendado, con indicativo)", { inputMode: "tel", placeholder: "573104827756", autoComplete: "off" })}
+        {campo("correo", "Correo de la cuenta Dropi", { type: "email", autoComplete: "off", spellCheck: false })}
+        {campo(
+          "celular",
+          valores.tipo === "cliente_previo" ? "Celular (opcional, con indicativo)" : "Celular (con indicativo)",
+          { inputMode: "tel", placeholder: "573104827756", autoComplete: "off" },
+        )}
         <div className="grid gap-1.5">
           <Label htmlFor="plan">Plan</Label>
           <select id="plan" value={valores.plan} onChange={(e) => cambiar("plan", e.target.value)} className={selectClase}>
@@ -275,7 +317,7 @@ export function FormularioNueva({ planes, hoy, pendientes }: Props) {
         <Button type="button" variant="outline" onClick={verVistaPrevia} disabled={trabajando}>
           {trabajando && !vistaVigente ? "Calculando…" : "Ver vista previa"}
         </Button>
-        <Button type="button" onClick={guardar} disabled={trabajando || !vistaVigente}>
+        <Button type="button" onClick={guardar} disabled={trabajando || !vistaVigente || contactoMalo}>
           {trabajando && vistaVigente ? "Guardando…" : "Guardar"}
         </Button>
         {!vistaVigente && <p className="self-center text-xs text-muted-foreground">Para guardar, primero mira la vista previa.</p>}

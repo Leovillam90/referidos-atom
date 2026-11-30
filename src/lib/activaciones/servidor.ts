@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ClienteSuperAdmin } from "@/lib/datos-admin";
 import { ipDelVisitante } from "@/lib/registro";
-import type { PlanCarga } from "./filas";
+import type { ListasValidacion, PlanCarga } from "./filas";
 import type { Previsto } from "./textos";
 
 /**
@@ -29,6 +29,25 @@ export async function traerPlanesCarga(supabase: SupabaseClient): Promise<PlanCa
     .returns<PlanCarga[]>();
   if (error) throw new Error(`No se pudieron leer los planes: ${error.message}`);
   return (data ?? []).map((p) => ({ ...p, alias: p.alias ?? [] }));
+}
+
+/**
+ * Listas para validar correos y celulares: dominios de correos temporales
+ * y números bloqueados (las dos se editan en /admin/reglas).
+ */
+export async function traerListasValidacion(supabase: SupabaseClient): Promise<Required<ListasValidacion>> {
+  const [temporales, bloqueados] = await Promise.all([
+    supabase.from("dominios_correo_temporales").select("dominio").returns<{ dominio: string }[]>(),
+    supabase.from("telefonos_bloqueados").select("telefono").returns<{ telefono: string }[]>(),
+  ]);
+  if (temporales.error) {
+    throw new Error(`No se pudo leer la lista de correos temporales: ${temporales.error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
+  }
+  if (bloqueados.error) throw new Error(`No se pudo leer la lista de números bloqueados: ${bloqueados.error.message}`);
+  return {
+    temporales: (temporales.data ?? []).map((t) => t.dominio),
+    bloqueados: new Set((bloqueados.data ?? []).map((t) => t.telefono)),
+  };
 }
 
 export type Activacion = {

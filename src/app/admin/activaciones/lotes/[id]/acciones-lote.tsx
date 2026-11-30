@@ -12,11 +12,12 @@ type Props = {
   esQuienSubio: boolean;
   requiereAprobacion: boolean;
   validas: number;
+  conError: number;
   pendientesVista: boolean;
 };
 
 /** Botones del lote según su estado. Guardar y la vista previa van por partes, con progreso. */
-export function AccionesLote({ loteId, estado, esQuienSubio, requiereAprobacion, validas, pendientesVista }: Props) {
+export function AccionesLote({ loteId, estado, esQuienSubio, requiereAprobacion, validas, conError, pendientesVista }: Props) {
   const router = useRouter();
   const [mensaje, setMensaje] = useState<{ ok: boolean; texto: string } | null>(null);
   const [progreso, setProgreso] = useState<string | null>(null);
@@ -78,8 +79,9 @@ export function AccionesLote({ loteId, estado, esQuienSubio, requiereAprobacion,
     iniciar(async () => terminar(await revertirCarga(loteId, justificacion)));
   };
 
-  const puedeConfirmar = (estado === "validado" || estado === "aprobado") && validas > 0;
-  const puedeDescartar = ["validando", "rechazado", "validado", "pendiente_aprobacion", "aprobado"].includes(estado);
+  // TODO O NADA: con una sola fila con error no se confirma (la base también lo impide)
+  const puedeConfirmar = (estado === "validado" || estado === "aprobado") && validas > 0 && conError === 0;
+  const puedeDescartar = ["validando", "rechazado", "validado", "pendiente_aprobacion", "aprobado", "con_errores"].includes(estado);
 
   return (
     <div className="grid gap-4">
@@ -104,11 +106,18 @@ export function AccionesLote({ loteId, estado, esQuienSubio, requiereAprobacion,
           </Button>
         ))}
 
+      {estado === "con_errores" && (
+        <p className="text-sm">
+          <strong>No se puede confirmar:</strong> {conError === 1 ? "una fila tiene" : `${conError} filas tienen`} error. Corrige
+          el archivo y súbelo de nuevo; este lote puedes descartarlo.
+        </p>
+      )}
+
       {puedeConfirmar && (
         <div className="grid gap-2">
           <p className="text-sm">
             Se guardarán <strong>{validas}</strong> filas válidas{requiereAprobacion ? " (ya aprobado por un segundo super_admin)" : ""}.
-            Las filas con error o duplicadas no se guardan. Los correos al referente solo salen cuando un bono pase a «por
+            Las duplicadas (ya cargadas) no se repiten. Los correos al referente solo salen cuando un bono pase a «por
             pagar», nunca al cargar.
           </p>
           <Button type="button" onClick={confirmar} disabled={trabajando} className="justify-self-start">

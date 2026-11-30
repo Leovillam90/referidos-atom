@@ -12,9 +12,21 @@ import {
   TIPOS_CONTENIDO,
   tipoPorNombre,
 } from "@/lib/activaciones/archivo";
-import { interpretarTablas, validarRegistro, type Campo, type TipoLote } from "@/lib/activaciones/filas";
-import { BUCKET_CARGAS, contextoBitacora, traerPlanesCarga } from "@/lib/activaciones/servidor";
+import {
+  dominiosPorRevisar,
+  interpretarTablas,
+  marcarDominiosInexistentes,
+  validarRegistro,
+  type Campo,
+  type TipoLote,
+} from "@/lib/activaciones/filas";
+import { BUCKET_CARGAS, contextoBitacora, traerListasValidacion, traerPlanesCarga } from "@/lib/activaciones/servidor";
 import type { Previsto } from "@/lib/activaciones/textos";
+import { revisarDominios } from "@/lib/correo-dns";
+import { dominioDe, mensajeCorreo, validarCorreo } from "@/lib/correo-valido";
+import { ocultarValorRechazado } from "@/lib/ocultar";
+import { validarCelularLibre } from "@/lib/telefono";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 // Cada acción se puede llamar desde fuera de la página: todas vuelven a
 // verificar que quien llama es super_admin, y las funciones de la base lo
@@ -42,18 +54,74 @@ export type RespuestaManual =
   | { ok: true; previsto: Previsto; id?: string }
   | { ok: false; mensaje: string; errores?: Partial<Record<Campo, string>> };
 
+/**
+ * Anota en la bitácora un intento RECHAZADO de la carga manual: qué
+ * campos fallaron y por qué, con el correo y el celular tapados
+ * (a•••@gmial.com, 57•••••••756). Si falla, no interrumpe al usuario.
+ */
+async function anotarRechazoManual(
+  supabase: SupabaseClient,
+  entrada: EntradaManual,
+  errores: Partial<Record<Campo, string>>,
+  listas: { temporales: readonly string[]; bloqueados: ReadonlySet<string> },
+  correoInexistente = false,
+) {
+  const campos: Record<string, { motivo: string; valor?: string }> = {};
+  for (const campo of Object.keys(errores) as Campo[]) campos[campo] = { motivo: "invalido" };
+  if (errores.correo) {
+    const c = validarCorreo(entrada.correo, listas.temporales);
+    campos.correo = { motivo: correoInexistente ? "inexistente" : c.ok ? "invalido" : c.motivo, valor: ocultarValorRechazado(c.correo) };
+  }
+  if (errores.celular) {
+    const t = (entrada.celular ?? "").trim();
+    const c = validarCelularLibre(t, listas.bloqueados);
+    campos.celular = { motivo: t ? (c.ok ? "invalido" : c.motivo) : "vacio", valor: ocultarValorRechazado(t) };
+  }
+  const { error } = await supabase.rpc("registrar_intento_rechazado", {
+    p_detalle: { origen: "manual", tipo: entrada.tipo, campos },
+    p_ctx: await contextoBitacora(),
+  });
+  if (error) logError("[activaciones] anotar intento rechazado:", error.code, error.message);
+}
+
 async function prepararManual(entrada: EntradaManual) {
   const { supabase, esSuperAdmin } = await verificarSuperAdmin();
   if (!esSuperAdmin) return { error: { ok: false as const, mensaje: SIN_PERMISO } };
   if (!esTipo(entrada.tipo)) return { error: { ok: false as const, mensaje: "Elige el tipo: cliente previo o activación nueva." } };
   if (entrada.referido_id && !esUuid(entrada.referido_id)) return { error: { ok: false as const, mensaje: "Referido no válido." } };
-  const planes = await traerPlanesCarga(supabase);
-  const r = validarRegistro(entrada, entrada.tipo, planes);
-  if (!r.datos) return { error: { ok: false as const, mensaje: "Revisa los campos marcados.", errores: r.errores } };
+  const [planes, listas] = await Promise.all([traerPlanesCarga(supabase), traerListasValidacion(supabase)]);
+  const r = validarRegistro(entrada, entrada.tipo, planes, undefined, listas);
+  if (!r.datos) {
+    await anotarRechazoManual(supabase, entrada, r.errores, listas);
+    return { error: { ok: false as const, mensaje: "Revisa los campos marcados.", errores: r.errores } };
+  }
+  // ¿El dominio del correo existe? (solo el servidor puede preguntarlo al DNS)
+  const dominio = dominioDe(r.datos.buyer_email);
+  if ((await revisarDominios([dominio], { presupuestoMs: 6000 })).get(dominio) === "no_existe") {
+    const errores = { correo: mensajeCorreo(r.datos.buyer_email, { motivo: "inexistente" }) };
+    await anotarRechazoManual(supabase, entrada, errores, listas, true);
+    return { error: { ok: false as const, mensaje: "Revisa los campos marcados.", errores } };
+  }
   return {
     supabase,
+    entrada,
+    listas,
     datos: { ...r.datos, tipo: entrada.tipo, referido_id: entrada.referido_id || null },
   };
+}
+
+/**
+ * La base rechazó el correo o el celular (por ejemplo, alguien agregó el
+ * número a la lista de bloqueados mientras tanto): se muestra junto al
+ * campo y queda en la bitácora.
+ */
+async function rechazoDeLaBase(p: Exclude<Awaited<ReturnType<typeof prepararManual>>, { error: unknown }>, mensaje: string) {
+  const m = mensaje.match(/^(Correo|Celular): (.*)$/);
+  if (!m) return null;
+  const campo: Campo = m[1] === "Correo" ? "correo" : "celular";
+  const errores = { [campo]: m[2] } as Partial<Record<Campo, string>>;
+  await anotarRechazoManual(p.supabase, p.entrada, errores, p.listas);
+  return { ok: false as const, mensaje: "Revisa los campos marcados.", errores };
 }
 
 /** Vista previa: qué pasará al guardar (no guarda nada). */
@@ -63,7 +131,7 @@ export async function previsualizarManual(entrada: EntradaManual): Promise<Respu
   const { data, error } = await p.supabase.rpc("previsualizar_activacion", { p: p.datos });
   if (error) return { ok: false, mensaje: mensajeBD(error, "vista previa") };
   const previsto = data as Previsto;
-  if (previsto.error) return { ok: false, mensaje: previsto.mensaje ?? "No se puede guardar." };
+  if (previsto.error) return (await rechazoDeLaBase(p, previsto.mensaje ?? "")) ?? { ok: false, mensaje: previsto.mensaje ?? "No se puede guardar." };
   return { ok: true, previsto };
 }
 
@@ -71,7 +139,7 @@ export async function guardarManual(entrada: EntradaManual): Promise<RespuestaMa
   const p = await prepararManual(entrada);
   if ("error" in p) return p.error!;
   const { data, error } = await p.supabase.rpc("crear_activacion", { p: p.datos, p_ctx: await contextoBitacora() });
-  if (error) return { ok: false, mensaje: mensajeBD(error, "crear") };
+  if (error) return (error.code === "22023" && (await rechazoDeLaBase(p, error.message ?? ""))) || { ok: false, mensaje: mensajeBD(error, "crear") };
   const previsto = data as Previsto & { id: string };
   refresh();
   return { ok: true, previsto, id: previsto.id };
@@ -244,8 +312,15 @@ export async function validarCarga(loteId: string): Promise<{ ok: true; filas: n
 
   let resultado;
   try {
-    const tablas = await leerArchivoCarga(lote.archivo_nombre, bytes);
-    resultado = interpretarTablas(tablas, lote.tipo, await traerPlanesCarga(supabase));
+    const [tablas, planes, listas] = await Promise.all([
+      leerArchivoCarga(lote.archivo_nombre, bytes),
+      traerPlanesCarga(supabase),
+      traerListasValidacion(supabase),
+    ]);
+    resultado = interpretarTablas(tablas, lote.tipo, planes, undefined, listas);
+    // ¿Existen los dominios de los correos? (DNS, máximo 20 s en total;
+    // lo que no alcance a revisarse no se rechaza)
+    if (resultado.ok) marcarDominiosInexistentes(resultado.filas, await revisarDominios(dominiosPorRevisar(resultado.filas)));
   } catch (e) {
     if (e instanceof ErrorArchivo) return rechazar(e.message);
     await registrarError("activaciones: leer archivo", e, { guardar: true });

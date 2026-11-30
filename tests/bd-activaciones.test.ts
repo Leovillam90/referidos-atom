@@ -5,6 +5,7 @@
  *   • Clientes previos, sin referido, varias coincidencias, auto-referido.
  *   • Reactivación sin bono nuevo, duplicados, edición con justificación.
  *   • Lotes: segunda aprobación, procesamiento por partes, idempotencia y reversión.
+ *   • Correo y celular estrictos en la base; lote con UNA fila mala → no se confirma.
  *   • Bitácora de solo inserción y permisos.
  */
 import { after, before, beforeEach, test } from "node:test";
@@ -47,8 +48,13 @@ type Datos = Partial<{
   plan_id: string; fecha: string | null; hora: string | null; estado: string; referido_id: string;
 }>;
 
+/** En una activación nueva el celular es obligatorio: si la prueba no trae uno, se usa uno válido y único. */
+function conCelular(tipo: string | undefined, d: Datos) {
+  return (tipo ?? "activacion_nueva") === "activacion_nueva" && d.celular === undefined ? { celular: celularNuevo() } : {};
+}
+
 function datos(d: Datos) {
-  return JSON.stringify({ tipo: "activacion_nueva", nombre: "Cliente Prueba", plan_id: "experto", estado: "activo", ...d });
+  return JSON.stringify({ tipo: "activacion_nueva", nombre: "Cliente Prueba", plan_id: "experto", estado: "activo", ...conCelular(d.tipo, d), ...d });
 }
 
 async function crearActivacion(d: Datos) {
@@ -393,7 +399,7 @@ async function lote(tipo: string, filas: Datos[], quien = admin) {
   await comoAdmin(`select public.registrar_archivo_lote($1::uuid, $1::text || '/carga.xlsx', $2, 1000)`, [id, "a".repeat(64)], quien);
   await comoAdmin(`select public.agregar_filas_lote($1, $2::jsonb)`, [id, JSON.stringify(filas.map((d, i) => ({
     orden: i + 1, archivo: null, fila: i + 2, estado: "valida", errores: [],
-    datos: { nombre: "Cliente Lote", plan_id: "experto", estado: "activo", ...d }, original: {},
+    datos: { nombre: "Cliente Lote", plan_id: "experto", estado: "activo", ...conCelular(tipo, d), ...d }, original: {},
   })))], quien);
   let r: Record<string, unknown>;
   do {
@@ -419,24 +425,124 @@ test("lote: vista previa con resumen, procesamiento por partes e idempotencia", 
   const filas = [
     { buyer_email: c1, fecha: hace(1) },
     { buyer_email: c2, fecha: hace(1) },
-    { buyer_email: `lote3-${n}@correo-prueba.co`, fecha: hace(1), plan_id: "no-existe" },
   ];
   const l = await lote("activacion_nueva", filas);
   assert.equal(l.estado, "validado");
   const resumen = l.resumen as Record<string, number>;
   assert.equal(resumen.bonos, 1);
   assert.equal(resumen.sin_referido, 1);
-  assert.equal(resumen.errores, 1);
+  assert.equal(resumen.errores, 0);
   assert.equal((await leerReferido(b, id1)).estado_bono, "estimado", "la vista previa no guarda");
 
   const r = await procesar(l.id as string);
-  assert.equal(r.estado, "completo"); // la fila con error no se guarda (ni cuenta como fallida)
+  assert.equal(r.estado, "completo");
   assert.equal(r.guardadas, 2);
   assert.equal((await leerReferido(b, id1)).estado_bono, "en_verificacion");
 
   // Re-subir las mismas personas: no se duplican
   const otra = await lote("activacion_nueva", filas.slice(0, 2));
   assert.equal((otra.resumen as Record<string, number>).duplicadas, 2);
+});
+
+test("TODO O NADA: un lote con UNA sola fila mala no se puede confirmar ni aprobar, y no guarda nada", async () => {
+  const c1 = `todo1-${n}@correo-prueba.co`;
+  const id1 = await referidoHace(3, c1);
+  const buenas: Datos[] = [{ buyer_email: c1, fecha: hace(1) }, { buyer_email: `todo2-${n}@correo-prueba.co`, fecha: hace(1) }];
+  // La fila mala llega marcada como "valida" (como si alguien se saltara el servidor): la base la revisa igual
+  const l = await lote("activacion_nueva", [...buenas, { buyer_email: `cliente${n}@gmial.com`, fecha: hace(1) }]);
+  assert.equal(l.estado, "con_errores");
+  assert.equal(l.requiere_aprobacion, false);
+  assert.equal((l.resumen as Record<string, number>).errores, 1);
+  const [mala] = await b.sql<{ estado: string; errores: string[] }>(
+    `select estado, errores from public.lotes_activaciones_filas where lote_id = $1 and estado = 'error'`, [l.id]);
+  assert.match(mala.errores[0], /^Correo: el dominio parece mal escrito: ¿quisiste decir cliente\d+@gmail\.com\?/);
+
+  await assert.rejects(comoAdmin(`select public.confirmar_lote($1, $2::jsonb)`, [l.id, CTX]), /1 fila\(s\) con error: no se puede confirmar/);
+  await assert.rejects(comoAdmin(`select public.aprobar_lote($1, $2::jsonb)`, [l.id, CTX], admin2), /no está esperando aprobación/);
+  await assert.rejects(comoAdmin(`select public.procesar_lote($1, 10, $2::jsonb)`, [l.id, CTX]), /no se está procesando/);
+  assert.equal((await leerReferido(b, id1)).estado_bono, "estimado", "no se guardó nada");
+  const [{ n: guardadas }] = await b.sql<{ n: number }>(`select count(*)::int as n from public.activaciones where lote_id = $1`, [l.id]);
+  assert.equal(guardadas, 0);
+
+  // Bitácora: el intento rechazado dice qué fila y qué campo, SIN el correo
+  const [e] = await b.sql<{ despues: Record<string, unknown>; usuario_id: string; ip: string }>(
+    `select despues, usuario_id, ip from public.bitacora_activaciones where lote_id = $1 and accion = 'intento_rechazado'`, [l.id]);
+  assert.equal(e.despues.filas_con_error, 1);
+  assert.deepEqual(e.despues.por_campo, { Correo: 1 });
+  assert.deepEqual(e.despues.filas, [{ fila: 4, archivo: null, campos: ["Correo"] }]);
+  assert.ok(!JSON.stringify(e.despues).includes("gmial"), "no guarda el dato rechazado");
+  assert.equal(e.usuario_id, admin.uid);
+  assert.equal(e.ip, "203.0.113.7");
+
+  // Se descarta y se sube el archivo corregido: ahora sí
+  await comoAdmin(`select public.descartar_lote($1, $2::jsonb)`, [l.id, CTX]);
+  const corregido = await lote("activacion_nueva", buenas);
+  assert.equal(corregido.estado, "validado");
+  assert.equal((await procesar(corregido.id as string)).guardadas, 2);
+  assert.equal((await leerReferido(b, id1)).estado_bono, "en_verificacion");
+});
+
+test("lote: la base revisa el celular de cada fila (obligatorio en activaciones nuevas, falso, bloqueado)", async () => {
+  await b.sql(`insert into public.telefonos_bloqueados (telefono) values ('573204417893') on conflict do nothing`);
+  const l = await lote("activacion_nueva", [
+    { buyer_email: `cel1-${n}@correo-prueba.co`, fecha: hace(1), celular: null },
+    { buyer_email: `cel2-${n}@correo-prueba.co`, fecha: hace(1), celular: "573111111111" },
+    { buyer_email: `cel3-${n}@correo-prueba.co`, fecha: hace(1), celular: "573204417893" },
+    { buyer_email: `cel4-${n}@correo-prueba.co`, fecha: hace(1) },
+  ]);
+  assert.equal(l.estado, "con_errores");
+  const filas = await b.sql<{ estado: string; errores: string[] }>(
+    `select estado, errores from public.lotes_activaciones_filas where lote_id = $1 order by orden`, [l.id]);
+  assert.deepEqual(filas.map((f) => f.estado), ["error", "error", "error", "valida"]);
+  assert.match(filas[0].errores[0], /Celular: es obligatorio/);
+  assert.match(filas[1].errores[0], /Celular: parece un número inventado/);
+  assert.match(filas[2].errores[0], /Celular: está en la lista de números bloqueados/);
+  // En clientes previos el celular es opcional
+  const previos = await lote("cliente_previo", [{ buyer_email: `cel5-${n}@correo-prueba.co`, fecha: null }]);
+  assert.equal(previos.estado, "validado");
+});
+
+test("la base rechaza correo y celular inválidos aunque se salten la app (y hasta desde el SQL Editor)", async () => {
+  const casos: [Datos, RegExp][] = [
+    [{ buyer_email: `ana${n}@gmial.com` }, /¿quisiste decir ana\d+@gmail\.com\?/],
+    [{ buyer_email: `ana${n}@hotmail.co` }, /mal escrito/],
+    [{ buyer_email: "test@gmail.com" }, /correo de prueba/],
+    [{ buyer_email: `ana${n}@example.com` }, /correo de prueba/],
+    [{ buyer_email: "correo@correo.com" }, /correo de prueba/],
+    [{ buyer_email: `ana${n}@yopmail.com` }, /correos temporales/],
+    [{ buyer_email: `ana ${n}@gmail.com` }, /espacios|no es un correo válido/],
+    [{ buyer_email: `ana${n}@correo-prueba.co`, celular: "3000000000" }, /inventado/],
+    [{ buyer_email: `ana${n}@correo-prueba.co`, celular: "6012345678" }, /no es un celular válido/],
+    [{ buyer_email: `ana${n}@correo-prueba.co`, celular: null }, /Celular: es obligatorio/],
+    [{ tipo: "cliente_previo", buyer_email: `ana${n}@correo-prueba.co`, celular: "abc" }, /no es un celular válido/],
+  ];
+  for (const [d, error] of casos) {
+    await assert.rejects(crearActivacion({ fecha: hace(1), ...d }), error, JSON.stringify(d));
+    const v = await previsualizar({ fecha: hace(1), ...d });
+    assert.match(String(v.mensaje), error, `vista previa: ${JSON.stringify(d)}`);
+  }
+  await assert.rejects(
+    b.sql(`insert into public.activaciones (tipo, nombre, buyer_email, celular, plan_id, origen)
+           values ('cliente_previo', 'Directo', 'ana@gmial.com', null, 'experto', 'manual')`),
+    /mal escrito/,
+  );
+  // Un cliente previo sin celular sí se acepta
+  const ok = await crearActivacion({ tipo: "cliente_previo", buyer_email: `previo-sin-cel${n}@correo-prueba.co`, fecha: null, celular: null });
+  assert.ok(ok.id);
+});
+
+test("bitácora: intento rechazado de la carga manual (solo super_admin, con el dato tapado)", async () => {
+  const detalle = { origen: "manual", tipo: "activacion_nueva", campos: { correo: { motivo: "mal_escrito", valor: "a•••@gmial.com" } } };
+  await comoAdmin(`select public.registrar_intento_rechazado($1::jsonb, $2::jsonb)`, [JSON.stringify(detalle), CTX]);
+  const [e] = await b.sql<{ despues: unknown; usuario_id: string; navegador: string }>(
+    `select despues, usuario_id, navegador from public.bitacora_activaciones where accion = 'intento_rechazado' and lote_id is null order by id desc limit 1`);
+  assert.deepEqual(e.despues, detalle);
+  assert.equal(e.usuario_id, admin.uid);
+  assert.equal(e.navegador, "pruebas");
+  await assert.rejects(
+    b.como({ rol: "authenticated", uid: ref.id, email: ref.correo }, `select public.registrar_intento_rechazado('{}'::jsonb, '{}'::jsonb)`),
+    /super_admin|permission denied/,
+  );
 });
 
 test("lote con más de 20 bonos: exige la aprobación de un SEGUNDO super_admin", async () => {

@@ -6,6 +6,7 @@ import { formatoFechaHoraIso } from "@/lib/formato";
 import { leerReglas } from "@/lib/reglas";
 import { EncabezadoAdmin } from "../encabezado";
 import { FormularioReglas } from "./formulario-reglas";
+import { DominiosTemporales, type DominioTemporal } from "./dominios-temporales";
 import { TelefonosBloqueados, type TelefonoBloqueado } from "./telefonos-bloqueados";
 
 export const metadata: Metadata = { title: "Reglas del programa · Administración · Referidos ATOM" };
@@ -44,7 +45,7 @@ function legible(v: unknown) {
 
 async function Contenido() {
   const { supabase } = await exigirSuperAdmin();
-  const [reglas, { data: historial }, { data: bloqueados }] = await Promise.all([
+  const [reglas, { data: historial }, { data: bloqueados }, { data: temporales }] = await Promise.all([
     leerReglas(supabase),
     supabase
       .from("reglas_historial")
@@ -57,6 +58,11 @@ async function Contenido() {
       .select("telefono, nota, created_at")
       .order("created_at", { ascending: false })
       .returns<TelefonoBloqueado[]>(),
+    supabase
+      .from("dominios_correo_temporales")
+      .select("dominio, nota, created_at")
+      .order("dominio", { ascending: true })
+      .returns<DominioTemporal[]>(),
   ]);
 
   return (
@@ -93,6 +99,20 @@ async function Contenido() {
         </CardHeader>
         <CardContent>
           <TelefonosBloqueados lista={bloqueados ?? []} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Dominios de correos temporales</CardTitle>
+          <CardDescription>
+            En las activaciones (carga manual y masiva) no se aceptan correos de estos dominios ni de sus subdominios (se
+            revisa en el formulario, en el servidor y en la base de datos). Los correos de prueba (test@, @example.com…) y
+            los dominios mal escritos (gmial.com…) ya se rechazan solos.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <DominiosTemporales lista={temporales ?? []} />
         </CardContent>
       </Card>
 

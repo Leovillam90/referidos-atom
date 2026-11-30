@@ -19,6 +19,9 @@ Cada referido se cruza con la Google Sheet de afiliados ATOM: primero por correo
 | `src/lib/supabase/` | Conexión con la base de datos |
 | `src/lib/telefono.ts` | **Celular**: una sola función para validar y normalizar (libphonenumber-js), países, números falsos, formato en pantalla y WhatsApp |
 | `src/lib/telefono-sql.ts` | Genera los patrones de celular por país que usa la base de datos (`npm run generar-sql-telefono`) |
+| `src/lib/correo-valido.ts` | **Correo de los clientes** (activaciones): formato, correos de prueba, dominios mal escritos y temporales |
+| `src/lib/correo-sql.ts` | Copia esas mismas listas a la base de datos (`npm run generar-sql-correo`) |
+| `src/lib/correo-dns.ts` | Revisa en el DNS que el dominio del correo exista (solo en el servidor) |
 | `src/lib/config-hoja.ts` | Lee la configuración de la Google Sheet (solo en el servidor) |
 | `src/lib/hoja-afiliados.ts` | Lee la Google Sheet de afiliados |
 | `src/lib/cruce.ts` | Cruza los referidos con la hoja (correo → teléfono) y revisa vencimientos |
@@ -300,7 +303,7 @@ Todas las reglas se validan en la base de datos (funciones y disparadores de `su
 - **Por referente**, con filtro **Suspendidos**. En la página de cada referente puedes **suspenderlo o reactivarlo** (con motivo) y ver ese historial.
 - **Todos los referidos**, con filtros por cada estado (incluidos *vencido*, *ya era cliente*, *en verificación* y *pendiente de confirmación*) y *sin cruce con la hoja*. Al entrar a uno puedes hacer una **excepción manual**, con motivo obligatorio. Desde ese momento las reglas y el cruce ya no lo cambian, hasta que presiones **Volver a seguir las reglas**. Cada cambio queda en el **historial** con quién lo hizo, cuándo y por qué.
 - **Aviso de clientes existentes**: si en los últimos 30 días se registraron personas que ya eran clientes, aparece un aviso con el link para revisarlas.
-- **Reglas** (botón en la barra): los valores de las reglas del programa, su historial y la lista de **números de celular bloqueados** (agregar y quitar).
+- **Reglas** (botón en la barra): los valores de las reglas del programa, su historial, la lista de **números de celular bloqueados** y la de **dominios de correos temporales** (agregar y quitar).
 - **Celulares sospechosos**: los celulares que aparecen en 3 o más registros, con el link a cada uno.
 - **Pagado con riesgo**: aviso y filtro con los bonos pagados cuyo referido dejó de estar activo antes de 30 días.
 - **Correo diario de pagos pendientes**: cada super_admin lo activa o desactiva para sí mismo (ver [abajo](#correo-diario-de-pagos-pendientes-super_admin)) y ve el último envío.
@@ -345,16 +348,28 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 - **Reactivación**: cambiar un cliente inactivo o cancelado a *activo*, con justificación. **Nunca genera un bono nuevo** (bono único, Términos 6 y 7.3): si ya tenía bono, retoma el mismo; si no, no se genera ninguno.
 - **Nunca se borra nada**: un registro equivocado se marca como **anulado** (con justificación) y lo que había cambiado en el referido vuelve a como estaba.
 
-**Carga manual** (`/admin/activaciones/nueva`): llena los datos o busca un referido pendiente para llenarlos. Antes de guardar presiona **Ver vista previa**: dice qué pasará, por ejemplo *"El referido Ana P. quedará en verificación con bono $80.000 para el referente Juan P."*. Si esa persona ya tiene un registro, te avisa y no crea otro.
+**Correo y celular del cliente** (carga manual y masiva). Se revisan en el navegador (para avisar junto al campo), en el servidor y en la base de datos (disparador de `activaciones` y la función que agrega las filas de un lote), así que no se pueden saltar:
+
+- **Correo** (obligatorio): sin espacios y con formato `usuario@dominio.ext`. Se rechazan:
+  - dominios **mal escritos** comunes, sugiriendo la corrección: `gmial.com`, `hotmial.com`, `gmail.co`, `hotmail.con`, `outlok.com`… (*"«gmial.com» parece mal escrito: ¿quisiste decir ana@gmail.com?"*);
+  - correos **de prueba**: `test@`, `prueba@`, `ejemplo@`, `aaa@`, `correo@correo.com`, `@example.com`, `@prueba.co`…;
+  - dominios de **correos temporales** (yopmail, mailinator…): la lista se edita en **/admin/reglas** (tabla `dominios_correo_temporales`);
+  - dominios que **no existen** o no reciben correo: lo revisa solo el servidor, preguntando al DNS. Si el DNS no responde a tiempo, no se rechaza.
+- **Celular**: las mismas reglas del sistema (ver [Celular](#celular): libphonenumber, solo celulares, números falsos y bloqueados), guardado en E.164 sin `+`. Con indicativo (`573104827756`, `+52 55…`); sin indicativo se toma como Colombia. **Obligatorio en activaciones nuevas**; en clientes previos es opcional, pero si viene debe ser válido.
+- Cada intento rechazado queda en la **bitácora** («Intento rechazado»): qué campos fallaron y por qué, con el valor tapado (`a•••@gmial.com`, `57•••••••756`); en la carga masiva, solo el número de fila y el campo.
+- Las listas viven en `src/lib/correo-valido.ts`. Si las cambias, corre `npm run generar-sql-correo` y vuelve a ejecutar `supabase/schema.sql`; `npm test` avisa si quedaron distintas.
+
+**Carga manual** (`/admin/activaciones/nueva`): llena los datos o busca un referido pendiente para llenarlos. Si el correo o el celular no son válidos, el error aparece junto al campo y no se puede guardar. Antes de guardar presiona **Ver vista previa**: dice qué pasará, por ejemplo *"El referido Ana P. quedará en verificación con bono $80.000 para el referente Juan P."*. Si esa persona ya tiene un registro, te avisa y no crea otro.
 
 **Carga masiva** (`/admin/activaciones/cargar`)
 
 1. Descarga la **plantilla de Excel** (columnas, un ejemplo y las instrucciones). La misma plantilla sirve para los dos tipos de lote; los títulos pueden ir en mayúsculas, con o sin tildes. Si falta una columna obligatoria, el sistema te dice cuál y qué títulos encontró.
 2. Elige el **tipo de lote** (*Clientes previos* o *Activaciones nuevas*) y sube un `.xlsx`, un `.csv` o un `.zip` con varios (máximo 20). El archivo va **directo a un almacenamiento privado** (no pasa por Vercel).
 3. **Vista previa**: resumen (válidas, con error, duplicadas, bonos que se generarán, ya clientes, revisión manual, sin referido) y cada fila con la **fecha en palabras** ("5 de noviembre de 2026"), el referido y el referente. Las filas con error dicen el motivo y se pueden **descargar en Excel**.
-4. **Confirmar**: se guardan solo las filas válidas, por partes (con progreso). Estado final: **completo**, **parcial** (algunas fallaron al guardar) o **fallido**. Si se cierra la página, se puede continuar sin duplicar.
-5. Si el lote genera **más de 20 bonos o más de $1.000.000**, debe aprobarlo **otro super_admin** antes de confirmarlo.
-6. **Revertir**: un lote completo se puede revertir (con justificación) si ningún bono que generó se ha pagado.
+4. **Todo o nada**: si **una sola fila** tiene un error (correo o celular inválido, plan que no existe, fecha…), el lote queda **«Con errores»**: se muestran todas las filas con error y su motivo, se descarga el reporte, y el lote **no se puede confirmar** (tampoco lo deja la base de datos). Se corrige el archivo y se sube de nuevo. Las filas *duplicadas* (la misma persona ya cargada con la misma fecha y plan) no son error: simplemente no se repiten.
+5. **Confirmar**: se guardan las filas, por partes (con progreso). Estado final: **completo**, **parcial** (algunas fallaron al guardar porque algo cambió entre la vista previa y el guardado, por ejemplo otro super_admin cargó a la misma persona) o **fallido**. Si se cierra la página, se puede continuar sin duplicar.
+6. Si el lote genera **más de 20 bonos o más de $1.000.000**, debe aprobarlo **otro super_admin** antes de confirmarlo.
+7. **Revertir**: un lote completo se puede revertir (con justificación) si ningún bono que generó se ha pagado.
 
 - **Sin duplicados**: volver a subir el mismo archivo o la misma persona (correo/celular + fecha + plan) no crea otro registro; se marca *duplicada*. Si el archivo es idéntico a uno anterior, te avisa.
 - **Fechas**: `DD/MM/AAAA`, `AAAA-MM-DD` o una fecha de Excel. La hora es opcional (`14:30` o `2:30 pm`).
@@ -428,6 +443,7 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - Conexión a Supabase con la clave publicable y con la secreta
 - Tablas, columnas, funciones, reglas de seguridad y bucket privado de soportes
 - **Reglas del celular**: los casos de prueba en la app y **los mismos en la base de datos** (deben dar igual), que los patrones por país de `schema.sql` estén al día, la lista de bloqueados, celulares sin convertir y cuántos celulares sospechosos hay
+- **Reglas del correo (activaciones)**: los casos de prueba en la app y en la base de datos (deben dar igual), que las listas de `schema.sql` estén al día y cuántos dominios temporales hay en la lista
 - Que `NEXT_PUBLIC_SITE_URL` sea `https://referidos.atomsolutionsdata.com` en producción (en Vercel lo revisa solo)
 - Que haya un super_admin, los 3 planes con su bono y las reglas del programa (avisa si no hay dominios excluidos o si la confirmación por correo está activa sin SMTP)
 - Acceso a la Google Sheet: pestaña, columnas (incluida la de estado), cuántos afiliados están activos, la columna opcional de fecha y qué planes de la hoja no coinciden

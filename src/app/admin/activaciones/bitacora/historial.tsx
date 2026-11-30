@@ -29,6 +29,33 @@ function valor(campo: string, v: unknown, planes: PlanBasico[]): string {
   return String(v);
 }
 
+const MOTIVOS: Record<string, string> = {
+  vacio: "vacío", espacios: "con espacios", formato: "formato no válido", prueba: "de prueba",
+  mal_escrito: "mal escrito", temporal: "correo temporal", inexistente: "dominio inexistente",
+  invalido: "no válido", otro_pais: "de otro país", fijo: "número fijo", falso: "número inventado", bloqueado: "bloqueado",
+};
+
+/**
+ * Intento rechazado: qué campos fallaron y por qué (los valores llegan
+ * tapados, ej. a•••@gmial.com; en la carga masiva no se guardan).
+ */
+export function detalleRechazo(e: Pick<EntradaBitacora, "accion" | "despues">): string[] {
+  if (e.accion !== "intento_rechazado" || !e.despues) return [];
+  const d = e.despues as {
+    origen?: string;
+    campos?: Record<string, { motivo?: string; valor?: string }>;
+    filas_con_error?: number;
+    por_campo?: Record<string, number>;
+  };
+  if (d.origen === "carga_masiva") {
+    const campos = Object.entries(d.por_campo ?? {}).map(([c, n]) => `${c}: ${n}`).join(" · ");
+    return [`Carga masiva: ${d.filas_con_error ?? 0} fila(s) con error${campos ? ` (${campos})` : ""}. El lote no se puede confirmar.`];
+  }
+  return Object.entries(d.campos ?? {}).map(
+    ([c, x]) => `${c[0].toUpperCase()}${c.slice(1)}: ${MOTIVOS[x.motivo ?? ""] ?? x.motivo ?? "no válido"}${x.valor ? ` (${x.valor})` : ""}`,
+  );
+}
+
 /** Lista de cambios "campo: antes → después" (solo lo que cambió). */
 export function cambiosBitacora(e: Pick<EntradaBitacora, "antes" | "despues">, planes: PlanBasico[]) {
   const antes = e.antes ?? {};
@@ -44,7 +71,7 @@ export function HistorialBitacora({ entradas, planes, conEnlaces = false }: { en
   return (
     <ol className="grid gap-2 text-sm">
       {entradas.map((e) => {
-        const cambios = cambiosBitacora(e, planes);
+        const cambios = [...cambiosBitacora(e, planes), ...detalleRechazo(e)];
         const resumen = e.despues && typeof e.despues === "object" && "resumen" in e.despues ? (e.despues.resumen as Record<string, number>) : null;
         return (
           <li key={e.id} className="grid gap-1 rounded-2xl border bg-dark-gunmetal/40 p-3">

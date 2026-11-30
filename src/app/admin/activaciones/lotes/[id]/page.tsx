@@ -38,18 +38,20 @@ export default function PaginaLote({ params, searchParams }: PageProps<"/admin/a
       <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-muted" aria-busy="true" />}>
         {Promise.all([params, searchParams]).then(([{ id }, sp]) => {
           const v = Array.isArray(sp.ver) ? sp.ver[0] : sp.ver;
-          return <Contenido id={id} vista={v && v in VISTAS ? (v as Vista) : "todas"} repetido={sp.repetido === "1"} />;
+          return <Contenido id={id} vista={v && v in VISTAS ? (v as Vista) : null} repetido={sp.repetido === "1"} />;
         })}
       </Suspense>
     </EncabezadoAdmin>
   );
 }
 
-async function Contenido({ id, vista, repetido }: { id: string; vista: Vista; repetido: boolean }) {
+async function Contenido({ id, vista: vistaPedida, repetido }: { id: string; vista: Vista | null; repetido: boolean }) {
   const { supabase, datos, usuario } = await exigirSuperAdmin();
   if (!z.uuid().safeParse(id).success) return <NoEncontrado />;
   const [lote, planes] = await Promise.all([traerLote(datos, id), traerPlanes(supabase)]);
   if (!lote) return <NoEncontrado />;
+  // Un lote con errores abre mostrando las filas con error
+  const vista: Vista = vistaPedida ?? (lote.estado === "con_errores" ? "errores" : "todas");
   const [filas, correos] = await Promise.all([
     traerFilasLote(datos, id, VISTAS[vista].estados ? [...VISTAS[vista].estados!] : undefined),
     correosUsuarios(datos, [lote.creado_por, lote.aprobado_por]),
@@ -94,6 +96,24 @@ async function Contenido({ id, vista, repetido }: { id: string; vista: Vista; re
           <p className="font-bold">El archivo no se pudo usar:</p>
           <p>{lote.error}</p>
           <Link href="/admin/activaciones/cargar" className="font-bold underline">Corregirlo y volver a subirlo</Link>
+        </Aviso>
+      )}
+
+      {lote.estado === "con_errores" && (
+        <Aviso tono="alerta">
+          <p className="font-bold">
+            {r.errores === 1 ? "Una fila tiene" : `${r.errores ?? 0} filas tienen`} error: este lote NO se puede confirmar.
+          </p>
+          <p>
+            La carga es de todo o nada: no se guardó ninguna fila. Abajo ves cada fila con error y su motivo. Descarga el
+            reporte, corrige el archivo y súbelo de nuevo.
+          </p>
+          <span className="flex flex-wrap gap-x-4 gap-y-1">
+            <a href={`/admin/activaciones/lotes/${lote.id}/errores`} className="font-bold underline" download>
+              Descargar el reporte de errores (Excel)
+            </a>
+            <Link href="/admin/activaciones/cargar" className="font-bold underline">Subir el archivo corregido</Link>
+          </span>
         </Aviso>
       )}
 
@@ -142,6 +162,7 @@ async function Contenido({ id, vista, repetido }: { id: string; vista: Vista; re
             esQuienSubio={lote.creado_por === usuario.id}
             requiereAprobacion={lote.requiere_aprobacion}
             validas={(r.validas ?? 0) - (r.guardadas ?? 0) - (r.fallidas ?? 0)}
+            conError={r.errores ?? 0}
             pendientesVista={pendientesVista}
           />
         </CardContent>

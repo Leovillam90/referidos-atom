@@ -96,18 +96,20 @@ test("anon no tiene ningún permiso sobre tablas ni vistas de public", async () 
   await b.cerrar();
 });
 
-test("authenticated solo puede escribir directo en telefonos_bloqueados (y RLS lo limita al super_admin)", async () => {
+test("authenticated solo puede escribir directo en telefonos_bloqueados y dominios_correo_temporales (y RLS lo limita al super_admin)", async () => {
   const b = await crearBasePrueba();
   const escrituras = await b.sql<{ tabla: string }>(`
     select distinct table_name as tabla
     from information_schema.role_table_grants
     where table_schema = 'public' and grantee = 'authenticated'
-      and privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')`);
-  assert.deepEqual(escrituras.map((x) => x.tabla), ["telefonos_bloqueados"]);
+      and privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+    order by 1`);
+  assert.deepEqual(escrituras.map((x) => x.tabla), ["dominios_correo_temporales", "telefonos_bloqueados"]);
   const columnas = await b.sql<{ tabla: string }>(`
     select distinct table_name as tabla from information_schema.column_privileges
-    where table_schema = 'public' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')`);
-  assert.deepEqual(columnas.map((x) => x.tabla), ["telefonos_bloqueados"]);
+    where table_schema = 'public' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')
+    order by 1`);
+  assert.deepEqual(columnas.map((x) => x.tabla), ["dominios_correo_temporales", "telefonos_bloqueados"]);
   await b.cerrar();
 });
 

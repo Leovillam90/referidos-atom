@@ -48,8 +48,10 @@ async function Contenido() {
               duplicadas, bonos, ya clientes, revisión manual, sin referido) y el detalle por fila.
             </span>
             <span className="block">
-              3. <strong>Confirmar:</strong> se guardan las filas válidas. Si el lote genera más de 20 bonos o más de
-              $1.000.000, primero lo debe aprobar <strong>otro</strong> super_admin.
+              3. <strong>Confirmar:</strong> se guardan las filas. Es de <strong>todo o nada</strong>: si una sola fila
+              tiene un error (correo o celular inválido, plan que no existe, fecha…), no se puede confirmar; descarga el
+              reporte, corrige el archivo y súbelo de nuevo. Si el lote genera más de 20 bonos o más de $1.000.000, primero
+              lo debe aprobar <strong>otro</strong> super_admin.
             </span>
           </CardDescription>
         </CardHeader>
@@ -60,6 +62,8 @@ async function Contenido() {
           <p className="text-xs text-muted-foreground">
             Límites: 10 MB por archivo, 5.000 filas por carga, .zip con máximo 20 archivos (sin carpetas) y 50 MB
             descomprimido. No se aceptan archivos con macros (.xlsm). Fechas: DD/MM/AAAA, AAAA-MM-DD o fecha de Excel.
+            Correo: real (no de prueba, temporal ni mal escrito, y de un dominio que exista). Celular con indicativo:
+            obligatorio en activaciones nuevas; en clientes previos es opcional, pero si viene debe ser un celular válido.
           </p>
         </CardContent>
       </Card>

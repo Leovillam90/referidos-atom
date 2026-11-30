@@ -12,6 +12,7 @@
     "reporte-identidades": "tsx --conditions=react-server scripts/reporte-identidades.ts",
     "reporte-telefonos": "tsx scripts/reporte-telefonos.ts",
     "generar-sql-telefono": "tsx scripts/generar-sql-telefono.ts",
+    "generar-sql-correo": "tsx scripts/generar-sql-correo.ts",
     "imagen-compartir": "tsx scripts/imagen-compartir.ts",
     "test:e2e": "playwright test",
     "test:e2e:informe": "playwright show-report"

@@ -3,15 +3,16 @@
  *   • Columnas flexibles: no importan mayúsculas, tildes, espacios, "_" ni
  *     lo que esté entre paréntesis ("Fecha (DD/MM/AAAA)" = "fecha").
  *   • Si falta una columna obligatoria, dice cuál y qué títulos encontró.
- *   • Normaliza cada valor con las MISMAS funciones del sistema (correo,
- *     celular en E.164 sin "+", cuenta Dropi, plan de la tabla planes).
+ *   • Normaliza y valida cada valor con las MISMAS funciones del sistema:
+ *     correo estricto (correo-valido.ts), celular con las reglas de
+ *     libphonenumber en E.164 sin "+" (telefono.ts), cuenta Dropi y plan.
  *   • Marca las personas repetidas dentro del mismo archivo.
  * Las reglas del bono las aplica después la base de datos.
  * Sin "server-only" ni atajos "@/...": lo usan el servidor y las pruebas.
  */
-import { z } from "zod";
+import { dominioDe, mensajeCorreo, validarCorreo, type EstadoCorreoDominio } from "../correo-valido";
 import { identificadoresPersona, normalizarDropi } from "../identidad";
-import { normalizarTelefono } from "../telefono";
+import { validarCelularLibre } from "../telefono";
 import type { Tabla, ValorCelda } from "./archivo";
 import { fechaEnPalabras, hoyColombia, leerFecha, leerHora } from "./fechas";
 
@@ -45,10 +46,12 @@ export const COLUMNAS: {
   { campo: "correo", titulo: "Correo de la cuenta Dropi",
     alias: ["correo (buyer_email)", "correo", "buyer email", "email", "e mail", "correo electronico", "correo de la cuenta",
       "correo cuenta dropi", "correo de cuenta dropi", "correo atom", "correo dropi", "mail"],
-    obligatoria: () => true, ayuda: "Obligatorio. El mismo con el que el cliente entra a Dropi y se activó en ATOM",
+    obligatoria: () => true,
+    ayuda: "Obligatorio. El mismo con el que el cliente entra a Dropi y se activó en ATOM (real: no de prueba ni temporal)",
     ejemplo: "ana.perez@gmail.com", enPlantilla: true },
   { campo: "celular", titulo: "Celular", alias: ["celular", "telefono", "movil", "whatsapp", "numero", "celular e164"],
-    obligatoria: () => false, ayuda: "Muy recomendado (ayuda a encontrar al referido). Con indicativo, ej. 573104827756",
+    obligatoria: (tipo) => tipo === "activacion_nueva",
+    ayuda: "Celular con indicativo, ej. 573104827756. Obligatorio en activaciones nuevas; en clientes previos es opcional, pero si viene debe ser válido",
     ejemplo: "573104827756", enPlantilla: true },
   { campo: "plan", titulo: "Plan", alias: ["plan", "plan atom", "nombre plan"],
     obligatoria: () => true, ayuda: "Obligatorio. Un plan de la tabla planes", ejemplo: "Plan Experto", enPlantilla: true },
@@ -145,7 +148,11 @@ export type FilaLeida = {
 
 export type ResultadoFilas = { ok: true; filas: FilaLeida[] } | { ok: false; error: string };
 
-const correoValido = z.email();
+/**
+ * Listas que vienen de la base de datos: dominios de correos temporales
+ * (/admin/reglas) y números de celular bloqueados.
+ */
+export type ListasValidacion = { temporales?: readonly string[]; bloqueados?: ReadonlySet<string> };
 
 function comoTexto(v: ValorCelda | undefined): string {
   if (v === null || v === undefined) return "";
@@ -202,6 +209,7 @@ function validarFila(
   tipo: TipoLote,
   planes: PlanCarga[],
   hoy: string,
+  listas: ListasValidacion,
 ): { original: FilaLeida["original"]; datos: DatosFila | null; errores: string[] } {
   const valor = (c: Campo) => {
     const i = columnas.get(c);
@@ -217,15 +225,19 @@ function validarFila(
   const nombre = comoTexto(valor("nombre")).replace(/\s+/g, " ");
   if (nombre.length < 2 || nombre.length > 120) errores.push("Nombre: escribe entre 2 y 120 caracteres");
 
-  const correo = comoTexto(valor("correo")).toLowerCase().replace(/^mailto:/, "");
-  if (!correo) errores.push("Correo: es obligatorio");
-  else if (!correoValido.safeParse(correo).success || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) {
-    errores.push(`Correo: «${correo.slice(0, 60)}» no es válido`);
-  }
+  const rc = validarCorreo(comoTexto(valor("correo")), listas.temporales);
+  const correo = rc.correo;
+  if (!rc.ok) errores.push(`Correo: ${rc.mensaje}`);
 
+  // Celular: obligatorio en activaciones nuevas; en clientes previos es
+  // opcional, pero si viene debe cumplir las mismas reglas.
   const celularTexto = comoTexto(valor("celular"));
-  const celular = celularTexto ? normalizarTelefono(celularTexto) : null;
-  if (celularTexto && !celular) errores.push(`Celular: «${celularTexto.slice(0, 30)}» no es válido (con indicativo, ej. 573104827756)`);
+  let celular: string | null = null;
+  if (celularTexto) {
+    const r = validarCelularLibre(celularTexto, listas.bloqueados);
+    if (r.ok) celular = r.telefono;
+    else errores.push(`Celular: ${r.mensaje}`);
+  } else if (tipo === "activacion_nueva") errores.push("Celular: es obligatorio en una activación nueva");
 
   const dropiTexto = comoTexto(valor("cuenta_dropi"));
   const dropi = dropiTexto ? normalizarDropi(dropiTexto) : null;
@@ -282,7 +294,13 @@ function validarFila(
  * Convierte las tablas del archivo en filas validadas. Si el archivo en
  * conjunto no sirve (faltan columnas, demasiadas filas…), devuelve el error.
  */
-export function interpretarTablas(tablas: Tabla[], tipo: TipoLote, planes: PlanCarga[], hoy = hoyColombia()): ResultadoFilas {
+export function interpretarTablas(
+  tablas: Tabla[],
+  tipo: TipoLote,
+  planes: PlanCarga[],
+  hoy = hoyColombia(),
+  listas: ListasValidacion = {},
+): ResultadoFilas {
   const filas: FilaLeida[] = [];
   let orden = 0;
   for (const tabla of tablas) {
@@ -294,7 +312,7 @@ export function interpretarTablas(tablas: Tabla[], tipo: TipoLote, planes: PlanC
       if (orden > MAX_FILAS) {
         return { ok: false, error: `La carga tiene más de ${MAX_FILAS.toLocaleString("es-CO")} filas: divídela en varios archivos.` };
       }
-      const r = validarFila(f.valores, titulos.columnas, tipo, planes, hoy);
+      const r = validarFila(f.valores, titulos.columnas, tipo, planes, hoy, listas);
       filas.push({
         orden,
         archivo: tabla.archivo,
@@ -311,6 +329,26 @@ export function interpretarTablas(tablas: Tabla[], tipo: TipoLote, planes: PlanC
   return { ok: true, filas };
 }
 
+/** Dominios de correo de las filas válidas (para revisar en el DNS que existan). */
+export function dominiosPorRevisar(filas: FilaLeida[]): string[] {
+  return [...new Set(filas.flatMap((f) => (f.datos ? [dominioDe(f.datos.buyer_email)] : [])))];
+}
+
+/**
+ * Las filas cuyo dominio de correo NO existe (según el DNS) pasan a
+ * error. "desconocido" (el DNS no respondió) no se rechaza.
+ */
+export function marcarDominiosInexistentes(filas: FilaLeida[], estados: ReadonlyMap<string, EstadoCorreoDominio>) {
+  for (const f of filas) {
+    if (!f.datos) continue;
+    if (estados.get(dominioDe(f.datos.buyer_email)) !== "no_existe") continue;
+    const correo = f.datos.buyer_email;
+    f.datos = null;
+    f.estado = "error";
+    f.errores = [`Correo: ${mensajeCorreo(correo, { motivo: "inexistente" })}`];
+  }
+}
+
 const PREFIJOS: [string, Campo][] = [
   ["Nombre", "nombre"], ["Correo", "correo"], ["Celular", "celular"], ["Cuenta Dropi", "cuenta_dropi"],
   ["Plan", "plan"], ["Fecha", "fecha"], ["Hora", "hora"], ["Estado", "estado"], ["Notas", "notas"],
@@ -325,9 +363,10 @@ export function validarRegistro(
   tipo: TipoLote,
   planes: PlanCarga[],
   hoy = hoyColombia(),
+  listas: ListasValidacion = {},
 ): { datos: DatosFila; errores: null } | { datos: null; errores: Partial<Record<Campo, string>> } {
   const columnas = new Map<Campo, number>(COLUMNAS.map((c, i) => [c.campo, i]));
-  const r = validarFila(COLUMNAS.map((c) => entrada[c.campo] ?? null), columnas, tipo, planes, hoy);
+  const r = validarFila(COLUMNAS.map((c) => entrada[c.campo] ?? null), columnas, tipo, planes, hoy, listas);
   if (r.datos) return { datos: r.datos, errores: null };
   const errores: Partial<Record<Campo, string>> = {};
   for (const e of r.errores) {

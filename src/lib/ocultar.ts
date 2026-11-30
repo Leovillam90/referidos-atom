@@ -20,6 +20,24 @@ export function ocultarDatos(texto: string): string {
     .replace(/-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/g, "[llave oculta]");
 }
 
+/**
+ * Un valor RECHAZADO (correo o celular) para la bitácora, sin guardarlo
+ * completo: deja ver el tipo de error (el dominio mal escrito, los
+ * últimos dígitos) pero no el dato.
+ *   "ana.perez@gmial.com" → "a•••@gmial.com"
+ *   "573104827756"        → "57•••••••756"
+ *   "abc"                 → "•••"
+ */
+export function ocultarValorRechazado(valor: string | null | undefined): string {
+  const t = String(valor ?? "").trim().slice(0, 200);
+  if (!t) return "";
+  const arroba = t.lastIndexOf("@");
+  if (arroba > 0) return `${t[0]}•••@${t.slice(arroba + 1).slice(0, 60)}`;
+  const d = t.replace(/\D/g, "");
+  if (d.length >= 8) return `${d.slice(0, 2)}${"•".repeat(Math.max(3, d.length - 5))}${d.slice(-3)}`;
+  return "•••";
+}
+
 export function textoError(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === "object" && e && "message" in e) return String((e as { message: unknown }).message);

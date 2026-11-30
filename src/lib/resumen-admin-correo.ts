@@ -287,6 +287,7 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
     completo: "completo", parcial: "parcial", fallido: "fallido", procesando: "procesando (a medias)",
     validado: "validado, sin confirmar", aprobado: "aprobado, sin confirmar", pendiente_aprobacion: "pendiente de segunda aprobación",
     rechazado: "rechazado", descartado: "descartado", revertido: "revertido", validando: "validando",
+    con_errores: "con errores (no se puede confirmar)",
   };
   const lineasActivaciones = [
     `<li><strong>${plural(act.cargadosAyer, "registro cargado", "registros cargados")}</strong> ayer.</li>`,
