@@ -8,7 +8,7 @@
  * Sin "server-only": lo usan el servidor y las pruebas.
  */
 import ExcelJS from "exceljs";
-import { COLUMNAS, type PlanCarga } from "./filas";
+import { COLUMNAS_PLANTILLA, type Campo, type PlanCarga } from "./filas";
 
 const PARECE_FORMULA = /^[\s ]*[=+\-@＝＋－＠]|^[\t\r\n]/;
 
@@ -42,6 +42,8 @@ async function aBytes(libro: ExcelJS.Workbook) {
   return new Uint8Array(await libro.xlsx.writeBuffer());
 }
 
+const ANCHOS: Partial<Record<Campo, number>> = { nombre: 26, correo: 30, celular: 18, plan: 16, fecha: 20, hora: 10, estado: 14 };
+
 /** Plantilla de carga: columnas, una fila de ejemplo y una hoja de ayuda. */
 export async function plantillaExcel(planes: PlanCarga[]) {
   const libro = new ExcelJS.Workbook();
@@ -49,22 +51,24 @@ export async function plantillaExcel(planes: PlanCarga[]) {
   const datos = hoja(
     libro,
     "Activaciones",
-    COLUMNAS.map((c) => c.titulo),
-    [COLUMNAS.map((c) => (c.campo === "plan" ? (planes[1]?.nombre ?? planes[0]?.nombre ?? c.ejemplo) : c.ejemplo))],
-    [26, 30, 18, 18, 16, 20, 10, 14, 30],
+    COLUMNAS_PLANTILLA.map((c) => c.titulo),
+    [COLUMNAS_PLANTILLA.map((c) => (c.campo === "plan" ? (planes[1]?.nombre ?? planes[0]?.nombre ?? c.ejemplo) : c.ejemplo))],
+    COLUMNAS_PLANTILLA.map((c) => ANCHOS[c.campo] ?? 30),
   );
-  // Fecha y hora como texto, para que se escriban tal cual (DD/MM/AAAA y HH:MM)
-  datos.getColumn(6).numFmt = "@";
-  datos.getColumn(7).numFmt = "@";
-  datos.getColumn(3).numFmt = "@";
+  // Celular, fecha y hora como texto, para que se escriban tal cual (573…, DD/MM/AAAA y HH:MM)
+  COLUMNAS_PLANTILLA.forEach((c, i) => {
+    if (c.campo === "celular" || c.campo === "fecha" || c.campo === "hora") datos.getColumn(i + 1).numFmt = "@";
+  });
 
   hoja(
     libro,
     "Instrucciones",
     ["Columna", "Qué escribir"],
     [
-      ...COLUMNAS.map((c) => [c.titulo, c.ayuda]),
+      ...COLUMNAS_PLANTILLA.map((c) => [c.titulo, c.ayuda]),
       ["", ""],
+      ["Identificación", "El cliente se identifica por el correo de su cuenta Dropi (obligatorio) y el celular (muy recomendado). Con ellos se busca al referido, también contra los datos que tenía antes."],
+      ["Títulos anteriores", "Se aceptan los archivos hechos con la plantilla anterior: «Correo (buyer_email)» se lee como el correo de la cuenta Dropi y la columna «Cuenta Dropi», si viene, se usa como dato adicional (ya no hace falta)."],
       ["Planes válidos", planes.map((p) => p.nombre).join(", ")],
       ["Fechas", "DD/MM/AAAA (ej. 05/11/2026), AAAA-MM-DD o una fecha de Excel. Hora Colombia."],
       ["Tipo de lote", "Se elige al subir: «Clientes previos» o «Activaciones nuevas». Esta misma plantilla sirve para los dos."],

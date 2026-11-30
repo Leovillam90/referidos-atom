@@ -92,12 +92,11 @@ test.describe("flujos con base de pruebas", () => {
     expect(data?.version_terminos).toBe("e2e-1");
   });
 
-  async function llenarReferido(page: Page, d: { correo: string; telefono: string; dropi: string }) {
+  async function llenarReferido(page: Page, d: { correo: string; telefono: string }) {
     await page.goto(`/r/${codigo}`);
     await page.getByLabel("Nombre completo").fill("Cliente E2E");
-    await page.getByLabel("Correo").fill(d.correo);
+    await page.getByLabel("Correo de tu cuenta Dropi").fill(d.correo);
     await page.locator("input[name=telefono]").fill(d.telefono);
-    await page.getByLabel("Cuenta Dropi").fill(d.dropi);
     await page.locator("input[name=tipo]").first().check();
     await page.locator("input[name=plan_solicitado]").first().check();
     await page.locator("input[name=autoriza_datos]").check();
@@ -105,17 +104,18 @@ test.describe("flujos con base de pruebas", () => {
   }
 
   test("referido con link válido → página de gracias", async ({ page }) => {
-    await llenarReferido(page, { correo: `cliente-${sufijo}@prueba-e2e.co`, telefono: `3009${String(Date.now()).slice(-6)}`, dropi: `cli-${sufijo}` });
+    await llenarReferido(page, { correo: `cliente-${sufijo}@prueba-e2e.co`, telefono: `3009${String(Date.now()).slice(-6)}` });
     await expect(page).toHaveURL(/\/gracias/);
-    const { data } = await admin.from("referidos").select("id, estado_bono").eq("correo", `cliente-${sufijo}@prueba-e2e.co`).single();
+    const { data } = await admin.from("referidos").select("id, estado_bono, cuenta_dropi").eq("correo", `cliente-${sufijo}@prueba-e2e.co`).single();
     referidoId = data!.id;
     expect(data?.estado_bono).toBe("estimado");
+    // El correo de la cuenta Dropi es también su cuenta Dropi
+    expect(data?.cuenta_dropi).toBe(`cliente-${sufijo}@prueba-e2e.co`);
   });
 
   for (const caso of [
-    { nombre: "mismo correo", datos: () => ({ correo: correoRef, telefono: `3011${String(Date.now()).slice(-6)}`, dropi: "x-1" }) },
-    { nombre: "correo en el campo Dropi", datos: () => ({ correo: `a-${sufijo}@prueba-e2e.co`, telefono: `3012${String(Date.now()).slice(-6)}`, dropi: correoRef }) },
-    { nombre: "mismo celular", datos: () => ({ correo: `b-${sufijo}@prueba-e2e.co`, telefono: celRef, dropi: "x-3" }) },
+    { nombre: "mismo correo", datos: () => ({ correo: correoRef, telefono: `3011${String(Date.now()).slice(-6)}` }) },
+    { nombre: "mismo celular", datos: () => ({ correo: `b-${sufijo}@prueba-e2e.co`, telefono: celRef }) },
   ]) {
     test(`auto-referido bloqueado: ${caso.nombre}`, async ({ page }) => {
       await llenarReferido(page, caso.datos());
@@ -124,7 +124,7 @@ test.describe("flujos con base de pruebas", () => {
   }
 
   test("duplicado bloqueado", async ({ page }) => {
-    await llenarReferido(page, { correo: `cliente-${sufijo}@prueba-e2e.co`, telefono: `3013${String(Date.now()).slice(-6)}`, dropi: "x-4" });
+    await llenarReferido(page, { correo: `cliente-${sufijo}@prueba-e2e.co`, telefono: `3013${String(Date.now()).slice(-6)}` });
     await expect(page.getByText(/Ya estás registrado en el programa/)).toBeVisible();
   });
 

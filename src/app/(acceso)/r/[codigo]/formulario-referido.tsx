@@ -39,16 +39,18 @@ export function FormularioReferido({
       <input type="hidden" name="codigo" value={codigo} />
 
       <Campo name="nombre" etiqueta="Nombre completo" autoComplete="name" defaultValue={v.nombre} error={e.nombre} required />
-      <Campo name="correo" etiqueta="Correo" type="email" autoComplete="email" inputMode="email" defaultValue={v.correo} error={e.correo} required />
-      <CampoCelular defaultValue={v.telefono} defaultPais={v.telefono_pais} error={e.telefono} reinicio={estado} />
       <Campo
-        name="cuenta_dropi"
-        etiqueta="Cuenta Dropi"
-        ayuda="El usuario o correo con el que entras a Dropi."
-        defaultValue={v.cuenta_dropi}
-        error={e.cuenta_dropi}
+        name="correo"
+        etiqueta="Correo de tu cuenta Dropi"
+        ayuda="El mismo con el que entras a Dropi y con el que te activarás en ATOM."
+        type="email"
+        autoComplete="email"
+        inputMode="email"
+        defaultValue={v.correo}
+        error={e.correo}
         required
       />
+      <CampoCelular defaultValue={v.telefono} defaultPais={v.telefono_pais} error={e.telefono} reinicio={estado} />
 
       <fieldset className="grid gap-2" aria-describedby={e.tipo ? "tipo-error" : undefined}>
         <legend className="mb-1.5 text-sm font-bold">¿Qué eres?</legend>

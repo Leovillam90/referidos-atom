@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { strToU8, zipSync } from "fflate";
 import { ErrorArchivo, leerArchivoCarga, leerCsv } from "../src/lib/activaciones/archivo";
-import { interpretarTablas, type PlanCarga } from "../src/lib/activaciones/filas";
+import { COLUMNAS_PLANTILLA, interpretarTablas, validarRegistro, type PlanCarga } from "../src/lib/activaciones/filas";
 import { fechaEnPalabras, leerFecha, leerHora } from "../src/lib/activaciones/fechas";
 import { libroExcel, plantillaExcel, textoSeguro } from "../src/lib/activaciones/excel";
 
@@ -110,7 +110,7 @@ test("falta una columna obligatoria: dice cuál y qué títulos encontró", asyn
   const r = await leer("carga.xlsx", bytes);
   assert.equal(r.ok, false);
   if (!r.ok) {
-    assert.match(r.error, /«Correo \(buyer_email\)»/);
+    assert.match(r.error, /«Correo de la cuenta Dropi»/);
     assert.match(r.error, /«Plan»/);
     assert.match(r.error, /Títulos encontrados: «Nombre», «Celular», «Fecha»/);
   }
@@ -219,4 +219,60 @@ test("la plantilla trae las columnas, un ejemplo y se puede volver a cargar", as
   assert.ok(r.ok, !r.ok ? r.error : "");
   assert.equal(r.filas.length, 1);
   assert.equal(r.filas[0].estado, "valida", r.filas[0].errores.join());
+});
+
+test("plantilla: identifica por correo de la cuenta Dropi y celular, sin columna «Cuenta Dropi»", async () => {
+  const titulos = COLUMNAS_PLANTILLA.map((c) => c.titulo);
+  assert.deepEqual(titulos.slice(0, 3), ["Nombre del cliente", "Correo de la cuenta Dropi", "Celular"]);
+  assert.ok(!titulos.includes("Cuenta Dropi"));
+  const libro = new ExcelJS.Workbook();
+  await libro.xlsx.load((await plantillaExcel(PLANES)) as unknown as ArrayBuffer);
+  const datos = libro.getWorksheet("Activaciones")!;
+  assert.deepEqual((datos.getRow(1).values as unknown[]).slice(1), titulos);
+  const ayuda = libro.getWorksheet("Instrucciones")!;
+  const textos: string[] = [];
+  ayuda.eachRow((r) => textos.push((r.values as unknown[]).slice(1).join(" | ")));
+  assert.ok(textos.some((t) => t.startsWith("Correo de la cuenta Dropi | Obligatorio")));
+  assert.ok(textos.some((t) => t.startsWith("Celular | Muy recomendado")));
+  assert.ok(textos.some((t) => t.startsWith("Títulos anteriores")));
+  assert.ok(!textos.some((t) => t.startsWith("Cuenta Dropi |")));
+});
+
+test("títulos anteriores: «Correo (buyer_email)» y «Cuenta Dropi» siguen funcionando", async () => {
+  const r = await leer("vieja.xlsx", await xlsx([TITULOS, ["Ana Pérez", "ana@correo-prueba.co", "573104827756", "tienda-ana", "Experto", "05/11/2026", ""]]));
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.equal(r.filas[0].estado, "valida", r.filas[0].errores.join());
+  assert.equal(r.filas[0].datos?.buyer_email, "ana@correo-prueba.co");
+  assert.equal(r.filas[0].datos?.cuenta_dropi, "tienda-ana");
+
+  // Título nuevo
+  const nueva = await leer("nueva.xlsx", await xlsx([
+    ["Nombre del cliente", "Correo de la cuenta Dropi", "Celular", "Plan", "Fecha de activación"],
+    ["Ana Pérez", "ana@correo-prueba.co", "573104827756", "Experto", "05/11/2026"],
+  ]));
+  assert.ok(nueva.ok, !nueva.ok ? nueva.error : "");
+  assert.equal(nueva.filas[0].datos?.buyer_email, "ana@correo-prueba.co");
+  assert.equal(nueva.filas[0].datos?.cuenta_dropi, null);
+
+  // Solo «Cuenta Dropi» (sin columna de correo): se usa como el correo
+  const solo = await leer("solo.xlsx", await xlsx([
+    ["Nombre", "Cuenta Dropi", "Plan", "Fecha"],
+    ["Ana Pérez", "Ana@Correo-Prueba.co", "Experto", "05/11/2026"],
+  ]));
+  assert.ok(solo.ok, !solo.ok ? solo.error : "");
+  assert.equal(solo.filas[0].datos?.buyer_email, "ana@correo-prueba.co");
+  assert.equal(solo.filas[0].datos?.cuenta_dropi, null);
+});
+
+test("carga manual: sin cuenta Dropi, con correo de la cuenta Dropi y celular", () => {
+  const r = validarRegistro(
+    { nombre: "Ana Pérez", correo: "Ana@Correo-Prueba.co", celular: "3104827756", plan: "experto", fecha: "2026-11-05", estado: "activo" },
+    "activacion_nueva",
+    PLANES,
+    HOY,
+  );
+  assert.ok(r.datos, JSON.stringify(r.errores));
+  assert.equal(r.datos.buyer_email, "ana@correo-prueba.co");
+  assert.equal(r.datos.celular, "573104827756");
+  assert.equal(r.datos.cuenta_dropi, null);
 });
