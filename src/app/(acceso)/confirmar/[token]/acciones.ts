@@ -1,11 +1,13 @@
 "use server";
 
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { avisarAlReferente } from "@/lib/avisos";
+import { permitirIntento } from "@/lib/limites";
 import { leerReglas } from "@/lib/reglas";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { huellaToken, TOKEN_VALIDO } from "@/lib/token";
-import { logError, registrarError } from "@/lib/registro";
+import { ipDelVisitante, logError, registrarError } from "@/lib/registro";
 
 export type EstadoConfirmacion = { ok: boolean; mensaje?: string };
 
@@ -24,6 +26,11 @@ const RESULTADOS: Record<string, EstadoConfirmacion> = {
  * confirmen por la persona.
  */
 export async function confirmarRegistro(_anterior: EstadoConfirmacion, formData: FormData): Promise<EstadoConfirmacion> {
+  const ip = ipDelVisitante(await headers());
+  if (!(await permitirIntento("confirmacion", ip))) {
+    return { ok: false, mensaje: "Hiciste muchos intentos en poco tiempo. Espera una hora y vuelve a intentarlo." };
+  }
+
   const token = String(formData.get("token") ?? "");
   if (!TOKEN_VALIDO.test(token)) return RESULTADOS.no_valido;
 

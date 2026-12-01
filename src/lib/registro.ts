@@ -26,9 +26,13 @@ export async function registrarError(origen: string, e: unknown, opciones: { gua
 
 const esIp = z.union([z.ipv4(), z.ipv6()]);
 
-/** IP del visitante (Vercel la envía en x-forwarded-for). null si no es una IP válida. */
+/** IP del visitante (prioriza x-vercel-forwarded-for y x-real-ip antes de x-forwarded-for). null si no es una IP válida. */
 export function ipDelVisitante(h: Headers): string | null {
-  const candidata = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || "";
+  const candidata =
+    h.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ||
+    h.get("x-real-ip")?.trim() ||
+    h.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "";
   return esIp.safeParse(candidata).success ? candidata : null;
 }
 
