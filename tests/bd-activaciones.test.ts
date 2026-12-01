@@ -126,6 +126,8 @@ test("activación ANTES del registro → ya_cliente, bono 0", async () => {
   assert.equal(r.resultado, "ya_cliente");
   const x = await leerReferido(b, id);
   assert.equal(x.estado_bono, "ya_cliente");
+  assert.equal(x.afiliado_atom, true);
+  assert.equal(x.plan_afiliado_id, "experto");
   assert.equal(Number(x.bono), 0);
 });
 
@@ -219,14 +221,19 @@ test("cliente previo: los referidos que coinciden quedan ya_cliente (fecha opcio
   assert.equal(r.marcados, 1);
   const x = await leerReferido(b, id);
   assert.equal(x.estado_bono, "ya_cliente");
+  assert.equal(x.afiliado_atom, true);
+  assert.equal(x.plan_afiliado_id, "experto");
   assert.equal(Number(x.bono), 0);
 });
 
 test("cliente previo: si alguien lo refiere DESPUÉS, también queda ya_cliente", async () => {
   const correo = `previodespues${n}@correo-prueba.co`;
-  const act = await crearActivacion({ tipo: "cliente_previo", buyer_email: correo, fecha: null });
+  const act = await crearActivacion({ tipo: "cliente_previo", buyer_email: correo, fecha: null, plan_id: "control" });
   const r = await crearReferido(b, ref.id, { correo });
   assert.equal(r.estado_bono, "ya_cliente");
+  const x = await leerReferido(b, r.id);
+  assert.equal(x.afiliado_atom, true);
+  assert.equal(x.plan_afiliado_id, "control");
   const [v] = await b.sql<{ activacion_id: string }>(`select activacion_id from public.activaciones_vinculos where referido_id = $1`, [r.id]);
   assert.equal(v.activacion_id, act.id);
 });

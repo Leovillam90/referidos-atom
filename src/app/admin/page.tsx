@@ -33,6 +33,7 @@ import { SaludSistema } from "./salud-sistema";
 import { ResumenDiario } from "./resumen-diario";
 import { TablaReferidos } from "./tabla-referidos";
 import { EncabezadoAdmin } from "./encabezado";
+import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 
 export const metadata: Metadata = { title: "Administración · Referidos ATOM" };
 
@@ -122,6 +123,7 @@ async function Contenido({
 
   return (
     <>
+      <ActualizadorTiempoReal canal="admin-principal" tablas={["referidos", "activaciones", "pagos", "referentes"]} />
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
         <Resumen titulo="Estimado" valor={formatoPesos(totales.estimado)} />
         <Resumen titulo="En verificación" valor={formatoPesos(totales.en_verificacion)} />

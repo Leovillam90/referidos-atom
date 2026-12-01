@@ -22,6 +22,7 @@ import { traerPlanes } from "@/lib/planes";
 import { nombrePlan } from "@/lib/estados";
 import { EncabezadoAdmin } from "../encabezado";
 import { Aviso, EtiquetaLote, EtiquetaResultado, pildora } from "./componentes";
+import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 
 export const metadata: Metadata = { title: "Activaciones · Administración · Referidos ATOM" };
 
@@ -65,6 +66,7 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
 
   return (
     <>
+      <ActualizadorTiempoReal canal="admin-activaciones" tablas={["activaciones", "referidos"]} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid gap-1">
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Activaciones</h1>

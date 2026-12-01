@@ -22,6 +22,7 @@ import { CopiarLink } from "./copiar-link";
 import { AvisoBienvenida } from "./aviso-bienvenida";
 import { MarcoApp } from "@/components/marco-app";
 import { Mascota } from "@/components/mascota";
+import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 
 export const metadata: Metadata = { title: "Mi panel · Referidos ATOM" };
 
@@ -102,6 +103,7 @@ async function ContenidoPanel() {
 
   return (
     <>
+      <ActualizadorTiempoReal canal="panel-referente" tablas={["referidos", "pagos"]} referenteId={referente.id} />
       {/* Bienvenida: saludo y link a la izquierda, mascota a la derecha "señalándolos" */}
       <section
         aria-labelledby="saludo-panel"

@@ -1499,6 +1499,7 @@ as $$
 declare
   r public.reglas_programa := public.reglas();
   f public.referentes;
+  v_act record;
   -- (la columna "identificadores" todavía no está calculada aquí)
   v_ids text[] := public.identificadores_persona(new.correo, new.telefono, new.cuenta_dropi);
 begin
@@ -1558,9 +1559,27 @@ begin
   new.created_at := now();
 
   -- ¿Ya es cliente? (tiene una activación registrada en el módulo, de
-  -- cualquier tipo) → ya_cliente, bono 0. Ver activaciones más abajo.
-  if exists (select 1 from public.activaciones a where a.estado <> 'anulado' and a.identificadores && v_ids) then
+  -- cualquier tipo) → ya_cliente, bono 0, heredando estado activo y plan.
+  select a.*, p.nombre as nombre_plan
+    into v_act
+    from public.activaciones a
+    join public.planes p on p.id = a.plan_id
+   where a.estado <> 'anulado' and a.identificadores && v_ids
+   order by (a.estado = 'activo') desc, a.fecha_activacion desc nulls last, a.creado_en desc
+   limit 1;
+  if found then
     new.cliente_previo := true;
+    new.en_hoja := true;
+    new.afiliado_atom := (v_act.estado = 'activo');
+    new.cruce_por := case
+      when public.normalizar_correo_identidad(v_act.buyer_email) = any(v_ids) then 'correo'::public.metodo_cruce
+      when v_act.celular is not null and v_act.celular = any(v_ids) then 'telefono'::public.metodo_cruce
+    end;
+    new.plan_hoja := v_act.nombre_plan;
+    new.plan_afiliado_id := v_act.plan_id;
+    new.fecha_activacion_hoja := v_act.fecha_activacion;
+    new.hoja_identificadores := v_act.identificadores;
+    new.cruce_actualizado_en := now();
   end if;
 
   new.requiere_confirmacion := r.confirmacion_referido_por_correo;
@@ -2413,7 +2432,7 @@ begin
              fecha_activacion_origen = case when v_ts is not null then 'modulo' end,
              activo_desde = null,
              cliente_previo = true,
-             bono_fijado_en = null, plan_hoja_activacion = null, plan_afiliado_id = null,
+             bono_fijado_en = null, plan_hoja_activacion = null, plan_afiliado_id = a.plan_id,
              fecha_por_pagar = null, por_pagar_desde = null,
              hoja_identificadores = a.identificadores,
              -- Ya tenía un bono fijado (por la hoja): que lo revise el super_admin
@@ -2523,7 +2542,8 @@ begin
            fecha_activacion_origen = 'modulo',
            activo_desde = case when a.estado = 'activo' then greatest(v_ts, coalesce(a.reactivado_en, v_ts)) end,
            cliente_previo = (v_decision = 'ya_cliente'),
-           bono_fijado_en = null, plan_hoja_activacion = null, plan_afiliado_id = null,
+           bono_fijado_en = null, plan_hoja_activacion = null,
+           plan_afiliado_id = case when v_decision = 'ya_cliente' then a.plan_id end,
            fecha_por_pagar = null, por_pagar_desde = null,
            hoja_identificadores = a.identificadores,
            revision = case v_decision when 'revision_manual' then 'revision_manual'
@@ -3659,7 +3679,7 @@ begin
   end if;
   select a.id into v_act from public.activaciones a
    where a.estado <> 'anulado' and a.identificadores && new.identificadores
-   order by a.creado_en limit 1;
+   order by (a.estado = 'activo') desc, a.fecha_activacion desc nulls last, a.creado_en desc limit 1;
   if v_act is null then
     return null;
   end if;
@@ -4747,6 +4767,24 @@ grant execute on function public.registrar_pago(uuid, uuid[], date, numeric, tex
 grant execute on function public.problema_telefono(text, text) to service_role;
 grant execute on function public.telefonos_sospechosos()      to authenticated, service_role;
 
+-- Publicación de Supabase Realtime (en PGlite de pruebas no existe
+-- supabase_realtime, por eso se verifica antes de agregar las tablas).
+do $$
+declare
+  v_tabla text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach v_tabla in array array['referidos', 'activaciones', 'pagos', 'referentes'] loop
+      begin
+        execute format('alter publication supabase_realtime add table public.%I', v_tabla);
+      exception when duplicate_object then
+        null;
+      end;
+    end loop;
+  end if;
+end;
+$$;
+
 -- =====================================================================
 --  DIAGNÓSTICO (lo usan /admin/estado y "npm run verificar")
 --  Revisa que existan tablas, columnas, RLS, funciones, disparadores, el
@@ -4949,6 +4987,31 @@ update public.referidos x
  where exists (select 1 from unnest(x.hoja_identificadores) as h
                where h ~ '^[0-9]+$' and h is distinct from public.normalizar_telefono(h));
 alter table public.referidos enable trigger user;
+
+-- 5. Referidos marcados como "ya_cliente" sin plan_afiliado_id o afiliado_atom
+--    heredados de una activación previa: sincroniza plan y estado activo.
+update public.referidos x
+   set en_hoja = true,
+       afiliado_atom = coalesce(x.afiliado_atom, act.estado = 'activo'),
+       plan_afiliado_id = coalesce(x.plan_afiliado_id, act.plan_id),
+       plan_hoja = coalesce(x.plan_hoja, act.nombre_plan),
+       fecha_activacion_hoja = coalesce(x.fecha_activacion_hoja, act.fecha_activacion),
+       hoja_identificadores = coalesce(x.hoja_identificadores, act.identificadores),
+       cruce_actualizado_en = coalesce(x.cruce_actualizado_en, now())
+  from (
+    select distinct on (x2.id)
+           x2.id as referido_id, a.estado, a.plan_id, p.nombre as nombre_plan,
+           a.fecha_activacion, a.identificadores
+      from public.referidos x2
+      join public.activaciones a
+        on a.estado <> 'anulado' and a.identificadores && x2.identificadores
+      join public.planes p on p.id = a.plan_id
+     where x2.cliente_previo = true
+       and not x2.editado_manual
+       and (x2.afiliado_atom is null or x2.plan_afiliado_id is null)
+     order by x2.id, (a.estado = 'activo') desc, a.fecha_activacion desc nulls last, a.creado_en desc
+  ) act
+ where x.id = act.referido_id;
 
 -- =====================================================================
 --  Para nombrar un super_admin (hazlo después de que esa persona

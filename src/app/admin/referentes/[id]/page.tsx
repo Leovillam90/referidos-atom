@@ -32,6 +32,7 @@ import { FormularioPago } from "./formulario-pago";
 import { traerNotasAjuste } from "@/lib/activaciones/servidor";
 import { NotasAjuste } from "../../activaciones/[id]/notas-ajuste";
 import { FormularioSuspension } from "./formulario-suspension";
+import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 
 export const metadata: Metadata = { title: "Referente · Administración · Referidos ATOM" };
 
@@ -76,6 +77,11 @@ async function Contenido({ id }: { id: string }) {
 
   return (
     <>
+      <ActualizadorTiempoReal
+        canal="admin-referente"
+        tablas={["referidos", "pagos", "referentes"]}
+        referenteId={referente.id}
+      />
       <div className="grid gap-1">
         <Link href="/admin?vista=referentes" className="text-sm text-muted-foreground hover:underline">
           ← Todos los referentes
