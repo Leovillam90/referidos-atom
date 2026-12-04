@@ -118,6 +118,7 @@ No hay que conectar ninguna hoja de cálculo: los clientes de ATOM y sus activac
 | `POLITICA_DATOS_VERSION` | Una etiqueta de la versión de tu política de datos (ej. `2026-11-v1`) |
 | `TERMINOS_VERSION` | Una etiqueta de la versión de los términos del programa (`/terminos`) |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | (Opcional) Claves de Cloudflare Turnstile para frenar robots. Sin ellas los formularios funcionan igual |
+| `TURNSTILE_ACTIVO` | (Opcional) Interruptor de emergencia: `false` apaga Turnstile sin borrar las claves (requiere Redeploy). Vacío = encendido |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Datos del correo `notificaciones@atomapp.com.co` que te da tu proveedor de correo. Sin `SMTP_HOST` no se envían correos |
 | `LINK_DROPI_ATOM` | Link de registro en ATOM dentro de Dropi (paso 1 de la página de gracias) |
 | `LINK_VIDEOS_ACTIVACION`, `LINK_AGENDA_CAPACITACION`, `WHATSAPP_CAPACITACION` | Videos, link para agendar la capacitación y número de WhatsApp (uno solo) de la página de gracias (ya traen valores) |

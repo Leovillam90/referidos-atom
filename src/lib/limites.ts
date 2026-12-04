@@ -1,6 +1,8 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { registrarError } from "@/lib/registro";
+import { RESPALDO_INGRESO_POR_HORA } from "@/lib/turnstile-reglas";
 
 /**
  * Intentos por IP y por hora en los formularios de acceso (además del
@@ -56,4 +58,57 @@ export async function permitirIntento(tipo: keyof typeof INTENTOS_POR_HORA, ip: 
     return true;
   }
   return data !== false;
+}
+
+const PREFIJO_RESPALDO = "RESP:";
+
+/** Huella del correo (no se guarda el correo): sha256 con sal secreta, recortada. */
+function huellaCorreo(correo: string): string {
+  const sal = process.env.TURNSTILE_SECRET_KEY?.trim() || process.env.SUPABASE_SECRET_KEY?.trim() || "";
+  const hash = createHash("sha256").update(`${sal}:${correo.trim().toLowerCase()}`).digest("hex").slice(0, 24);
+  return `${PREFIJO_RESPALDO}${hash}`;
+}
+
+/**
+ * Modo de respaldo de /ingresar: cuando Turnstile no carga en el
+ * navegador (bloqueador, red, antivirus), se permite pedir el link SIN
+ * verificación, pero con límite estricto por IP y por correo
+ * (RESPALDO_INGRESO_POR_HORA). Cada uso queda anotado en
+ * registros_intentos (tipo 'ingreso', codigo 'RESP:<huella>'), así que
+ * también cuenta para el límite normal de ingreso.
+ * A diferencia de permitirIntento, si la base no responde NO deja pasar:
+ * sin Turnstile, el límite es la única protección.
+ */
+export async function permitirRespaldoIngreso(ip: string | null, correo: string): Promise<boolean> {
+  if (!ip) return false;
+  const admin = crearClienteAdmin();
+  const haceUnaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const huella = huellaCorreo(correo);
+  const contar = () =>
+    admin
+      .from("registros_intentos")
+      .select("id", { count: "exact", head: true })
+      .eq("tipo", "ingreso")
+      .gt("created_at", haceUnaHora);
+
+  const [porIp, porCorreo] = await Promise.all([
+    contar().eq("ip", ip).like("codigo", `${PREFIJO_RESPALDO}%`),
+    contar().eq("codigo", huella),
+  ]);
+  const error = porIp.error ?? porCorreo.error;
+  if (error) {
+    await registrarError("limite respaldo ingreso", error);
+    return false;
+  }
+  if ((porIp.count ?? 0) >= RESPALDO_INGRESO_POR_HORA.ip || (porCorreo.count ?? 0) >= RESPALDO_INGRESO_POR_HORA.correo) {
+    console.warn("[turnstile] respaldo de ingreso: límite alcanzado");
+    return false;
+  }
+  const { error: errorInsert } = await admin.from("registros_intentos").insert({ tipo: "ingreso", codigo: huella, ip });
+  if (errorInsert) {
+    await registrarError("limite respaldo ingreso insert", errorInsert);
+    return false;
+  }
+  console.warn("[turnstile] respaldo de ingreso usado (Turnstile no cargó en el navegador)");
+  return true;
 }

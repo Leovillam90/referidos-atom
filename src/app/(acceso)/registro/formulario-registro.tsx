@@ -8,7 +8,7 @@ import { CampoCelular } from "@/components/campo-celular";
 import { CampoTrampa } from "@/components/campo-trampa";
 import { CasillaAutorizacion } from "@/components/casilla-autorizacion";
 import { MensajeError } from "@/components/mensaje-formulario";
-import { Turnstile } from "@/components/turnstile";
+import { useTurnstile } from "@/components/turnstile";
 import { AvisoEnviado } from "@/components/aviso-enviado";
 import { registrarReferente, type EstadoFormulario } from "../acciones";
 
@@ -16,6 +16,7 @@ const inicial: EstadoFormulario = { ok: false };
 
 export function FormularioRegistro({ claveTurnstile }: { claveTurnstile: string | null }) {
   const [estado, accion, enviando] = useActionState(registrarReferente, inicial);
+  const robot = useTurnstile(claveTurnstile, estado);
 
   if (estado.ok && estado.mensaje) return <AvisoEnviado mensaje={estado.mensaje} correo={estado.correo} />;
 
@@ -68,12 +69,12 @@ export function FormularioRegistro({ claveTurnstile }: { claveTurnstile: string 
 
       <CampoTrampa />
 
-      {claveTurnstile && <Turnstile claveSitio={claveTurnstile} reinicio={estado} />}
+      {robot.elemento}
 
       {!estado.ok && <MensajeError mensaje={estado.mensaje} enlace={estado.enlace} codigo={estado.codigo} />}
 
-      <Button type="submit" size="lg" disabled={enviando}>
-        {enviando ? "Enviando…" : "Registrarme"}
+      <Button type="submit" size="lg" disabled={enviando || !robot.puedeEnviar}>
+        {enviando ? "Enviando…" : robot.verificando ? "Verificando…" : "Registrarme"}
       </Button>
     </form>
   );

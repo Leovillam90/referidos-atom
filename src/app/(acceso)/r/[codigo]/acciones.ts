@@ -15,7 +15,7 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { buscarReferentePorCodigo } from "@/lib/referentes-publico";
 import { mensajeCelular } from "@/lib/telefono";
 import { huellaToken } from "@/lib/token";
-import { verificarTurnstile } from "@/lib/turnstile";
+import { MENSAJES_TURNSTILE, verificarTurnstile } from "@/lib/turnstile";
 import { erroresPorCampo, esquemaReferido } from "@/lib/validaciones";
 import type { EstadoFormulario } from "../../acciones";
 import { errorConCodigo, ipDelVisitante, registrarError } from "@/lib/registro";
@@ -37,7 +37,6 @@ const MENSAJES = {
     "Con estos datos no es posible registrarse en este link. Si crees que es un error, escríbenos por WhatsApp.",
   limite: "Recibimos muchos registros en poco tiempo. Espera una hora y vuelve a intentarlo.",
   noDisponible: "Este link no está disponible.",
-  robot: "Confirma la verificación anti-robots y vuelve a enviar el formulario.",
   error:
     "No pudimos guardar tus datos por un problema de nuestro lado. Intenta de nuevo en unos minutos; " +
     "si vuelve a pasar, escríbenos por WhatsApp con el código de abajo.",
@@ -117,9 +116,8 @@ async function registrarReferidoSinCapturar(
   const admin = crearClienteAdmin();
 
   // Anti-robots (solo si Turnstile está configurado)
-  if (!(await verificarTurnstile(leer(formData, "cf-turnstile-response"), ip))) {
-    return { ok: false, mensaje: MENSAJES.robot, valores };
-  }
+  const robot = await verificarTurnstile(leer(formData, "cf-turnstile-response"), ip, "referido");
+  if (!robot.ok) return { ok: false, mensaje: MENSAJES_TURNSTILE[robot.motivo], valores };
 
   // Límite de intentos por IP en la última hora (regla max_registros_por_link_por_hora)
   const { data: permitido, error: errorIntento } = await admin.rpc("registrar_intento_referido", {

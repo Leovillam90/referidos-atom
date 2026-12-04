@@ -9,7 +9,7 @@
  *   Sin .env.e2e  → Supabase apunta a http://127.0.0.1:54321 (Supabase
  *                   local; si no está corriendo, las páginas que leen la
  *                   base muestran su mensaje de error). Sin correo
- *                   real y sin Turnstile.
+ *                   real; Turnstile con las claves de prueba de Cloudflare.
  *   Con .env.e2e  → la base de PRUEBAS que configures ahí (Supabase local
  *                   con "supabase start" o un proyecto aparte). Se
  *                   rechaza si es el mismo proyecto de .env.local.
@@ -46,6 +46,10 @@ const POR_DEFECTO: Record<string, string> = {
   POLITICA_DATOS_VERSION: "e2e-1",
   TERMINOS_VERSION: "e2e-1",
   WHATSAPP_CAPACITACION: "573104827756",
+  // Claves de PRUEBA públicas de Cloudflare Turnstile (siempre pasan).
+  // tests/e2e/turnstile.spec.ts reemplaza el api.js por uno falso.
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+  TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
 };
 
 const env: NodeJS.ProcessEnv = { ...process.env };

@@ -4,13 +4,15 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import { Campo } from "@/components/campo";
 import { AvisoEnviado } from "@/components/aviso-enviado";
-import { Turnstile } from "@/components/turnstile";
+import { useTurnstile } from "@/components/turnstile";
 import { enviarLinkIngreso, type EstadoFormulario } from "../acciones";
 
 const inicial: EstadoFormulario = { ok: false };
 
 export function FormularioIngreso({ claveTurnstile }: { claveTurnstile: string | null }) {
   const [estado, accion, enviando] = useActionState(enviarLinkIngreso, inicial);
+  // Respaldo: si Turnstile no carga, se puede pedir el link igual (con límite estricto en el servidor)
+  const robot = useTurnstile(claveTurnstile, estado, { respaldo: true });
 
   if (estado.ok && estado.mensaje) return <AvisoEnviado mensaje={estado.mensaje} correo={estado.correo} />;
 
@@ -26,14 +28,14 @@ export function FormularioIngreso({ claveTurnstile }: { claveTurnstile: string |
         error={estado.errores?.correo}
         required
       />
-      {claveTurnstile && <Turnstile claveSitio={claveTurnstile} reinicio={estado} />}
+      {robot.elemento}
       {estado.mensaje && !estado.ok && (
         <p role="alert" className="text-sm text-destructive">
           {estado.mensaje}
         </p>
       )}
-      <Button type="submit" size="lg" disabled={enviando}>
-        {enviando ? "Enviando…" : "Enviarme el link de acceso"}
+      <Button type="submit" size="lg" disabled={enviando || !robot.puedeEnviar}>
+        {enviando ? "Enviando…" : robot.verificando ? "Verificando…" : "Enviarme el link de acceso"}
       </Button>
     </form>
   );

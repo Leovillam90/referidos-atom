@@ -9,6 +9,7 @@
  * Este archivo no usa los atajos "@/..." para que también funcione
  * desde la terminal.
  */
+import { turnstileEncendido } from "./turnstile-reglas";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import nodemailer from "nodemailer";
 import configVercel from "../../vercel.json";
@@ -925,6 +926,17 @@ async function revisarTurnstile(): Promise<Grupo> {
   const sitio = leer("NEXT_PUBLIC_TURNSTILE_SITE_KEY");
   const secreta = leer("TURNSTILE_SECRET_KEY");
   const COMO = "Crea un widget gratis en Cloudflare → Turnstile y copia la Site key y la Secret key (ver .env.example).";
+
+  if (!turnstileEncendido(process.env.TURNSTILE_ACTIVO)) {
+    resultados.push(
+      aviso(
+        "Turnstile APAGADO con el interruptor TURNSTILE_ACTIVO=false",
+        "Los formularios funcionan sin verificación anti-robots (solo protegen los límites por hora y el campo trampa). " +
+          "Para encenderlo: en Vercel borra TURNSTILE_ACTIVO o ponlo en true y haz Redeploy.",
+      ),
+    );
+    return { titulo: "Anti-robots (Cloudflare Turnstile)", resultados };
+  }
 
   if (!sitio && !secreta) {
     resultados.push(

@@ -4,12 +4,13 @@ import { headers } from "next/headers";
 import { revisarCelular } from "@/lib/celular-servidor";
 import { linkWhatsAppAyuda, urlSitio } from "@/lib/config-programa";
 import { esDominioExcluido } from "@/lib/identidad";
-import { permitirIntento } from "@/lib/limites";
+import { permitirIntento, permitirRespaldoIngreso } from "@/lib/limites";
 import { errorConCodigo, ipDelVisitante, logError } from "@/lib/registro";
 import { leerReglas } from "@/lib/reglas";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { crearClienteServidor } from "@/lib/supabase/server";
-import { verificarTurnstile } from "@/lib/turnstile";
+import { claveSitioTurnstile, MENSAJES_TURNSTILE, verificarTurnstile } from "@/lib/turnstile";
+import { MENSAJE_LIMITE_RESPALDO } from "@/lib/turnstile-reglas";
 import {
   erroresPorCampo,
   esquemaIngreso,
@@ -151,9 +152,8 @@ async function registrarReferenteSinCapturar(
 
   const h = await headers();
   const ip = ipDelVisitante(h);
-  if (!(await verificarTurnstile(leer(formData, "cf-turnstile-response"), ip))) {
-    return { ok: false, mensaje: "Confirma la verificación anti-robots y vuelve a enviar el formulario.", valores };
-  }
+  const robot = await verificarTurnstile(leer(formData, "cf-turnstile-response"), ip, "registro");
+  if (!robot.ok) return { ok: false, mensaje: MENSAJES_TURNSTILE[robot.motivo], valores };
   if (!(await permitirIntento("registro_referente", ip))) {
     return { ok: false, mensaje: MENSAJE_LIMITE, valores };
   }
@@ -251,8 +251,17 @@ export async function enviarLinkIngreso(
   }
 
   const ip = ipDelVisitante(await headers());
-  if (!(await verificarTurnstile(leer(formData, "cf-turnstile-response"), ip))) {
-    return { ok: false, mensaje: "Confirma la verificación anti-robots y vuelve a intentarlo.", valores };
+  const token = leer(formData, "cf-turnstile-response");
+  // Modo de respaldo: el navegador avisa que Turnstile no cargó (bloqueador,
+  // red, antivirus). Solo en /ingresar, que solo envía un código a correos
+  // ya registrados, y con límite estricto por IP y por correo.
+  if (!token && leer(formData, "turnstile_respaldo") === "1" && claveSitioTurnstile()) {
+    if (!(await permitirRespaldoIngreso(ip, resultado.data.correo))) {
+      return { ok: false, mensaje: MENSAJE_LIMITE_RESPALDO, valores };
+    }
+  } else {
+    const robot = await verificarTurnstile(token, ip, "ingreso");
+    if (!robot.ok) return { ok: false, mensaje: MENSAJES_TURNSTILE[robot.motivo], valores };
   }
   if (!(await permitirIntento("ingreso", ip))) {
     return { ok: false, mensaje: MENSAJE_LIMITE, valores };

@@ -7,7 +7,7 @@ import { CampoCelular } from "@/components/campo-celular";
 import { CampoTrampa } from "@/components/campo-trampa";
 import { CasillaAutorizacion } from "@/components/casilla-autorizacion";
 import { MensajeError } from "@/components/mensaje-formulario";
-import { Turnstile } from "@/components/turnstile";
+import { useTurnstile } from "@/components/turnstile";
 import { cn } from "@/lib/utils";
 import type { PlanBasico } from "@/lib/estados";
 import type { EstadoFormulario } from "../../acciones";
@@ -30,6 +30,7 @@ export function FormularioReferido({
   claveTurnstile: string | null;
 }) {
   const [estado, accion, enviando] = useActionState(registrarReferido, inicial);
+  const robot = useTurnstile(claveTurnstile, estado);
 
   const e = estado.errores ?? {};
   const v = estado.valores ?? {};
@@ -124,12 +125,12 @@ export function FormularioReferido({
 
       <CampoTrampa />
 
-      {claveTurnstile && <Turnstile claveSitio={claveTurnstile} reinicio={estado} />}
+      {robot.elemento}
 
       {!estado.ok && <MensajeError mensaje={estado.mensaje} enlace={estado.enlace} codigo={estado.codigo} />}
 
-      <Button type="submit" size="lg" disabled={enviando}>
-        {enviando ? "Enviando…" : "Enviar mis datos"}
+      <Button type="submit" size="lg" disabled={enviando || !robot.puedeEnviar}>
+        {enviando ? "Enviando…" : robot.verificando ? "Verificando…" : "Enviar mis datos"}
       </Button>
     </form>
   );
