@@ -30,7 +30,8 @@ export default async function Inicio() {
   const maximo = bonos.length ? Math.max(...bonos.map((b) => b.bono)) : null;
 
   return (
-    <div className="relative isolate flex flex-1 flex-col overflow-x-clip">
+    // overflow-clip: el movimiento de la mascota nunca agranda el área de scroll
+    <div className="relative isolate flex flex-1 flex-col overflow-clip">
       <FondoDigital className="fixed" />
       <EncabezadoPublico />
       <main className="flex-1">
@@ -57,14 +58,12 @@ function Hero({ maximo }: { maximo: number | null }) {
   return (
     <section
       aria-labelledby="titulo-inicio"
-      className={cn(CONTENEDOR, "zona-saludo grid items-center gap-2 pt-4 pb-14 sm:pt-8 lg:min-h-[min(calc(100svh-4.5rem),44rem)] lg:grid-cols-[1.05fr_0.95fr] lg:gap-10 lg:pt-6 lg:pb-4")}
+      className={cn(CONTENEDOR, "grid items-center gap-2 pt-4 pb-14 sm:pt-8 lg:min-h-[min(calc(100svh-4.5rem),44rem)] lg:grid-cols-[1.05fr_0.95fr] lg:gap-10 lg:pt-6 lg:pb-4")}
     >
       {/* Mascota: en el celular arriba y completa (con margen para que al moverse no se corte); en PC grande a la derecha */}
       <div className="relative mx-auto w-[min(58vw,14rem)] pt-2 pb-6 sm:w-64 sm:pt-4 lg:order-last lg:w-full lg:max-w-[32rem] lg:py-0">
         <Mascota
           prioridad
-          parallax
-          saludarAlCargar
           sizes="(min-width: 1024px) 512px, (min-width: 640px) 256px, 58vw"
           className="w-full"
         />
@@ -83,7 +82,7 @@ function Hero({ maximo }: { maximo: number | null }) {
           recibe tu bono cuando se active.
         </p>
         <div className="flex flex-col gap-3 sm:flex-row sm:justify-center lg:justify-start">
-          <Link href="/registro" className={buttonVariants({ size: "lg", className: "dispara-saludo h-14 w-full px-8 text-lg sm:w-auto" })}>
+          <Link href="/registro" className={buttonVariants({ size: "lg", className: "h-14 w-full px-8 text-lg sm:w-auto" })}>
             Quiero ser referente
           </Link>
           <Link
@@ -211,7 +210,7 @@ function Valores() {
 function LlamadaFinal() {
   return (
     <section aria-labelledby="empieza" className={cn(CONTENEDOR, "aparecer pt-10 pb-16 sm:pb-24")}>
-      <div className="zona-saludo borde-degradado relative grid items-center gap-6 overflow-hidden rounded-[2rem] p-6 sm:grid-cols-[auto_1fr] sm:p-10 lg:gap-10 lg:px-14">
+      <div className="borde-degradado relative grid items-center gap-6 overflow-hidden rounded-[2rem] p-6 sm:grid-cols-[auto_1fr] sm:p-10 lg:gap-10 lg:px-14">
         <Mascota sizes="(min-width: 640px) 176px, 128px" movimiento="flotar" className="mx-auto w-32 sm:w-44" />
         <div className="grid gap-4 text-center sm:text-left">
           <h2 id="empieza" className="text-[clamp(1.6rem,1.2rem+1.6vw,2.5rem)] leading-tight font-black tracking-tight text-balance">
@@ -219,7 +218,7 @@ function LlamadaFinal() {
           </h2>
           <p className="text-base text-muted-foreground sm:text-lg">Regístrate gratis, recibe tu link y empieza a sumar bonos hoy.</p>
           <div>
-            <Link href="/registro" className={buttonVariants({ size: "lg", className: "dispara-saludo h-14 w-full px-8 text-lg sm:w-auto" })}>
+            <Link href="/registro" className={buttonVariants({ size: "lg", className: "h-14 w-full px-8 text-lg sm:w-auto" })}>
               Quiero ser referente
             </Link>
           </div>

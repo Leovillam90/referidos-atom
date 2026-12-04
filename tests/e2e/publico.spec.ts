@@ -158,9 +158,94 @@ test.describe("animaciones", () => {
     await page.goto("/");
     const animadas = await page.evaluate(
       () =>
-        [...document.querySelectorAll<HTMLElement>(".anim-flotar, .anim-fondo-a, .anim-fondo-b, .anim-particula, .anim-salto")]
+        [...document.querySelectorAll<HTMLElement>(".anim-flotar, .anim-fondo-a, .anim-fondo-b, .anim-particula")]
           .filter((e) => getComputedStyle(e).animationName !== "none").length,
     );
     expect(animadas).toBe(0);
   });
+
+  test("/gracias: la celebración se ve una sola vez y luego sigue el bucle normal", async ({ page }) => {
+    await page.goto("/gracias");
+    const mascota = page.locator(".mascota").first();
+    await expect(mascota).toHaveAttribute("data-celebrar", "");
+    // Todas sus animaciones corren una sola vez (ninguna en bucle)
+    const repeticiones = await page.evaluate(() =>
+      [...document.querySelectorAll(".celebra-salto, .celebra-brillo, .celebra-pieza, .cara-destello")].map(
+        (e) => getComputedStyle(e).animationIterationCount,
+      ),
+    );
+    expect(repeticiones.length).toBeGreaterThan(0);
+    expect(repeticiones.every((n) => n === "1")).toBe(true);
+    // Al terminar se quita la marca: el CSS no puede repetirla
+    await expect(mascota).not.toHaveAttribute("data-celebrar", { timeout: 5_000 });
+    await expect(mascota.locator(".celebra-salto")).toHaveCSS("animation-name", "none");
+    await expect(mascota.locator(".anim-flotar")).not.toHaveCSS("animation-name", "none");
+  });
+
+  test("con 'reducir movimiento' no hay celebración ni confeti en /gracias", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/gracias");
+    await expect(page.locator(".celebra-confeti").first()).toBeHidden();
+    await expect(page.locator(".celebra-brillo").first()).toBeHidden();
+    await expect(page.locator(".celebra-salto").first()).toHaveCSS("animation-name", "none");
+  });
+});
+
+/*
+ * La mascota se mueve sola y solo con transform/opacity: pasar el mouse por
+ * ella y por los botones no puede mover la página (CLS 0) ni cambiar de
+ * lugar el formulario.
+ */
+test.describe("mascota sin saltos de diseño", () => {
+  for (const ruta of ["/", "/registro", "/ingresar", "/gracias", "/r/PRUEBA1", "/esta-pagina-no-existe"]) {
+    test(`${ruta}: CLS 0 y el contenido no se mueve`, async ({ page, isMobile }) => {
+      await page.addInitScript(() => {
+        type Salto = { value: number; hadRecentInput: boolean; startTime: number; sources: { node: Node | null }[] };
+        const w = window as unknown as { __cls: number; __saltos: string[] };
+        w.__cls = 0;
+        w.__saltos = [];
+        new PerformanceObserver((lista) => {
+          for (const e of lista.getEntries() as unknown as Salto[]) {
+            if (e.hadRecentInput) continue;
+            w.__cls += e.value;
+            const quien = e.sources.map((f) => `${f.node?.nodeName}.${String((f.node as HTMLElement | null)?.className ?? "").slice(0, 60)}`);
+            w.__saltos.push(`${Math.round(e.startTime)}ms ${e.value.toFixed(3)} ${quien.join(" | ")}`);
+          }
+        }).observe({ type: "layout-shift", buffered: true });
+      });
+      await page.goto(ruta);
+      await page.waitForLoadState("load"); // (Turnstile nunca deja la red quieta)
+      await page.waitForTimeout(1_500);
+      const mascota = page.locator(".mascota").first();
+      if (await mascota.isVisible()) await mascota.scrollIntoViewIfNeeded();
+      // Posición en el documento (no en la ventana: Playwright hace scroll para llegar a cada zona)
+      const posicion = () =>
+        page.evaluate(() => {
+          const r = document.querySelector("h1, [data-slot=card-title]")!.getBoundingClientRect();
+          return { y: Math.round(r.top + window.scrollY), alto: document.documentElement.scrollHeight };
+        });
+      const antes = await posicion();
+
+      // Recorre la mascota y los botones con el mouse (o toques en el celular)
+      const zonas = [mascota, page.locator("a, button").first()];
+      for (let vuelta = 0; vuelta < 3; vuelta++) {
+        for (const zona of zonas) {
+          if (!(await zona.isVisible())) continue;
+          if (isMobile) await zona.tap({ trial: true });
+          else await zona.hover();
+          await page.waitForTimeout(400);
+        }
+      }
+      // Espera a que pase al menos un saludo automático (cada 6–8 s)
+      await page.waitForTimeout(isMobile ? 3_000 : 6_000);
+
+      const despues = await posicion();
+      const { cls, saltos } = await page.evaluate(() => {
+        const w = window as unknown as { __cls: number; __saltos: string[] };
+        return { cls: w.__cls, saltos: w.__saltos };
+      });
+      expect(cls, `${ruta} tiene CLS ${cls}: ${saltos.join(" / ")}`).toBeLessThan(0.01);
+      expect(despues, `${ruta}: el contenido o el alto de la página cambiaron`).toEqual(antes);
+    });
+  }
 });

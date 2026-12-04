@@ -1,7 +1,6 @@
 import Image from "next/image";
 import { CaraMascota, Destellos, type Expresion } from "@/components/cara-mascota";
 import { MascotaGestos } from "@/components/mascota-gestos";
-import { ParallaxMouse } from "@/components/parallax-mouse";
 import { cn } from "@/lib/utils";
 
 /*
@@ -17,9 +16,13 @@ import { cn } from "@/lib/utils";
  *   del hombro (va delante del brazo y esconde la unión al girar).
  *
  * Capas de movimiento (cada una con su propia animación, para que no choquen):
- *   halo (respira) · parallax (mouse, solo PC) · entrada (rebote) ·
- *   flotación o salto · vida · gesto (rebote leve al saludar) · brazos
- *   (respiración + saludo/celebración) · cara (ojos y boca en SVG).
+ *   halo (respira) · entrada (rebote) · flotación · salto de celebración ·
+ *   gesto (rebote leve al saludar) · brazos (respiración + saludo/celebración)
+ *   · cara (ojos y boca en SVG).
+ *
+ * Todo es autónomo (no depende del mouse) y se anima SOLO con transform y
+ * opacity. El contenedor tiene tamaño fijo (aspect-ratio): el halo, el brillo
+ * y el confeti se dibujan fuera de él sin cambiar su tamaño ni recibir clics.
  */
 export const MASCOTA = { src: "/brand/mascota.webp", ancho: 965, alto: 1200 } as const;
 
@@ -83,36 +86,35 @@ export function Mascota({
   sizes,
   prioridad = false,
   movimiento = "flotar",
-  parallax = false,
   halo = true,
   haloEnMovil = true,
   alt = "Mascota de ATOM",
   expresion = "normal",
   celebrar = false,
-  saludarAlCargar = false,
 }: {
   /** Ancho de la mascota (ej. "w-64 lg:w-[30rem]"). */
   className?: string;
   /** Ancho real en pantalla, para que el celular descargue imágenes pequeñas. */
   sizes: string;
   prioridad?: boolean;
-  movimiento?: "flotar" | "saltar" | "quieta";
-  parallax?: boolean;
+  movimiento?: "flotar" | "quieta";
   halo?: boolean;
   /** false: el halo solo se ve en PC (si el contenedor recorta la mascota en el celular). */
   haloEnMovil?: boolean;
   alt?: string;
-  /** Expresión de la cara (ej. "feliz" en /gracias, "triste" en errores). */
+  /** Expresión de la cara (ej. "triste" en errores, "confundida" en la página 404). */
   expresion?: Expresion;
-  /** Celebración: brazos arriba al saltar, destellos y brillo más intenso en los ojos. */
+  /**
+   * Celebración de una sola vez al cargar (/gracias, ~2 s): salto, ojos
+   * felices, brazos arriba, destello y confeti. Luego sigue el bucle normal.
+   */
   celebrar?: boolean;
-  /** Saluda con el brazo al cargar la página (además de al pasar el mouse o tocarla). */
-  saludarAlCargar?: boolean;
 }) {
+  const animada = movimiento !== "quieta";
   const imagen = (
     <div className="anim-entrada">
-      <div className={cn(movimiento === "flotar" && "anim-flotar", movimiento === "saltar" && "anim-salto")}>
-        <div className={cn(movimiento !== "quieta" && "anim-vida")}>
+      <div className={cn(animada && "anim-flotar")}>
+        <div className="celebra-salto">
           <div className="anim-saludo relative" style={{ aspectRatio: `${MASCOTA.ancho} / ${MASCOTA.alto}` }}>
             <Image
               src={PIEZAS.cuerpo.src}
@@ -145,7 +147,7 @@ export function Mascota({
               </div>
             </div>
             <Pieza pieza={PIEZAS.aro} sizes={sizes} prioridad={prioridad} />
-            <CaraMascota expresion={expresion} celebrar={celebrar} />
+            <CaraMascota expresion={expresion} />
             {celebrar && <Destellos />}
           </div>
         </div>
@@ -156,26 +158,80 @@ export function Mascota({
   return (
     <MascotaGestos
       className={cn("mascota relative isolate", className)}
-      saludarAlCargar={saludarAlCargar}
-      puedeSaludar={expresion === "normal" || expresion === "feliz"}
+      style={{ aspectRatio: `${MASCOTA.ancho} / ${MASCOTA.alto}` }}
+      puedeSaludar={animada && (expresion === "normal" || expresion === "feliz")}
       celebrar={celebrar}
     >
       {halo && (
         <div
           aria-hidden
-          className={cn("anim-halo absolute -inset-[6%] -z-10 bg-[radial-gradient(closest-side_at_35%_55%,rgb(200_31_218/0.55),transparent_70%),radial-gradient(closest-side_at_50%_40%,rgb(104_132_197/0.45),transparent_75%),radial-gradient(closest-side_at_68%_50%,rgb(13_232_192/0.45),transparent_70%)]", !haloEnMovil && "hidden lg:block")}
+          className={cn("anim-halo pointer-events-none absolute -inset-[6%] -z-10 bg-[radial-gradient(closest-side_at_35%_55%,rgb(200_31_218/0.55),transparent_70%),radial-gradient(closest-side_at_50%_40%,rgb(104_132_197/0.45),transparent_75%),radial-gradient(closest-side_at_68%_50%,rgb(13_232_192/0.45),transparent_70%)]", !haloEnMovil && "hidden lg:block")}
         />
       )}
+      {celebrar && <BrilloCelebracion />}
       {/* Sombra bajo los pies (degradado, sin filtros: más liviano que drop-shadow) */}
-      <div
-        aria-hidden
-        className={cn(
-          "absolute inset-x-[18%] bottom-[-2%] -z-10 h-[6%] rounded-[50%] bg-[radial-gradient(closest-side,rgb(0_0_0/0.55),transparent)]",
-          movimiento === "flotar" && "anim-sombra",
-          movimiento === "saltar" && "anim-sombra-salto",
-        )}
-      />
-      {parallax ? <ParallaxMouse>{imagen}</ParallaxMouse> : imagen}
+      <div aria-hidden className="celebra-sombra pointer-events-none absolute inset-x-[18%] bottom-[-2%] -z-10 h-[6%]">
+        <div
+          className={cn(
+            "size-full rounded-[50%] bg-[radial-gradient(closest-side,rgb(0_0_0/0.55),transparent)]",
+            animada && "anim-sombra",
+          )}
+        />
+      </div>
+      {imagen}
+      {celebrar && <Confeti />}
     </MascotaGestos>
+  );
+}
+
+/** Destello con los colores de la marca detrás de la mascota (solo en la celebración). */
+function BrilloCelebracion() {
+  return (
+    <div
+      aria-hidden
+      className="celebra-brillo pointer-events-none absolute -inset-[12%] -z-10 rounded-full bg-[radial-gradient(closest-side,rgb(255_255_255/0.5),transparent_35%),conic-gradient(from_0deg,#c81fda,#6884c5,#0de8c0,#c81fda)] [mask-image:radial-gradient(closest-side,#000_25%,transparent_72%)]"
+    />
+  );
+}
+
+/*
+ * Confeti sutil de la celebración: piezas pequeñas que salen de la cabeza
+ * hacia arriba y a los lados y se desvanecen. --x/--y en % del ancho de la
+ * mascota (unidades cqw), así se ve igual en el celular y en PC.
+ */
+const CONFETI = [
+  { x: -46, y: -38, r: 220, c: "#c81fda", d: 0 },
+  { x: -30, y: -55, r: -160, c: "#0de8c0", d: 40 },
+  { x: -14, y: -64, r: 300, c: "#6884c5", d: 90 },
+  { x: 4, y: -70, r: -240, c: "#c81fda", d: 20 },
+  { x: 20, y: -60, r: 180, c: "#0de8c0", d: 70 },
+  { x: 36, y: -48, r: -300, c: "#6884c5", d: 10 },
+  { x: 50, y: -30, r: 260, c: "#c81fda", d: 110 },
+  { x: -54, y: -14, r: -200, c: "#6884c5", d: 130 },
+  { x: 56, y: -8, r: 200, c: "#0de8c0", d: 150 },
+  { x: -38, y: -66, r: 140, c: "#0de8c0", d: 170 },
+  { x: 30, y: -74, r: -120, c: "#c81fda", d: 190 },
+  { x: -6, y: -50, r: 320, c: "#6884c5", d: 210 },
+] as const;
+
+function Confeti() {
+  return (
+    <div aria-hidden className="celebra-confeti pointer-events-none absolute inset-0">
+      {CONFETI.map((p, i) => (
+        <span
+          key={i}
+          className={cn("celebra-pieza", i % 3 === 0 && "rounded-full")}
+          style={
+            {
+              "--x": p.x,
+              "--y": p.y,
+              "--r": `${p.r}deg`,
+              background: p.c,
+              animationDelay: `calc(var(--celebra-espera) + ${p.d}ms)`,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </div>
   );
 }

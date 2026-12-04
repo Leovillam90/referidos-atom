@@ -205,15 +205,6 @@
   50% { transform: translate3d(0, -18px, 0) rotate(0deg); }
   75% { transform: translate3d(-5px, -9px, 0) rotate(-2deg); }
 }
-/* "Vida": cada ~7 s saluda sola (inclinación corta) */
-@keyframes mascota-vida {
-  0%, 58%, 100% { transform: rotate(0deg); }
-  62% { transform: rotate(-8deg); }
-  67% { transform: rotate(6deg); }
-  72% { transform: rotate(-5deg); }
-  77% { transform: rotate(3deg); }
-  82% { transform: rotate(0deg); }
-}
 /* La sombra de los pies se achica cuando la mascota sube */
 @keyframes sombra-flotar {
   0%, 100% { transform: scale(1); opacity: 0.9; }
@@ -222,13 +213,6 @@
 @keyframes halo-respirar {
   0%, 100% { opacity: 0.45; transform: scale(0.94); }
   50% { opacity: 0.8; transform: scale(1.05); }
-}
-@keyframes mascota-salto {
-  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  30% { transform: translate3d(0, -26px, 0) rotate(-3deg); }
-  50% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  62% { transform: translate3d(0, -10px, 0) rotate(2deg); }
-  74% { transform: translate3d(0, 0, 0) rotate(0deg); }
 }
 @keyframes aparecer {
   from { opacity: 0; transform: translate3d(0, 32px, 0); }
@@ -240,11 +224,8 @@
 .anim-particula { animation: particula 7s ease-in-out infinite; }
 .anim-entrada { animation: mascota-entrada 1.1s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .anim-flotar { animation: mascota-flotar 5s ease-in-out 1.1s infinite; }
-.anim-vida { transform-origin: 50% 90%; animation: mascota-vida 7s ease-in-out 2.5s infinite; }
 .anim-sombra { animation: sombra-flotar 5s ease-in-out 1.1s infinite; }
-.anim-sombra-salto { animation: sombra-flotar 2.6s ease-in-out 1.2s infinite; }
 .anim-halo { animation: halo-respirar 6s ease-in-out infinite; }
-.anim-salto { animation: mascota-salto 2.6s ease-in-out 1.2s infinite; }
 .anim-saludo { transform-origin: 50% 85%; }
 
 /* ---------------------------------------------------------------------
@@ -269,8 +250,8 @@
 }
 
 /* Saludo (~1,5 s): el brazo sube 17° desde el hombro, la mano oscila 3 veces
-   (±15°) desde el codo y el cuerpo da un leve rebote. Lo activa
-   data-gesto="saludar" (src/components/mascota-gestos.tsx). */
+   (±15°) desde el codo y el cuerpo da un leve rebote. Lo activa solo, cada
+   6–8 s, data-gesto="saludar" (src/components/mascota-gestos.tsx). */
 .mascota[data-gesto="saludar"] .brazo-der > .brazo-gesto { animation: brazo-saludo 1.5s both; }
 .mascota[data-gesto="saludar"] .mano-gesto { animation: mano-saludo 1.5s both; }
 .mascota[data-gesto="saludar"] .anim-saludo { animation: cuerpo-saludo 1.5s ease-in-out both; }
@@ -298,36 +279,106 @@
   46% { transform: translate3d(0, -0.6%, 0); }
   60% { transform: translate3d(0, 0, 0); }
 }
-/* Ojos felices mientras saluda (o al pasar por "Quiero ser referente") */
+/* Ojos felices mientras saluda */
 .mascota[data-gesto="saludar"] .cara .cara-ojo { transform: translateY(-6px) scale(1.05, 1.2); }
 .mascota[data-gesto="saludar"] .cara .cara-boca { transform: translateY(4px) scale(1.18, 1.25); }
 
-/* Celebrar (/gracias): ambos brazos suben con cada salto (mismo ritmo que
-   .anim-salto: 2,6 s con 1,2 s de espera). Los ojos felices y los destellos
-   vienen de la cara. */
-.mascota[data-gesto="celebrar"] .brazo-der > .brazo-gesto { animation: brazo-celebrar-der 2.6s ease-in-out 1.2s infinite; }
-.mascota[data-gesto="celebrar"] .brazo-izq > .brazo-gesto { animation: brazo-celebrar-izq 2.6s ease-in-out 1.2s infinite; }
-.mascota[data-gesto="celebrar"] .mano-gesto { animation: mano-celebrar 2.6s ease-in-out 1.2s infinite; }
+/* ---------------------------------------------------------------------
+ * Celebración de /gracias: UNA sola vez al cargar (~2 s, sin "infinite").
+ * Salto con brazos arriba, ojos felices, destello de marca y confeti.
+ * Solo CSS (data-celebrar lo pone el servidor) y mascota-gestos.tsx lo quita
+ * al terminar, para que no se repita al volver de un saludo.
+ * Al terminar todo vuelve a la pose normal y sigue el bucle (flotar,
+ * saludar, parpadear). Solo transform y opacity: nada mueve el diseño.
+ * --------------------------------------------------------------------- */
+/* Espera (tras la entrada) y duración: iguales en mascota-gestos.tsx */
+.mascota { --celebra-espera: 0.7s; }
+.mascota[data-celebrar] .celebra-salto {
+  transform-origin: 50% 100%;
+  animation: celebra-salto 2s ease-in-out var(--celebra-espera) 1 both;
+}
+.mascota[data-celebrar] .celebra-sombra { animation: celebra-sombra 2s ease-in-out var(--celebra-espera) 1 both; }
+.mascota[data-celebrar] .brazo-der > .brazo-gesto { animation: brazo-celebrar-der 2s ease-in-out var(--celebra-espera) 1 both; }
+.mascota[data-celebrar] .brazo-izq > .brazo-gesto { animation: brazo-celebrar-izq 2s ease-in-out var(--celebra-espera) 1 both; }
+.mascota[data-celebrar] .mano-gesto { animation: mano-celebrar 2s ease-in-out var(--celebra-espera) 1 both; }
+.mascota[data-celebrar] .cara-ojo { animation: celebra-ojos 2s ease-in-out var(--celebra-espera) 1; }
+.mascota[data-celebrar] .cara-boca { animation: celebra-boca 2s ease-in-out var(--celebra-espera) 1; }
+.mascota[data-celebrar] .cara-brillo {
+  animation:
+    cara-pulso-fiesta 0.5s ease-in-out var(--celebra-espera) 4,
+    cara-pulso 2.8s ease-in-out calc(var(--celebra-espera) + 2s) infinite;
+}
+@keyframes celebra-salto {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1, 1); }
+  12% { transform: translate3d(0, 2%, 0) scale(1.04, 0.95); }
+  32% { transform: translate3d(0, -11%, 0) scale(0.97, 1.03); }
+  50% { transform: translate3d(0, 0, 0) scale(1.03, 0.97); }
+  62% { transform: translate3d(0, -4%, 0) scale(1, 1); }
+  74% { transform: translate3d(0, 0, 0) scale(1, 1); }
+}
+@keyframes celebra-sombra {
+  0%, 12%, 50%, 74%, 100% { transform: scale(1); opacity: 1; }
+  32% { transform: scale(0.6); opacity: 0.4; }
+  62% { transform: scale(0.85); opacity: 0.75; }
+}
+/* Ambos brazos arriba (derecho: positivo sube; izquierdo: negativo sube) */
 @keyframes brazo-celebrar-der {
   0%, 100% { transform: rotate(0deg); }
-  30% { transform: rotate(14deg); }
-  50% { transform: rotate(5deg); }
-  62% { transform: rotate(10deg); }
-  80% { transform: rotate(0deg); }
+  18%, 78% { transform: rotate(22deg); }
+  40% { transform: rotate(18deg); }
 }
 @keyframes brazo-celebrar-izq {
   0%, 100% { transform: rotate(0deg); }
-  30% { transform: rotate(-10deg); }
-  50% { transform: rotate(-3deg); }
-  62% { transform: rotate(-7deg); }
-  80% { transform: rotate(0deg); }
+  18%, 78% { transform: rotate(-16deg); }
+  40% { transform: rotate(-12deg); }
 }
 @keyframes mano-celebrar {
   0%, 100% { transform: rotate(0deg); }
-  30% { transform: rotate(10deg); }
-  50% { transform: rotate(-4deg); }
-  62% { transform: rotate(6deg); }
-  80% { transform: rotate(0deg); }
+  25% { transform: rotate(12deg); }
+  40% { transform: rotate(-8deg); }
+  55% { transform: rotate(12deg); }
+  70% { transform: rotate(-6deg); }
+  85% { transform: rotate(0deg); }
+}
+/* Ojos felices (^ ^) y sonrisa grande durante la celebración */
+@keyframes celebra-ojos {
+  0%, 100% { transform: none; }
+  12%, 85% { transform: translateY(-8px) scale(1.08, 1.3); }
+}
+@keyframes celebra-boca {
+  0%, 100% { transform: none; }
+  12%, 85% { transform: translateY(5px) scale(1.25, 1.35); }
+}
+/* Destello de marca detrás de la mascota */
+.celebra-brillo {
+  opacity: 0;
+  animation: celebra-brillo 1.6s ease-out calc(var(--celebra-espera) + 0.45s) 1 both;
+}
+@keyframes celebra-brillo {
+  0% { opacity: 0; transform: scale(0.55) rotate(0deg); }
+  25% { opacity: 0.85; }
+  100% { opacity: 0; transform: scale(1.15) rotate(120deg); }
+}
+/* Confeti: sale de la cabeza; --x/--y en % del ancho de la mascota (cqw) */
+.celebra-confeti { container-type: inline-size; }
+.celebra-pieza {
+  position: absolute;
+  left: 50%;
+  top: 28%;
+  width: 3.2%;
+  aspect-ratio: 1 / 2.2;
+  border-radius: 2px;
+  opacity: 0;
+  animation: celebra-pieza 1.5s cubic-bezier(0.2, 0.7, 0.3, 1) 1 both;
+}
+@keyframes celebra-pieza {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(0deg) scale(0.4); }
+  12% { opacity: 1; }
+  70% { opacity: 0.9; }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--x) * 1cqw), calc(var(--y) * 1cqw + 14cqw), 0) rotate(var(--r)) scale(1);
+  }
 }
 
 /* ---------------------------------------------------------------------
@@ -336,11 +387,6 @@
  * Unidades px = píxeles del PNG original (965×1200).
  * --------------------------------------------------------------------- */
 .cara g { transform-box: fill-box; transform-origin: center; }
-/* Mirada: --ox/--oy llegan desde JS (solo PC con mouse) */
-.cara-mirada {
-  transform: translate(var(--ox, 0px), var(--oy, 0px));
-  transition: transform 0.35s ease-out;
-}
 .cara-ojo, .cara-boca { transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
 /* Parpadeo (lo dispara JS cada 3–6 s; "2" = doble) */
 .cara[data-parpadeo="1"] .cara-parpado { animation: cara-parpadeo 0.2s ease-in-out; }
@@ -361,12 +407,10 @@
 }
 
 /* Expresiones */
-.cara[data-expresion="feliz"] .cara-ojo,
-.zona-saludo:has(.dispara-saludo:hover, .dispara-saludo:focus-visible) .cara .cara-ojo {
+.cara[data-expresion="feliz"] .cara-ojo {
   transform: translateY(-6px) scale(1.05, 1.2);
 }
-.cara[data-expresion="feliz"] .cara-boca,
-.zona-saludo:has(.dispara-saludo:hover, .dispara-saludo:focus-visible) .cara .cara-boca {
+.cara[data-expresion="feliz"] .cara-boca {
   transform: translateY(4px) scale(1.18, 1.25);
 }
 .cara[data-expresion="triste"] .cara-ojo-i { transform: translateY(8px) rotate(-16deg) scale(0.9, 0.5); }
@@ -376,31 +420,19 @@
 .cara[data-expresion="confundida"] .cara-ojo-d { transform: translateY(-8px) rotate(10deg) scale(1.05, 1.15); }
 .cara[data-expresion="confundida"] .cara-boca { transform: translate(4px, 6px) rotate(-12deg) scale(0.6, 0.28); }
 
-/* Celebración (/gracias): brillo más intenso y destellos */
-.cara[data-celebrar] .cara-brillo { animation: cara-pulso-fiesta 1.3s ease-in-out infinite; }
+/* Celebración (/gracias): brillo más intenso unos segundos y destellos */
 @keyframes cara-pulso-fiesta {
   0%, 100% { opacity: 0.45; }
   50% { opacity: 1; }
 }
 .cara-destello {
   opacity: 0;
-  animation: cara-destello 2.6s ease-in-out 1.2s infinite;
+  animation: cara-destello 1.1s ease-in-out 1 both;
 }
 @keyframes cara-destello {
   0%, 100% { opacity: 0; transform: scale(0.2) rotate(0deg); }
   20% { opacity: 1; transform: scale(1) rotate(45deg); }
   40% { opacity: 0; transform: scale(0.4) rotate(90deg); }
-}
-
-/* Parallax: la mascota sigue un poco al mouse (variables desde JS, solo PC) */
-/* Solo en PC con mouse: en el celular la transformación 3D obligaría a
-   redibujar la mascota con la GPU sin ningún beneficio. */
-@media (min-width: 1024px) and (pointer: fine) {
-  .parallax-mouse {
-    transform: perspective(900px) rotateY(var(--px, 0deg)) rotateX(var(--py, 0deg));
-    transition: transform 0.4s ease-out;
-    will-change: transform;
-  }
 }
 
 /* Secciones que aparecen al hacer scroll (sin JS; si el navegador no lo
@@ -463,15 +495,14 @@
 /* Sin animaciones para quien las desactive en su sistema */
 @media (prefers-reduced-motion: reduce) {
   .anim-fondo-a, .anim-fondo-b, .anim-particula, .anim-entrada, .anim-flotar,
-  .anim-halo, .anim-salto, .aparecer, .anim-vida, .anim-sombra, .anim-sombra-salto,
-  .brazo-respira, .brazo-gesto, .mano-gesto, .mascota[data-gesto] .anim-saludo,
+  .anim-halo, .aparecer, .anim-sombra, .brazo-respira, .brazo-gesto, .mano-gesto,
+  .anim-saludo, .celebra-salto, .celebra-sombra, .cara-ojo, .cara-boca,
   .cara-parpado, .cara-brillo, .cara-destello {
     animation: none !important;
   }
   .cara-brillo { opacity: 0.85; }
-  .cara-destello { opacity: 0; }
-  .cara-mirada { transform: none !important; }
-  .cara-mirada, .cara-ojo, .cara-boca { transition: none; }
-  .parallax-mouse { transform: none !important; transition: none; }
+  /* Sin destello ni confeti */
+  .celebra-brillo, .celebra-confeti, .cara-destello { display: none; }
+  .cara-ojo, .cara-boca { transition: none; }
   html { scroll-behavior: auto; }
 }

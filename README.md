@@ -469,8 +469,10 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - **Logos:** `public/brand/` (copiados del manual de marca, sin deformar). Favicon e íconos del
   celular: `src/app/favicon.ico`, `icon.png`, `apple-icon.png` y `public/brand/icono-*.png`.
 - **Mascota:** `public/brand/mascota.webp` (965×1200, ~100 KB) y `mascota.png` de respaldo. Componente
-  `src/components/mascota.tsx` (entrada con rebote, flotación, halo, parallax en PC y saludo al pasar por
-  "Quiero ser referente"). Todas las animaciones son CSS y se apagan con "reducir movimiento" del sistema.
+  `src/components/mascota.tsx`. Animación autónoma, sin depender del mouse: entrada con rebote, flotación,
+  halo, saludo con el brazo cada 6–8 s y parpadeo. En `/gracias`, una celebración de ~2 s que se ve una
+  sola vez al cargar (salto, ojos felices, brazos arriba, destello y confeti de marca). Solo `transform` y
+  `opacity`, contenedor de tamaño fijo (sin saltos de diseño) y todo se apaga con "reducir movimiento".
 - **Bonos del inicio:** se leen de la tabla `planes` y se guardan en caché 1 hora (`bonosPublicos` en
   `src/lib/planes.ts`).
 - **Correos:** los de la app están en `src/lib/correo.ts`; las plantillas para Supabase Auth

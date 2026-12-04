@@ -107,7 +107,7 @@ async function ContenidoPanel() {
       {/* Bienvenida: saludo y link a la izquierda, mascota a la derecha "señalándolos" */}
       <section
         aria-labelledby="saludo-panel"
-        className="zona-saludo borde-degradado grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-4 gap-y-5 rounded-3xl p-5 sm:grid-cols-[minmax(0,1fr)_8rem] sm:p-7 md:grid-cols-[minmax(0,1fr)_11rem] md:gap-x-8 lg:grid-cols-[minmax(0,1fr)_13rem] lg:px-10"
+        className="borde-degradado grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-4 gap-y-5 rounded-3xl p-5 sm:grid-cols-[minmax(0,1fr)_8rem] sm:p-7 md:grid-cols-[minmax(0,1fr)_11rem] md:gap-x-8 lg:grid-cols-[minmax(0,1fr)_13rem] lg:px-10"
       >
         <div className="grid gap-1.5 self-center">
           <p className="text-xs font-bold tracking-[0.2em] text-sea-green uppercase">Mi panel de referente</p>
@@ -130,12 +130,11 @@ async function ContenidoPanel() {
         <div className="w-full py-2 md:row-span-2">
           <Mascota
             prioridad
-            parallax
             sizes="(min-width: 1024px) 208px, (min-width: 768px) 176px, (min-width: 640px) 128px, 96px"
           />
         </div>
 
-        <div className="dispara-saludo col-span-2 flex min-w-0 flex-col gap-2 md:col-span-1">
+        <div className="col-span-2 flex min-w-0 flex-col gap-2 md:col-span-1">
           <h2 className="text-base font-bold">Tu link de referido</h2>
           <p className="text-sm text-muted-foreground">
             Compártelo con proveedores y marcas. Cuando se registren con él, aparecerán abajo.

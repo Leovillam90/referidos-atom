@@ -4,30 +4,38 @@ import { useEffect, useRef } from "react";
 
 /** Duración del saludo (igual que la animación brazo-saludo en globals.css). */
 const DURACION_SALUDO = 1500;
-/** Al cargar, saluda cuando la entrada (rebote) ya casi terminó. */
-const ESPERA_AL_CARGAR = 800;
+/** Primer saludo: cuando la entrada (rebote) ya terminó. */
+const PRIMER_SALUDO = 1600;
+/** Con celebración, el primer saludo llega cuando esta termina (espera 0,7 s + 2 s + pausa). */
+const PRIMER_SALUDO_TRAS_CELEBRAR = 4200;
+/** Fin de la celebración (espera 0,7 s + 2 s, ver globals.css) más un margen. */
+const FIN_CELEBRACION = 2900;
+/** Entre un saludo y el siguiente: 6–8 s (aleatorio, para que se vea natural). */
+const INTERVALO_MIN = 6000;
+const INTERVALO_MAX = 8000;
 
 /*
- * Contenedor de la mascota que dispara el saludo con el brazo:
- *  - al cargar (si saludarAlCargar),
- *  - al pasar el mouse por la mascota o al tocarla en el celular,
- *  - al pasar por un botón .dispara-saludo de la misma .zona-saludo
- *    (ej. "Quiero ser referente"), o al enfocarlo con el teclado.
- * El saludo se marca con data-gesto="saludar" y lo anima el CSS.
- * Con prefers-reduced-motion no saluda (los brazos se quedan quietos).
+ * Contenedor de la mascota que la hace saludar SOLA, en bucle: cada 6–8 s
+ * levanta el brazo (data-gesto="saludar", lo anima el CSS). No escucha el
+ * mouse, el teclado ni los toques: la animación no depende de la persona y
+ * nunca interfiere con el formulario.
+ *
+ * La celebración de /gracias (data-celebrar) es solo CSS y corre una vez al
+ * cargar; aquí se espera a que termine antes del primer saludo y luego se
+ * quita el atributo, para que el CSS no la repita nunca.
+ * Con prefers-reduced-motion no saluda; con la pestaña oculta, tampoco.
  */
 export function MascotaGestos({
   className,
-  saludarAlCargar = false,
+  style,
   puedeSaludar = true,
   celebrar = false,
   children,
 }: {
   className?: string;
-  saludarAlCargar?: boolean;
-  /** false: no saluda (ej. la mascota triste de la página de error). */
+  style?: React.CSSProperties;
+  /** false: no saluda (ej. la mascota triste o quieta de las páginas de error). */
   puedeSaludar?: boolean;
-  /** Celebración continua (/gracias): la anima el CSS con data-gesto="celebrar". */
   celebrar?: boolean;
   children: React.ReactNode;
 }) {
@@ -35,47 +43,39 @@ export function MascotaGestos({
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || celebrar || !puedeSaludar) return;
+    if (!el || !celebrar) return;
+    const fin = window.setTimeout(() => delete el.dataset.celebrar, FIN_CELEBRACION);
+    return () => clearTimeout(fin);
+  }, [celebrar]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !puedeSaludar) return;
     const quieto = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let siguiente = 0;
     let fin = 0;
-    let inicio = 0;
 
+    function programar(espera: number) {
+      siguiente = window.setTimeout(saludar, espera);
+    }
     function saludar() {
-      if (quieto.matches || el!.dataset.gesto === "saludar") return;
-      el!.dataset.gesto = "saludar";
-      fin = window.setTimeout(() => delete el!.dataset.gesto, DURACION_SALUDO);
-    }
-    function alEntrar(e: PointerEvent) {
-      if (e.pointerType === "mouse") saludar();
-    }
-    function alTocar(e: PointerEvent) {
-      if (e.pointerType !== "mouse") saludar();
-    }
-
-    if (saludarAlCargar) inicio = window.setTimeout(saludar, ESPERA_AL_CARGAR);
-    el.addEventListener("pointerenter", alEntrar);
-    el.addEventListener("pointerdown", alTocar);
-
-    const botones = Array.from(el.closest(".zona-saludo")?.querySelectorAll<HTMLElement>(".dispara-saludo") ?? []);
-    for (const b of botones) {
-      b.addEventListener("pointerenter", alEntrar);
-      b.addEventListener("focusin", saludar);
-    }
-
-    return () => {
-      clearTimeout(inicio);
-      clearTimeout(fin);
-      el.removeEventListener("pointerenter", alEntrar);
-      el.removeEventListener("pointerdown", alTocar);
-      for (const b of botones) {
-        b.removeEventListener("pointerenter", alEntrar);
-        b.removeEventListener("focusin", saludar);
+      if (!quieto.matches && !document.hidden) {
+        el!.dataset.gesto = "saludar";
+        fin = window.setTimeout(() => delete el!.dataset.gesto, DURACION_SALUDO);
       }
+      programar(INTERVALO_MIN + Math.random() * (INTERVALO_MAX - INTERVALO_MIN));
+    }
+
+    programar(celebrar ? PRIMER_SALUDO_TRAS_CELEBRAR : PRIMER_SALUDO);
+    return () => {
+      clearTimeout(siguiente);
+      clearTimeout(fin);
+      delete el.dataset.gesto;
     };
-  }, [saludarAlCargar, puedeSaludar, celebrar]);
+  }, [puedeSaludar, celebrar]);
 
   return (
-    <div ref={ref} className={className} data-gesto={celebrar ? "celebrar" : undefined}>
+    <div ref={ref} className={className} style={style} data-celebrar={celebrar ? "" : undefined}>
       {children}
     </div>
   );

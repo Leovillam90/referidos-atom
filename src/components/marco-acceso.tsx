@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
  */
 export function MarcoAcceso({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className="relative isolate flex flex-1 flex-col overflow-x-clip">
+    // overflow-clip: el movimiento de la mascota (transform) nunca agranda el
+    // área de scroll, así no aparecen barras que muevan la página.
+    <div className="relative isolate flex flex-1 flex-col overflow-clip">
       <FondoDigital className="fixed print:hidden" />
       <main
         className={cn(
@@ -36,7 +38,8 @@ export function MarcoAcceso({ children, className }: { children: React.ReactNode
 /**
  * Contenido + mascota. En PC: contenido a la izquierda y mascota grande a la
  * derecha (su mano abierta "señala" el contenido). En celular: mascota
- * pequeña arriba (o se oculta con enMovil={false}).
+ * pequeña arriba (o se oculta con enMovil={false}). La columna de la mascota
+ * tiene tamaño fijo: su animación nunca mueve el formulario.
  */
 export function ConMascota({
   children,
@@ -45,16 +48,14 @@ export function ConMascota({
   prioridad = false,
   expresion,
   celebrar,
-  saludarAlCargar,
 }: {
   children: React.ReactNode;
-  movimiento?: "flotar" | "saltar" | "quieta";
+  movimiento?: "flotar" | "quieta";
   enMovil?: boolean;
   prioridad?: boolean;
   expresion?: Expresion;
+  /** Celebración de una sola vez al cargar (/gracias). */
   celebrar?: boolean;
-  /** Saluda con el brazo al entrar (ej. el formulario del referido). */
-  saludarAlCargar?: boolean;
 }) {
   return (
     <div className="grid w-full max-w-6xl items-center justify-items-center gap-4 lg:grid-cols-[minmax(0,36rem)_minmax(0,1fr)] lg:gap-14">
@@ -62,11 +63,9 @@ export function ConMascota({
         <Mascota
           sizes="(min-width: 1024px) 416px, (min-width: 640px) 176px, 144px"
           movimiento={movimiento}
-          parallax
           prioridad={prioridad}
           expresion={expresion}
           celebrar={celebrar}
-          saludarAlCargar={saludarAlCargar}
         />
       </div>
       <div className="flex w-full justify-center">{children}</div>

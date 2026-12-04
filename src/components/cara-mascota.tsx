@@ -11,8 +11,8 @@ import { useEffect, useId, useRef } from "react";
  * parpadear o cambiar de expresión no se vean los de la imagen.
  *
  * Capas: parche (fijo) · brillo (copia desenfocada que pulsa con opacity,
- * barato para la GPU) · trazo nítido. El parpadeo, la mirada y la expresión
- * se controlan con atributos/variables CSS en el contenedor (.cara).
+ * barato para la GPU) · trazo nítido. El parpadeo y la expresión se
+ * controlan con atributos CSS en el contenedor (.cara). No sigue al mouse.
  */
 
 export type Expresion = "normal" | "feliz" | "triste" | "confundida";
@@ -62,7 +62,7 @@ function Lienzo({ children, className }: { children: React.ReactNode; className?
   );
 }
 
-export function CaraMascota({ expresion = "normal", celebrar = false }: { expresion?: Expresion; celebrar?: boolean }) {
+export function CaraMascota({ expresion = "normal" }: { expresion?: Expresion }) {
   const ref = useRef<HTMLDivElement>(null);
   // Ids únicos para los filtros (puede haber dos mascotas en la misma página)
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -95,49 +95,11 @@ export function CaraMascota({ expresion = "normal", celebrar = false }: { expres
     };
   }, []);
 
-  // En PC: los ojos miran levemente hacia el mouse.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const apto = window.matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
-    let cuadro = 0;
-
-    function mover(e: PointerEvent) {
-      cancelAnimationFrame(cuadro);
-      cuadro = requestAnimationFrame(() => {
-        const r = el!.getBoundingClientRect();
-        if (r.width === 0) return;
-        const dx = (e.clientX - (r.left + r.width / 2)) / 450;
-        const dy = (e.clientY - (r.top + r.height / 2)) / 350;
-        const x = Math.max(-1, Math.min(1, dx)) * 9;
-        const y = Math.max(-1, Math.min(1, dy)) * 6;
-        el!.style.setProperty("--ox", `${x.toFixed(1)}px`);
-        el!.style.setProperty("--oy", `${y.toFixed(1)}px`);
-      });
-    }
-    function activar() {
-      if (apto.matches) window.addEventListener("pointermove", mover, { passive: true });
-      else {
-        window.removeEventListener("pointermove", mover);
-        el!.style.removeProperty("--ox");
-        el!.style.removeProperty("--oy");
-      }
-    }
-    activar();
-    apto.addEventListener("change", activar);
-    return () => {
-      cancelAnimationFrame(cuadro);
-      window.removeEventListener("pointermove", mover);
-      apto.removeEventListener("change", activar);
-    };
-  }, []);
-
   return (
     <div
       ref={ref}
       aria-hidden
       data-expresion={expresion}
-      data-celebrar={celebrar ? "" : undefined}
       className="cara pointer-events-none absolute"
       style={{
         left: `${(VISTA.x / IMG.ancho) * 100}%`,
@@ -179,13 +141,13 @@ export function CaraMascota({ expresion = "normal", celebrar = false }: { expres
   );
 }
 
-/** Destellos alrededor de la cabeza (celebración en /gracias). */
+/** Destellos alrededor de la cabeza (celebración en /gracias, una sola vez). */
 export function Destellos() {
   const destellos = [
-    { left: "18%", top: "6%", size: "9%", delay: "0s", color: "#0de8c0" },
-    { left: "78%", top: "4%", size: "7%", delay: "0.5s", color: "#c81fda" },
-    { left: "86%", top: "26%", size: "6%", delay: "1.1s", color: "#a6fbfc" },
-    { left: "8%", top: "28%", size: "6%", delay: "1.6s", color: "#6884c5" },
+    { left: "18%", top: "6%", size: "9%", delay: "0ms", color: "#0de8c0" },
+    { left: "78%", top: "4%", size: "7%", delay: "250ms", color: "#c81fda" },
+    { left: "86%", top: "26%", size: "6%", delay: "500ms", color: "#0de8c0" },
+    { left: "8%", top: "28%", size: "6%", delay: "750ms", color: "#6884c5" },
   ];
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0">
@@ -194,7 +156,7 @@ export function Destellos() {
           key={d.left}
           viewBox="0 0 24 24"
           className="cara-destello absolute"
-          style={{ left: d.left, top: d.top, width: d.size, animationDelay: d.delay }}
+          style={{ left: d.left, top: d.top, width: d.size, animationDelay: `calc(var(--celebra-espera) + ${d.delay})` }}
         >
           <path d="M12 0 C13 8 16 11 24 12 C16 13 13 16 12 24 C11 16 8 13 0 12 C8 11 11 8 12 0Z" fill={d.color} />
         </svg>
