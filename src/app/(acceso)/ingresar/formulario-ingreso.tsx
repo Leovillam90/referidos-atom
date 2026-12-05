@@ -11,10 +11,27 @@ const inicial: EstadoFormulario = { ok: false };
 
 export function FormularioIngreso({ claveTurnstile }: { claveTurnstile: string | null }) {
   const [estado, accion, enviando] = useActionState(enviarLinkIngreso, inicial);
+
+  // Enviado: pantalla del código. El formulario (y su Turnstile) se
+  // desmonta, así el widget se quita en vez de reiniciarse sin contenedor.
+  if (estado.ok && estado.mensaje) return <AvisoEnviado mensaje={estado.mensaje} correo={estado.correo} />;
+
+  return <CamposIngreso estado={estado} accion={accion} enviando={enviando} claveTurnstile={claveTurnstile} />;
+}
+
+function CamposIngreso({
+  estado,
+  accion,
+  enviando,
+  claveTurnstile,
+}: {
+  estado: EstadoFormulario;
+  accion: (formData: FormData) => void;
+  enviando: boolean;
+  claveTurnstile: string | null;
+}) {
   // Respaldo: si Turnstile no carga, se puede pedir el link igual (con límite estricto en el servidor)
   const robot = useTurnstile(claveTurnstile, estado, { respaldo: true });
-
-  if (estado.ok && estado.mensaje) return <AvisoEnviado mensaje={estado.mensaje} correo={estado.correo} />;
 
   return (
     <form action={accion} className="grid gap-4" noValidate>

@@ -16,9 +16,26 @@ const inicial: EstadoFormulario = { ok: false };
 
 export function FormularioRegistro({ claveTurnstile }: { claveTurnstile: string | null }) {
   const [estado, accion, enviando] = useActionState(registrarReferente, inicial);
-  const robot = useTurnstile(claveTurnstile, estado);
 
+  // Enviado: pantalla del código. El formulario (y su Turnstile) se
+  // desmonta, así el widget se quita en vez de reiniciarse sin contenedor.
   if (estado.ok && estado.mensaje) return <AvisoEnviado mensaje={estado.mensaje} correo={estado.correo} />;
+
+  return <CamposRegistro estado={estado} accion={accion} enviando={enviando} claveTurnstile={claveTurnstile} />;
+}
+
+function CamposRegistro({
+  estado,
+  accion,
+  enviando,
+  claveTurnstile,
+}: {
+  estado: EstadoFormulario;
+  accion: (formData: FormData) => void;
+  enviando: boolean;
+  claveTurnstile: string | null;
+}) {
+  const robot = useTurnstile(claveTurnstile, estado);
 
   const e = estado.errores ?? {};
   const v = estado.valores ?? {};

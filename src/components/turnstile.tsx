@@ -198,8 +198,14 @@ export function useTurnstile(
     }
   }
   useEffect(() => {
-    if (!widget.current || !window.turnstile) return;
-    window.turnstile.reset(widget.current);
+    // Sin contenedor en la página (el formulario ya no se muestra) no hay nada que reiniciar
+    if (!widget.current || !window.turnstile || !contenedor.current?.isConnected) return;
+    try {
+      window.turnstile.reset(widget.current);
+    } catch (e) {
+      console.warn("[turnstile] no se pudo reiniciar el widget:", e);
+      return;
+    }
     vigilar.current();
   }, [reinicioVisto]);
 
