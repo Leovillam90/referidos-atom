@@ -1,0 +1,164 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { traerTodo } from "@/lib/datos-admin";
+import type { EstadoBono } from "@/lib/estados";
+import type { EstadoCita, Etapa, EtapaAutomatica, MotivoPerdida, ResultadoNota, TipoCita, TipoNota } from "./etapas";
+import type { CitaResumen, FilaComercial } from "./filtros";
+import type { Plantilla } from "./plantillas";
+
+// Todas estas lecturas van con la SESIÓN del usuario (super_admin o
+// comercial). La base filtra por rol y asignación: comercial_lista y
+// comercial_ficha solo devuelven lo que le corresponde, y RLS hace lo mismo
+// en las tablas comercial_*. El comercial nunca recibe nada del bono.
+
+export type MiembroEquipo = { user_id: string; correo: string; rol: "super_admin" | "comercial" };
+
+/** El equipo (super_admin y comerciales activos), para elegir responsable. */
+export async function traerEquipo(supabase: SupabaseClient): Promise<MiembroEquipo[]> {
+  const { data, error } = await supabase.rpc("comercial_equipo");
+  if (error) throw new Error(error.message);
+  return (data ?? []) as MiembroEquipo[];
+}
+
+/** "ana.perez@atom.co" → "ana.perez" (para mostrar el responsable corto). */
+export function nombreCorto(correo: string | null | undefined) {
+  return correo ? correo.split("@")[0] : "—";
+}
+
+type FilaBD = Omit<FilaComercial, "citas"> & { estado_bono: EstadoBono | null };
+
+/** Las fichas que le corresponden a quien consulta, con sus citas agendadas. */
+export async function traerFilasComerciales(supabase: SupabaseClient): Promise<FilaComercial[]> {
+  const [fichas, citas] = await Promise.all([
+    traerTodo<FilaBD>(async (desde, hasta) => {
+      const r = await supabase.rpc("comercial_lista").range(desde, hasta);
+      return { data: r.data as FilaBD[] | null, error: r.error };
+    }),
+    traerTodo<CitaResumen & { referido_id: string }>((desde, hasta) =>
+      supabase
+        .from("comercial_citas")
+        .select("id, referido_id, tipo, inicio, duracion_min, responsable_id")
+        .eq("estado", "agendada")
+        .order("inicio", { ascending: true })
+        .range(desde, hasta)
+        .returns<(CitaResumen & { referido_id: string })[]>(),
+    ),
+  ]);
+
+  const citasPorReferido = new Map<string, CitaResumen[]>();
+  for (const c of citas) {
+    const lista = citasPorReferido.get(c.referido_id) ?? [];
+    lista.push({ id: c.id, tipo: c.tipo, inicio: c.inicio, duracion_min: c.duracion_min, responsable_id: c.responsable_id });
+    citasPorReferido.set(c.referido_id, lista);
+  }
+  return fichas.map((f) => ({ ...f, citas: citasPorReferido.get(f.referido_id) ?? [] }));
+}
+
+export type FichaComercial = {
+  referido_id: string;
+  etapa: Etapa;
+  etapa_desde: string;
+  etapa_antes_activacion: Etapa | null;
+  motivo_perdida: MotivoPerdida | null;
+  motivo_perdida_detalle: string | null;
+  responsable_id: string | null;
+  proxima_accion: string | null;
+  proxima_accion_en: string | null;
+  no_contactar: boolean;
+  no_contactar_desde: string | null;
+  no_contactar_motivo: string | null;
+  ultimo_contacto_en: string | null;
+  ultima_gestion_en: string | null;
+  creado_en: string;
+};
+
+/** Lo que el equipo ve del referido para contactarlo (sin nada del bono). */
+export type ReferidoComercial = {
+  id: string;
+  nombre: string | null;
+  correo: string;
+  telefono: string;
+  tipo: "proveedor" | "marca";
+  plan_solicitado: string | null;
+  plan_nombre: string | null;
+  registrado_en: string;
+  referente_nombre: string | null;
+  autorizado_en: string | null;
+  version_politica: string | null;
+};
+
+export type NotaComercial = {
+  id: string;
+  tipo: TipoNota;
+  resultado: ResultadoNota;
+  texto: string | null;
+  creado_por_correo: string | null;
+  creado_en: string;
+};
+
+export type CitaComercial = {
+  id: string;
+  tipo: TipoCita;
+  inicio: string;
+  duracion_min: number;
+  responsable_id: string | null;
+  enlace: string | null;
+  notas: string | null;
+  estado: EstadoCita;
+  realizada_en: string | null;
+  realizada_por: string | null;
+  creado_en: string;
+};
+
+export type EntradaHistorialComercial = {
+  id: string;
+  usuario_correo: string | null;
+  accion: string;
+  detalle: Record<string, unknown>;
+  creado_en: string;
+};
+
+export type FichaCompleta = {
+  referido: ReferidoComercial;
+  ficha: FichaComercial;
+  notas: NotaComercial[];
+  citas: CitaComercial[];
+  historial: EntradaHistorialComercial[];
+  /** Etapa que pone el módulo de activaciones (null = no tiene activación) */
+  etapa_automatica: EtapaAutomatica | null;
+};
+
+/** Todo lo de un referido para su ficha. null si no existe o no le corresponde a quien consulta. */
+export async function traerFichaComercial(supabase: SupabaseClient, referidoId: string): Promise<FichaCompleta | null> {
+  const { data, error } = await supabase.rpc("comercial_ficha", { p_referido: referidoId });
+  if (error) throw new Error(error.message);
+  return (data as FichaCompleta | null) ?? null;
+}
+
+export async function traerPlantillas(supabase: SupabaseClient): Promise<Plantilla[]> {
+  const { data, error } = await supabase
+    .from("comercial_plantillas")
+    .select("clave, titulo, texto")
+    .order("clave")
+    .returns<Plantilla[]>();
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+export type CitaIcs = {
+  id: string;
+  tipo: TipoCita;
+  inicio: string;
+  duracion_min: number;
+  enlace: string | null;
+  notas: string | null;
+  estado: EstadoCita;
+  referido_nombre: string | null;
+};
+
+/** Una cita para el .ics. null si no existe o no le corresponde a quien consulta. */
+export async function traerCita(supabase: SupabaseClient, id: string): Promise<CitaIcs | null> {
+  const { data, error } = await supabase.rpc("comercial_cita_ics", { p_cita: id });
+  if (error) throw new Error(error.message);
+  return (data as CitaIcs | null) ?? null;
+}

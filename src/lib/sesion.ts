@@ -18,7 +18,8 @@ export type Referente = {
 
 export type ReferidoDelPanel = {
   id: string;
-  nombre: string | null;
+  /** Nombre PARCIAL ('Ana M.'): el referente no ve el nombre completo de sus referidos */
+  nombre_parcial: string | null;
   /** Pista del correo ('an•••@gmail.com'): el referente no ve los datos de contacto */
   correo_oculto: string | null;
   plan_solicitado: string | null;
@@ -53,17 +54,20 @@ export async function exigirUsuario() {
 export async function obtenerPanelReferente() {
   const { supabase, usuario } = await exigirUsuario();
 
-  const [{ data: referente }, { data: esSuperAdmin }] = await Promise.all([
+  const [{ data: referente }, { data: esSuperAdmin }, { data: esComercial }] = await Promise.all([
     supabase
       .from("referentes")
       .select("id, nombre, correo, telefono, cuenta_dropi, codigo, activo, suspendido, created_at")
       .eq("id", usuario.id)
       .maybeSingle<Referente>(),
     supabase.rpc("es_super_admin"),
+    supabase.rpc("es_comercial"),
   ]);
 
   if (!referente) {
-    return { usuario, referente: null, referidos: [], planes: [], esSuperAdmin: esSuperAdmin === true };
+    return {
+      usuario, referente: null, referidos: [], planes: [], esSuperAdmin: esSuperAdmin === true, esComercial: esComercial === true,
+    };
   }
   // Suspendido: no ve su información (la base de datos tampoco se la entrega)
   if (referente.suspendido) {
@@ -74,7 +78,7 @@ export async function obtenerPanelReferente() {
     supabase
       .from("referidos")
       .select(
-        "id, nombre, correo_oculto, plan_solicitado, plan_afiliado_id, plan_hoja, afiliado_atom, bono, estado_bono, " +
+        "id, nombre_parcial, correo_oculto, plan_solicitado, plan_afiliado_id, plan_hoja, afiliado_atom, bono, estado_bono, " +
           "vence_en, fecha_por_pagar, bono_fijado_en, created_at, " +
           "pago:pagos(id, fecha_pago)",
       )

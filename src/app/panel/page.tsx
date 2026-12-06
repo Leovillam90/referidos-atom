@@ -59,7 +59,24 @@ function CargandoPanel() {
 }
 
 async function ContenidoPanel() {
-  const { referente, referidos, planes, esSuperAdmin } = await obtenerPanelReferente();
+  const panel = await obtenerPanelReferente();
+  const { referente, referidos, planes, esSuperAdmin } = panel;
+
+  if (!referente && "esComercial" in panel && panel.esComercial) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Cuenta del equipo comercial</CardTitle>
+          <CardDescription>Desde la gestión comercial ves los referidos que tienes asignados para contactarlos.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/admin/comercial" className={buttonVariants()}>
+            Ir a la gestión comercial
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (!referente) {
     return (
@@ -212,7 +229,7 @@ function TablaReferidos({ referidos, planes }: { referidos: ReferidoDelPanel[]; 
           <TableRow key={r.id}>
             <TableCell data-label="Referido">
               <div className="grid">
-                <span className="font-medium">{r.nombre ?? r.correo_oculto ?? "Referido"}</span>
+                <span className="font-medium">{r.nombre_parcial ?? r.correo_oculto ?? "Referido"}</span>
                 <span className="text-xs text-muted-foreground">{formatoFecha(r.created_at)}</span>
               </div>
             </TableCell>

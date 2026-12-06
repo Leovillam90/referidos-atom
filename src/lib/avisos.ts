@@ -6,10 +6,10 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
 export async function avisarAlReferente(referidoId: string, diasVigencia: number | null) {
   const { data: r } = await crearClienteAdmin()
     .from("referidos")
-    .select("nombre, correo_oculto, bono, estado_bono, plan_solicitado, referente:referentes(nombre, correo), plan:planes!referidos_plan_solicitado_fkey(nombre)")
+    .select("nombre_parcial, correo_oculto, bono, estado_bono, plan_solicitado, referente:referentes(nombre, correo), plan:planes!referidos_plan_solicitado_fkey(nombre)")
     .eq("id", referidoId)
     .maybeSingle<{
-      nombre: string | null;
+      nombre_parcial: string | null;
       correo_oculto: string | null;
       bono: number | string | null;
       estado_bono: string;
@@ -19,8 +19,8 @@ export async function avisarAlReferente(referidoId: string, diasVigencia: number
   if (!r?.referente) return;
   const correo = correoNuevoReferido({
     referenteNombre: r.referente.nombre,
-    // Al referente nunca se le envía el correo de su referido (solo una pista)
-    referidoNombre: r.nombre ?? r.correo_oculto ?? "Tu referido",
+    // Al referente nunca se le envía el correo ni el nombre completo de su referido (solo «Ana M.» o una pista)
+    referidoNombre: r.nombre_parcial ?? r.correo_oculto ?? "Tu referido",
     plan: r.plan?.nombre ?? null,
     bono: r.bono === null ? null : Number(r.bono),
     yaCliente: r.estado_bono === "ya_cliente",

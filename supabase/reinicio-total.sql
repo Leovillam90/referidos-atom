@@ -10,7 +10,9 @@
 --    pagos, registros_intentos, lotes_activaciones,
 --    lotes_activaciones_filas, activaciones, activaciones_vinculos,
 --    notas_ajuste_pago, bitacora_activaciones, ejecuciones_cruce,
---    errores_sistema, resumenes_admin, reglas_historial, super_admins
+--    errores_sistema, resumenes_admin, reglas_historial, super_admins,
+--    comercial_referidos, comercial_notas, comercial_citas, comercial_historial,
+--    usuarios_comerciales, usuarios_comerciales_historial
 --    + TODOS los usuarios de auth.users (y en cascada sus identidades,
 --      sesiones y tokens de auth.*).
 --    (En el esquema no existen tablas de campañas ni de PQR/soporte. Si
@@ -20,7 +22,7 @@
 --
 --  CONSERVA (configuración):
 --    planes (con sus alias), reglas_programa, telefonos_bloqueados,
---    dominios_correo_temporales, y todas las tablas, funciones,
+--    dominios_correo_temporales, comercial_plantillas, y todas las tablas, funciones,
 --    disparadores, políticas RLS y buckets.
 --    Nota: en telefonos_bloqueados y dominios_correo_temporales la
 --    columna creado_por queda en null (apuntaba a usuarios de prueba que
@@ -51,9 +53,12 @@ declare
     'referentes', 'referentes_historial', 'referidos', 'referidos_historial', 'pagos',
     'registros_intentos', 'lotes_activaciones', 'lotes_activaciones_filas', 'activaciones',
     'activaciones_vinculos', 'notas_ajuste_pago', 'bitacora_activaciones', 'ejecuciones_cruce',
-    'errores_sistema', 'resumenes_admin', 'reglas_historial', 'super_admins'];
+    'errores_sistema', 'resumenes_admin', 'reglas_historial', 'super_admins',
+    'comercial_referidos', 'comercial_notas', 'comercial_citas', 'comercial_historial',
+    'usuarios_comerciales', 'usuarios_comerciales_historial'];
   -- Tablas de configuración (no se tocan)
-  v_conservar text[] := array['planes', 'reglas_programa', 'telefonos_bloqueados', 'dominios_correo_temporales'];
+  v_conservar text[] := array['planes', 'reglas_programa', 'telefonos_bloqueados', 'dominios_correo_temporales',
+                               'comercial_plantillas'];
 
   v_sin_clasificar text;
   v_config_antes jsonb;

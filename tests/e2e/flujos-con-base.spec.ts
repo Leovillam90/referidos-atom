@@ -151,6 +151,13 @@ test.describe("flujos con base de pruebas", () => {
     await expect(page).toHaveURL(/\/panel/);
     const r = await page.request.get("/admin/exportar?vista=referidos");
     expect(r.status()).toBe(403);
+    // Gestión comercial: ni la lista, ni la ficha, ni la exportación, ni el .ics
+    await page.goto("/admin/comercial");
+    await expect(page).toHaveURL(/\/panel/);
+    await page.goto(`/admin/comercial/${referidoId || "00000000-0000-0000-0000-000000000000"}`);
+    await expect(page).toHaveURL(/\/panel/);
+    expect((await page.request.get("/admin/comercial/exportar")).status()).toBe(403);
+    expect((await page.request.get("/admin/comercial/citas/00000000-0000-0000-0000-000000000000/ics")).status()).toBe(403);
   });
 
   test("suspensión: el link del referente deja de funcionar", async ({ page }) => {

@@ -169,7 +169,7 @@ export function correoPagoRegistrado(d: {
 /**
  * Al referente cuando el bono de un referido pasa a «por pagar» (cumplió
  * la permanencia). Es el ÚNICO aviso de bono: nunca se envía al cargar
- * una activación. Del referido solo va el nombre o la pista del correo.
+ * una activación. Del referido solo va el nombre parcial ('Ana M.') o la pista del correo.
  */
 export function correoBonoPorPagar(d: { referenteNombre: string; referidoNombre: string; bono: number | null }) {
   const panel = `${urlSitio()}/panel`;

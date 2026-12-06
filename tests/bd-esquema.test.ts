@@ -136,7 +136,7 @@ test("anon solo puede ejecutar funciones inofensivas (normalizar datos, sin leer
     order by 1`);
   const permitidas = new Set([
     "normalizar_telefono", "normalizar_correo_identidad", "normalizar_dropi", "normalizar_dropi_telefono",
-    "identificadores_persona", "normalizar_nombre_plan", "ocultar_correo", "celular_pais", "telefono_es_falso",
+    "identificadores_persona", "normalizar_nombre_plan", "ocultar_correo", "nombre_parcial", "celular_pais", "telefono_es_falso",
     "bloquear_identidad", "generar_codigo_referente",
   ]);
   const sobran = filas.filter((f) => !permitidas.has(f.proname));
@@ -158,6 +158,10 @@ test("funciones de super_admin y del servidor: authenticated no ejecuta las del 
     "simular_activacion(jsonb, text, uuid)", "soltar_vinculos(uuid, boolean)", "restaurar_referido(uuid, jsonb)",
     "anotar_bitacora(text, uuid, uuid, uuid, jsonb, jsonb, text)", "fijar_contexto_bitacora(jsonb)",
     "archivos_activaciones_por_borrar()", "marcar_archivos_borrados(uuid[])", "marcar_revision_sin_hoja()",
+    // Gestión comercial: internas (las llaman las acciones y los disparadores)
+    "comercial_tiene_activacion(uuid)", "comercial_anotar(uuid, text, jsonb)", "comercial_ficha_para_editar(uuid)",
+    "comercial_sincronizar_activacion(uuid)", "comercial_etapa_automatica(uuid)", "comercial_exigir_equipo()",
+    "comercial_es_del_equipo(uuid)",
   ];
   for (const f of soloServidor) {
     const [r] = await b.sql<{ puede: boolean }>(

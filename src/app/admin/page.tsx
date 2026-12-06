@@ -31,6 +31,7 @@ import { formatoTelefono } from "@/lib/telefono";
 import { cn } from "@/lib/utils";
 import { SaludSistema } from "./salud-sistema";
 import { ResumenDiario } from "./resumen-diario";
+import { EquipoComercial } from "./equipo-comercial";
 import { TablaReferidos } from "./tabla-referidos";
 import { EncabezadoAdmin } from "./encabezado";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
@@ -135,6 +136,8 @@ async function Contenido({
       <SaludSistema supabase={supabase} />
 
       <ResumenDiario supabase={supabase} usuarioId={usuario.id} />
+
+      <EquipoComercial supabase={supabase} />
 
       {enRevision > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm">
