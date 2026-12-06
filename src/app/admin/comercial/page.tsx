@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { Download, MessageSquareText, Phone } from "lucide-react";
+import { BadgeDollarSign, Download, MessageSquareText, Phone, Sun } from "lucide-react";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,7 @@ import {
   filtrosAUrl,
   leerFiltros,
   ordenarParaTrabajar,
+  type FilaComercial,
   type FiltrosComercial,
 } from "@/lib/comercial/filtros";
 import { nombreCorto, traerEquipo, traerFilasComerciales } from "@/lib/comercial/datos";
@@ -61,7 +62,7 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
   return (
     <>
       <ActualizadorTiempoReal
-        tablas={["referidos", "comercial_referidos", "comercial_citas", "comercial_notas"]}
+        tablas={["referidos", "comercial_referidos", "comercial_citas", "comercial_notas", "comercial_pagos_informados"]}
         canal="comercial-lista"
       />
 
@@ -89,6 +90,8 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
         </div>
         )}
       </div>
+
+      <MiDia filas={filas} esAdmin={esAdmin} ahora={ahora} />
 
       <nav aria-label="Etapas" className="flex gap-2 overflow-x-auto pb-1">
         {[{ id: "todas" as const, titulo: "Todas" }, ...ETAPAS].map((e) => {
@@ -225,6 +228,9 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
                           <span className="text-xs text-muted-foreground">{formatoTelefono(r.telefono)}</span>
                           <MarcaAlerta ficha={r} ahora={ahora} />
                           {r.no_contactar && <MarcaNoContactar />}
+                          {r.pago_informado_en && (
+                            <span className="text-xs font-bold text-steel-pink">Pago informado: falta registrar la activación</span>
+                          )}
                         </Link>
                       </TableCell>
                       <TableCell data-label="Etapa">
@@ -281,5 +287,89 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+/**
+ * «Mi día»: lo que hay que atender hoy. Arriba, los pagos que informó el
+ * equipo comercial (el super_admin registra la activación); después, las
+ * citas de hoy y las fichas atrasadas, con enlace a cada vista.
+ */
+function MiDia({ filas, esAdmin, ahora }: { filas: FilaComercial[]; esAdmin: boolean; ahora: number }) {
+  const base = leerFiltros({});
+  const contar = (vista: FiltrosComercial["vista"]) => aplicarFiltros(filas, { ...base, vista }, ahora).length;
+  const pagos = filas
+    .filter((r) => r.pago_informado_en)
+    .sort((a, b) => a.pago_informado_en!.localeCompare(b.pago_informado_en!));
+  const rapidas = [
+    { vista: "citas_hoy" as const, titulo: "Citas de hoy", n: contar("citas_hoy"), alerta: false },
+    { vista: "vencidas" as const, titulo: "Acciones vencidas", n: contar("vencidas"), alerta: true },
+    { vista: "en_rojo" as const, titulo: "En rojo", n: contar("en_rojo"), alerta: true },
+    { vista: "sin_contactar" as const, titulo: "Sin contactar", n: contar("sin_contactar"), alerta: false },
+  ];
+  const nada = pagos.length === 0 && rapidas.every((x) => x.n === 0);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <Sun className="mr-1.5 inline size-5 align-[-3px]" aria-hidden />
+          Mi día
+        </CardTitle>
+        <CardDescription>{nada ? "Todo al día: no hay nada pendiente." : "Lo que hay que atender hoy."}</CardDescription>
+      </CardHeader>
+      {!nada && (
+        <CardContent className="grid gap-4">
+          {pagos.length > 0 && (
+            <section aria-labelledby="pagos-informados" className="grid gap-2">
+              <h2 id="pagos-informados" className="text-sm font-bold">
+                <BadgeDollarSign className="mr-1 inline size-4 align-[-3px] text-steel-pink" aria-hidden />
+                {esAdmin ? "Pagos informados: registra su activación" : "Pagos informados: esperando que se registre la activación"} (
+                {pagos.length})
+              </h2>
+              <ul className="grid gap-2">
+                {pagos.map((r) => (
+                  <li
+                    key={r.referido_id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-steel-pink/50 bg-steel-pink/10 p-3 text-sm"
+                  >
+                    <Link href={`/admin/comercial/${r.referido_id}`} className="grid hover:underline">
+                      <span className="font-medium">{r.nombre ?? r.correo}</span>
+                      <span className="text-xs text-muted-foreground">
+                        Informado {cuando(r.pago_informado_en!, ahora)} · {r.plan_nombre ?? "sin plan de interés"}
+                      </span>
+                    </Link>
+                    {esAdmin && (
+                      <Link
+                        href={`/admin/activaciones/nueva?referido=${r.referido_id}`}
+                        className={buttonVariants({ size: "sm" })}
+                      >
+                        Registrar activación
+                      </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {rapidas
+              .filter((x) => x.n > 0)
+              .map((x) => (
+                <Link
+                  key={x.vista}
+                  href={`/admin/comercial${filtrosAUrl({ vista: x.vista })}`}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                    x.alerta && "border-destructive/60 text-destructive",
+                  )}
+                >
+                  {x.titulo} <span className="tabular-nums opacity-80">{x.n}</span>
+                </Link>
+              ))}
+          </div>
+        </CardContent>
+      )}
+    </Card>
   );
 }

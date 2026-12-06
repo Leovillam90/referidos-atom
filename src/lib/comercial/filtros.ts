@@ -30,11 +30,13 @@ export type FilaComercial = {
   ultimo_contacto_en: string | null;
   ultima_gestion_en: string | null;
   creado_en: string;
+  /** El equipo informó que ya pagó y falta registrar la activación (null = no) */
+  pago_informado_en: string | null;
   /** Citas agendadas (no canceladas ni realizadas), de la más próxima a la más lejana */
   citas: CitaResumen[];
 };
 
-export type Vista = "todas" | "sin_contactar" | "vencidas" | "en_rojo" | "citas_hoy" | "citas_semana";
+export type Vista = "todas" | "sin_contactar" | "vencidas" | "en_rojo" | "citas_hoy" | "citas_semana" | "pago_informado";
 
 export const VISTAS: { id: Vista; titulo: string }[] = [
   { id: "todas", titulo: "Todos" },
@@ -43,6 +45,7 @@ export const VISTAS: { id: Vista; titulo: string }[] = [
   { id: "en_rojo", titulo: "En rojo" },
   { id: "citas_hoy", titulo: "Citas de hoy" },
   { id: "citas_semana", titulo: "Citas de esta semana" },
+  { id: "pago_informado", titulo: "Pago informado" },
 ];
 
 export type FiltrosComercial = {
@@ -112,6 +115,8 @@ export function aplicarFiltros(filas: FilaComercial[], f: FiltrosComercial, ahor
         return alertaFicha(r, ahora).vencida;
       case "en_rojo":
         return alertaFicha(r, ahora).roja;
+      case "pago_informado":
+        return r.pago_informado_en !== null;
       case "citas_hoy":
         return r.citas.some((c) => diaColombia(c.inicio) === hoy);
       case "citas_semana":

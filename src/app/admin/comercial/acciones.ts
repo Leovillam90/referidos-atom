@@ -10,6 +10,8 @@ import { RESULTADOS_NOTA, TIPOS_NOTA } from "@/lib/comercial/etapas";
 import {
   esquemaCambioCita,
   esquemaCita,
+  esquemaDescartarPago,
+  esquemaInformarPago,
   esquemaEtapa,
   esquemaNoContactar,
   esquemaNota,
@@ -161,6 +163,28 @@ export async function guardarPlantilla(_a: EstadoComercial, fd: FormData): Promi
     (d, s) => s.rpc("comercial_guardar_plantilla", { p_clave: d.clave, p_texto: d.texto }),
     "Plantilla guardada.",
     "plantilla",
+    true,
+  );
+}
+
+/** El referido «En activación» ya pagó: avisa a los super_admin (no crea la activación ni toca el bono). */
+export async function informarPago(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaInformarPago,
+    { id: leer(fd, "id"), nota: leer(fd, "nota") },
+    (d, s) => s.rpc("comercial_informar_pago", { p_referido: d.id, p_nota: d.nota }),
+    "Pago informado. Un super_admin registrará la activación.",
+    "informar pago",
+  );
+}
+
+export async function descartarPagoInformado(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaDescartarPago,
+    { pago: leer(fd, "pago"), motivo: leer(fd, "motivo") },
+    (d, s) => s.rpc("comercial_descartar_pago_informado", { p_id: d.pago, p_motivo: d.motivo }),
+    "Pago informado descartado.",
+    "descartar pago informado",
     true,
   );
 }

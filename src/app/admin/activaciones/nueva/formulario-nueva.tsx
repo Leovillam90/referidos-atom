@@ -27,7 +27,16 @@ type Pendiente = {
   referente: string | null;
 };
 
-type Props = { planes: { id: string; nombre: string; bono: number }[]; hoy: string; pendientes: Pendiente[]; temporales: readonly string[] };
+/** Datos ya llenos (desde «Registrar activación» de la ficha comercial). */
+export type InicialNueva = { referido: Pendiente; valores: Partial<Record<"nombre" | "correo" | "celular" | "plan", string>> };
+
+type Props = {
+  planes: { id: string; nombre: string; bono: number }[];
+  hoy: string;
+  pendientes: Pendiente[];
+  temporales: readonly string[];
+  inicial?: InicialNueva;
+};
 
 const sinTildes = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -45,10 +54,15 @@ function revisarContacto(campo: "correo" | "celular", valor: string, tipo: strin
   return r.ok ? null : r.mensaje;
 }
 
-export function FormularioNueva({ planes, hoy, pendientes, temporales }: Props) {
+export function FormularioNueva({ planes, hoy, pendientes, temporales, inicial }: Props) {
   const router = useRouter();
-  const [valores, setValores] = useState<Record<string, string>>({ tipo: "activacion_nueva", estado: "activo", plan: planes[0]?.id ?? "" });
-  const [referido, setReferido] = useState<Pendiente | null>(null);
+  const [valores, setValores] = useState<Record<string, string>>(() => ({
+    tipo: "activacion_nueva",
+    estado: "activo",
+    plan: planes[0]?.id ?? "",
+    ...inicial?.valores,
+  }));
+  const [referido, setReferido] = useState<Pendiente | null>(inicial?.referido ?? null);
   const [busqueda, setBusqueda] = useState("");
   const [previsto, setPrevisto] = useState<{ clave: string; p: Previsto } | null>(null);
   const [errores, setErrores] = useState<Partial<Record<Campo, string>>>({});

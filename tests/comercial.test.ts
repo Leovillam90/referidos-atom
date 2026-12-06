@@ -86,6 +86,7 @@ function fila(p: Partial<FilaComercial>): FilaComercial {
     ultimo_contacto_en: null,
     ultima_gestion_en: null,
     creado_en: new Date(AHORA - DIA).toISOString(),
+    pago_informado_en: null,
     citas: [],
     ...p,
   };
@@ -105,7 +106,7 @@ test("alerta en rojo: acción vencida o más de 3 días sin gestión (no en capa
   assert.equal(alertaFicha({ ...vencida, etapa: "capacitado", creado_en: new Date(0).toISOString() }, AHORA).roja, false);
 });
 
-test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas de hoy y de la semana, búsqueda", () => {
+test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas, pago informado, búsqueda", () => {
   const hoy10 = new Date(AHORA + HORA).toISOString();
   const viernes = new Date(AHORA + 2 * DIA).toISOString();
   const proximaSemana = new Date(AHORA + 6 * DIA).toISOString();
@@ -119,6 +120,8 @@ test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas de
     fila({ nombre: "Fabio", etapa: "contactado", proxima_accion: "Llamar", proxima_accion_en: new Date(AHORA - HORA).toISOString(),
       ultimo_contacto_en: new Date(AHORA).toISOString(), telefono: "573209998877" }),
     fila({ nombre: "Gina Muñoz", etapa: "perdido", motivo_perdida: "precio" }),
+    fila({ nombre: "Iris", etapa: "en_activacion", ultimo_contacto_en: new Date(AHORA).toISOString(),
+      pago_informado_en: new Date(AHORA - HORA).toISOString() }),
     // Fuera del embudo: no aparece en «Todas» ni en las vistas rápidas, solo en su pestaña
     fila({ nombre: "Hugo", etapa: "ya_cliente", creado_en: new Date(AHORA - 9 * DIA).toISOString() }),
   ];
@@ -131,6 +134,7 @@ test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas de
   assert.deepEqual(nombres({ vista: "vencidas" }), ["Fabio"]);
   assert.deepEqual(nombres({ vista: "citas_hoy" }), ["Carla"]);
   assert.deepEqual(nombres({ vista: "citas_semana" }), ["Carla", "Dario"]);
+  assert.deepEqual(nombres({ vista: "pago_informado" }), ["Iris"]);
   assert.deepEqual(nombres({ q: "munoz" }), ["Gina Muñoz"]);
   assert.deepEqual(nombres({ q: "999 8877" }), ["Fabio"]);
   assert.deepEqual(nombres({ etapa: "inventada", vista: "otra" }).length, filas.length - 1);

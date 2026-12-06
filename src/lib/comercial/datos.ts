@@ -118,6 +118,14 @@ export type EntradaHistorialComercial = {
   creado_en: string;
 };
 
+/** «El referido ya pagó»: aviso del equipo comercial, pendiente de que un super_admin registre la activación. */
+export type PagoInformado = {
+  id: string;
+  nota: string | null;
+  informado_por_correo: string | null;
+  informado_en: string;
+};
+
 export type FichaCompleta = {
   referido: ReferidoComercial;
   ficha: FichaComercial;
@@ -126,6 +134,8 @@ export type FichaCompleta = {
   historial: EntradaHistorialComercial[];
   /** Etapa que pone el módulo de activaciones (null = no tiene activación) */
   etapa_automatica: EtapaAutomatica | null;
+  /** Pago informado pendiente (null = no hay) */
+  pago_informado: PagoInformado | null;
 };
 
 /** Todo lo de un referido para su ficha. null si no existe o no le corresponde a quien consulta. */

@@ -43,8 +43,12 @@ export type ActividadActivaciones = {
 
 export const SIN_ACTIVIDAD: ActividadActivaciones = { cargadosAyer: 0, lotesAyer: [], pendientesAprobacion: 0, revisionManual: 0 };
 
+/** El equipo comercial informó que el referido pagó: falta registrar su activación. */
+export type PagoInformadoResumen = { referidoNombre: string | null; informadoEn: string };
+
 export type EntradaResumen = {
   activaciones?: ActividadActivaciones;
+  pagosInformados?: PagoInformadoResumen[];
   bonos: BonoPendiente[];
   /** Pagos ya hechos este mes por referente (para el tope de 1 SMMLV) */
   pagadoEsteMes: Record<string, number>;
@@ -88,6 +92,8 @@ export type Resumen = {
   totalAlertas: number;
   smmlv: number;
   activaciones: ActividadActivaciones;
+  /** Pagos informados por el equipo comercial, del más antiguo al más reciente (nombres parciales) */
+  pagosInformados: { referido: string; informadoEn: string }[];
 };
 
 /** "Juan Carlos Pérez" → "Juan P." · "ana" → "Ana" · vacío → "Sin nombre" */
@@ -154,6 +160,9 @@ export function armarResumen(e: EntradaResumen, ahora = new Date()): Resumen {
     totalAlertas,
     smmlv: e.smmlv,
     activaciones: e.activaciones ?? SIN_ACTIVIDAD,
+    pagosInformados: (e.pagosInformados ?? [])
+      .map((p) => ({ referido: nombreParcial(p.referidoNombre), informadoEn: p.informadoEn }))
+      .sort((a, b) => a.informadoEn.localeCompare(b.informadoEn)),
   };
 }
 
@@ -164,7 +173,7 @@ export function hayActividadActivaciones(a: ActividadActivaciones) {
 
 /** ¿Hay algo que avisar? (si no, el correo no se envía) */
 export function hayPendientes(r: Resumen) {
-  return r.bonos > 0 || r.totalAlertas > 0 || hayActividadActivaciones(r.activaciones);
+  return r.bonos > 0 || r.totalAlertas > 0 || hayActividadActivaciones(r.activaciones) || r.pagosInformados.length > 0;
 }
 
 /** Cifras para el registro de envíos (sin nombres ni datos personales). */
@@ -184,12 +193,16 @@ export function cifrasResumen(r: Resumen) {
       pendientesAprobacion: r.activaciones.pendientesAprobacion,
       revisionManual: r.activaciones.revisionManual,
     },
+    pagosInformados: r.pagosInformados.length,
   };
 }
 
 export function asuntoResumen(r: Resumen) {
   const pagos = r.bonos === 1 ? "1 pago pendiente" : `${r.bonos} pagos pendientes`;
-  return `💰 ${pagos} · ${pesosCOP(r.total)} · Programa de Referidos ATOM`;
+  const activar = r.pagosInformados.length
+    ? ` · ${plural(r.pagosInformados.length, "activación por registrar", "activaciones por registrar")}`
+    : "";
+  return `💰 ${pagos} · ${pesosCOP(r.total)}${activar} · Programa de Referidos ATOM`;
 }
 
 const fechaLarga = (dia: string) =>
@@ -235,6 +248,20 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
           "referente",
           "referentes",
         )}</strong>, por un total de <strong>${pesosCOP(r.total)}</strong>.`;
+
+  // ----- Pagos informados por el equipo comercial (falta registrar la activación)
+  const fechaCorta = (iso: string) =>
+    new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "long", timeZone: "America/Bogota" }).format(new Date(iso));
+  const lineasPagos = r.pagosInformados.map((p) => `${escapar(p.referido)} · informado el ${fechaCorta(p.informadoEn)}`);
+  const urlPagos = `${urlSitio()}/admin/comercial?vista=pago_informado`;
+  const pagosInformados = r.pagosInformados.length
+    ? `<h2 ${H2}>🧾 Pagos informados: registra la activación</h2>` +
+      `<p ${P}>El equipo comercial informó que ${plural(r.pagosInformados.length, "referido ya pagó", "referidos ya pagaron")}. Registra cada activación desde su ficha (los datos quedan llenos).</p>` +
+      `<ul style="margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5;color:#1d2935">${lineasPagos
+        .map((l) => `<li style="margin:0 0 6px">${l}</li>`)
+        .join("")}</ul>` +
+      `<p ${P}><a href="${urlPagos}" style="color:#1d2935">Ver los pagos informados</a></p>`
+    : "";
 
   // ----- b) Urgentes
   const urgentes = r.urgentes.length
@@ -322,7 +349,7 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
       resumen,
     ],
     { texto: "Ir a pagos pendientes", url },
-    urgentes + porReferente + alertas + activaciones,
+    pagosInformados + urgentes + porReferente + alertas + activaciones,
     "Recibes este resumen porque eres super_admin del programa de referidos de ATOM. Puedes desactivarlo en /admin.",
   );
 
@@ -332,6 +359,14 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
     `Pagos pendientes · ${fechaLarga(r.fecha)}`,
     "",
     resumen.replace(/<[^>]+>/g, ""),
+    ...(r.pagosInformados.length
+      ? [
+          "",
+          "PAGOS INFORMADOS (registra la activación desde su ficha):",
+          ...r.pagosInformados.map((p) => `- ${p.referido} · informado el ${fechaCorta(p.informadoEn)}`),
+          `Ver: ${urlPagos}`,
+        ]
+      : []),
     ...(r.urgentes.length
       ? [
           "",

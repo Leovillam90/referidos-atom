@@ -8,6 +8,7 @@ import { diasHabilesEntre, domingoDePascua, esDiaHabil, festivosColombia } from 
 import {
   armarResumen,
   asuntoResumen,
+  cifrasResumen,
   correoResumenAdmin,
   hayPendientes,
   nombreParcial,
@@ -177,4 +178,27 @@ test("activaciones: registros de ayer, lotes con su estado, por aprobar y revisi
   assert.match(texto, /3 casos en revisión manual/);
   // Sin actividad, la sección no aparece
   assert.doesNotMatch(correoResumenAdmin(armarResumen(entrada({ bonos: [bono({})] }), AHORA)).html, /Ir a Activaciones/);
+});
+
+test("pagos informados por el equipo comercial: se envía aunque no haya pagos, con nombres parciales", () => {
+  const r = armarResumen(
+    entrada({
+      pagosInformados: [
+        { referidoNombre: "María Fernanda Gómez", informadoEn: "2026-12-04T20:00:00Z" },
+        { referidoNombre: "Ana Pérez", informadoEn: "2026-12-02T15:00:00Z" },
+      ],
+    }),
+    AHORA,
+  );
+  assert.equal(hayPendientes(r), true);
+  assert.deepEqual(r.pagosInformados.map((p) => p.referido), ["Ana P.", "María G."], "del más antiguo al más reciente");
+  assert.equal(cifrasResumen(r).pagosInformados, 2);
+  const { asunto, html, texto } = correoResumenAdmin(r);
+  assert.match(asunto, /2 activaciones por registrar/);
+  assert.match(html, /Pagos informados: registra la activación/);
+  assert.match(html, /vista=pago_informado/);
+  assert.match(texto, /- Ana P\. · informado el 2 de diciembre/);
+  assert.doesNotMatch(html, /Fernanda|Gómez|Pérez/, "nunca el nombre completo");
+  // Sin pagos informados, la sección no aparece
+  assert.doesNotMatch(correoResumenAdmin(armarResumen(entrada({ bonos: [bono({})] }), AHORA)).html, /Pagos informados/);
 });

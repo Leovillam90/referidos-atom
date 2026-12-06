@@ -11,6 +11,7 @@ import {
   correoResumenAdmin,
   hayPendientes,
   type BonoPendiente,
+  type PagoInformadoResumen,
   type Resumen,
 } from "@/lib/resumen-admin-correo";
 
@@ -119,6 +120,7 @@ export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen>
   return armarResumen(
     {
       activaciones: await actividadActivaciones(ahora),
+      pagosInformados: await pagosInformadosPendientes(),
       bonos,
       pagadoEsteMes,
       smmlv: reglas.valor_smmlv,
@@ -131,6 +133,19 @@ export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen>
     },
     ahora,
   );
+}
+
+/** Pagos que informó el equipo comercial y esperan que un super_admin registre la activación. */
+async function pagosInformadosPendientes(): Promise<PagoInformadoResumen[]> {
+  const { data, error } = await crearClienteAdmin()
+    .from("comercial_pagos_informados")
+    .select("informado_en, referido:referidos!comercial_pagos_informados_referido_id_fkey(nombre)")
+    .eq("estado", "pendiente")
+    .order("informado_en", { ascending: true })
+    .limit(200)
+    .returns<{ informado_en: string; referido: { nombre: string | null } | null }[]>();
+  if (error) throw new Error(`No se pudieron leer los pagos informados: ${error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
+  return (data ?? []).map((p) => ({ referidoNombre: p.referido?.nombre ?? null, informadoEn: p.informado_en }));
 }
 
 /** Cifras del módulo de activaciones para el resumen (ayer = el día anterior en Colombia). */
