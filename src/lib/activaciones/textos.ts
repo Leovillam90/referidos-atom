@@ -75,6 +75,9 @@ export const ACCIONES_BITACORA: Record<string, string> = {
   cambio_en_referido: "Cambio en el referido",
   nota_ajuste_resuelta: "Nota de ajuste resuelta",
   archivos_borrados: "Archivos borrados (90 días)",
+  pago_informado: "Pago informado (equipo comercial)",
+  pago_informado_atendido: "Pago informado: activación registrada",
+  pago_informado_descartado: "Pago informado: descartado",
 };
 
 export function tituloAccion(a: string) {

@@ -51,7 +51,7 @@ export async function ResumenDiario({ supabase, usuarioId }: { supabase: Supabas
           <span className="font-bold">Correo diario de pagos pendientes (9:00 a. m.): </span>
           {activo ? "lo recibes." : "lo tienes desactivado."}
           <span className="block text-muted-foreground">
-            Llega solo si hay bonos por pagar o alertas. No incluye correos ni celulares de los referidos.
+            Llega solo si hay bonos por pagar, alertas, movimiento en activaciones o pagos informados por el equipo comercial. No incluye correos ni celulares de los referidos.
           </span>
         </p>
         <form action={cambiarResumenAdmin}>

@@ -12,7 +12,7 @@
 --    notas_ajuste_pago, bitacora_activaciones, ejecuciones_cruce,
 --    errores_sistema, resumenes_admin, reglas_historial, super_admins,
 --    comercial_referidos, comercial_notas, comercial_citas, comercial_historial,
---    usuarios_comerciales, usuarios_comerciales_historial
+--    usuarios_comerciales, usuarios_comerciales_historial, comercial_pagos_informados
 --    + TODOS los usuarios de auth.users (y en cascada sus identidades,
 --      sesiones y tokens de auth.*).
 --    (En el esquema no existen tablas de campañas ni de PQR/soporte. Si
@@ -55,7 +55,7 @@ declare
     'activaciones_vinculos', 'notas_ajuste_pago', 'bitacora_activaciones', 'ejecuciones_cruce',
     'errores_sistema', 'resumenes_admin', 'reglas_historial', 'super_admins',
     'comercial_referidos', 'comercial_notas', 'comercial_citas', 'comercial_historial',
-    'usuarios_comerciales', 'usuarios_comerciales_historial'];
+    'usuarios_comerciales', 'usuarios_comerciales_historial', 'comercial_pagos_informados'];
   -- Tablas de configuración (no se tocan)
   v_conservar text[] := array['planes', 'reglas_programa', 'telefonos_bloqueados', 'dominios_correo_temporales',
                                'comercial_plantillas'];

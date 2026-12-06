@@ -88,10 +88,16 @@ async function Contenido({
   soloSuspendidos: boolean;
 }) {
   const { supabase, datos, usuario } = await exigirSuperAdmin();
-  const [todos, planes, sospechosos] = await Promise.all([
+  const [todos, planes, sospechosos, pagosInformados] = await Promise.all([
     traerReferidos(datos),
     traerPlanes(supabase),
     traerTelefonosSospechosos(supabase),
+    // El equipo comercial informó que ya pagaron: falta registrar su activación
+    supabase
+      .from("comercial_pagos_informados")
+      .select("id", { count: "exact", head: true })
+      .eq("estado", "pendiente")
+      .then((r) => r.count ?? 0),
   ]);
   // Nombres para la lista de celulares sospechosos
   const nombreReferido = new Map(todos.map((r) => [r.id, r.nombre ?? r.correo]));
@@ -138,6 +144,21 @@ async function Contenido({
       <ResumenDiario supabase={supabase} usuarioId={usuario.id} />
 
       <EquipoComercial supabase={supabase} />
+
+      {pagosInformados > 0 && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-steel-pink/60 bg-steel-pink/10 p-4 text-sm">
+          <p>
+            <span className="font-bold">
+              {pagosInformados === 1 ? "1 pago informado" : `${pagosInformados} pagos informados`} por el equipo comercial
+            </span>
+            : el referido ya pagó y falta registrar su activación. Desde su ficha, «Registrar activación» abre el formulario
+            con sus datos llenos.
+          </p>
+          <Link href="/admin/comercial?vista=pago_informado" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            Verlos
+          </Link>
+        </div>
+      )}
 
       {enRevision > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm">

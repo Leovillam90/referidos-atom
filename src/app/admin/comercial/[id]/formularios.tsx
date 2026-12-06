@@ -21,7 +21,9 @@ import {
   cambiarCita,
   cambiarEtapa,
   cambiarNoContactar,
+  descartarPagoInformado,
   guardarSeguimiento,
+  informarPago,
   registrarNota,
   type EstadoComercial,
 } from "../acciones";
@@ -370,6 +372,79 @@ export function FormularioNoContactar({ id, activo }: { id: string; activo: bool
       <Button type="submit" variant={activo ? "outline" : "destructive"} disabled={enviando} className="justify-self-start">
         {activo ? "Quitar «No contactar»" : "Marcar «No contactar»"}
       </Button>
+    </form>
+  );
+}
+
+/** Equipo comercial: el referido «En activación» ya pagó → avisa a los super_admin. */
+export function FormularioInformarPago({ id }: { id: string }) {
+  const [estado, accion, enviando] = useActionState(informarPago, inicial);
+  return (
+    <form
+      action={accion}
+      onSubmit={(ev) => {
+        if (!window.confirm("¿Informar a los super_admin que este referido ya pagó para activar su cuenta?")) ev.preventDefault();
+      }}
+      className="grid gap-3"
+    >
+      <input type="hidden" name="id" value={id} />
+      <div className="grid gap-1.5">
+        <Label htmlFor="nota-pago">Nota para el super_admin (opcional)</Label>
+        <textarea
+          id="nota-pago"
+          name="nota"
+          rows={2}
+          maxLength={500}
+          className={textareaClase}
+          placeholder="Ej. Pagó el Plan Experto por transferencia hoy; la cuenta Dropi es la misma del registro."
+        />
+        <ErrorCampo texto={estado.errores?.nota} />
+      </div>
+      <Mensaje estado={estado} />
+      <Button type="submit" disabled={enviando} className="justify-self-start">
+        {enviando ? "Informando…" : "Informar pago para activación"}
+      </Button>
+    </form>
+  );
+}
+
+/** Super_admin: descartar un pago informado (motivo obligatorio). */
+export function FormularioDescartarPago({ pago }: { pago: string }) {
+  const [abierto, setAbierto] = useState(false);
+  const [estado, accion, enviando] = useActionState(descartarPagoInformado, inicial);
+  if (!abierto) {
+    return (
+      <Button type="button" variant="ghost" size="sm" onClick={() => setAbierto(true)} className="justify-self-start">
+        Descartar el aviso
+      </Button>
+    );
+  }
+  return (
+    <form action={accion} className="grid gap-3">
+      <input type="hidden" name="pago" value={pago} />
+      <div className="grid gap-1.5">
+        <Label htmlFor="motivo-descarte">Motivo (obligatorio)</Label>
+        <textarea
+          id="motivo-descarte"
+          name="motivo"
+          rows={2}
+          required
+          minLength={5}
+          maxLength={500}
+          className={textareaClase}
+          placeholder="Ej. El pago no aparece en la cuenta de ATOM."
+        />
+        <ErrorCampo texto={estado.errores?.motivo} />
+      </div>
+      <Mensaje estado={estado} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="outline" disabled={enviando}>
+          {enviando ? "Descartando…" : "Descartar"}
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => setAbierto(false)}>
+          Cancelar
+        </Button>
+      </div>
     </form>
   );
 }

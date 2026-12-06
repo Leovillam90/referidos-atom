@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { z } from "zod";
-import { CalendarPlus } from "lucide-react";
+import { BadgeDollarSign, CalendarPlus } from "lucide-react";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { EstadoBonoEtiqueta } from "@/components/estado-bono";
 import { buttonVariants } from "@/components/ui/button";
@@ -39,7 +39,9 @@ import { BarraContacto } from "./contacto";
 import {
   AccionesCita,
   FormularioCita,
+  FormularioDescartarPago,
   FormularioEtapa,
+  FormularioInformarPago,
   FormularioNoContactar,
   FormularioNota,
   FormularioSeguimiento,
@@ -74,7 +76,9 @@ async function Contenido({ id }: { id: string }) {
   // Solo el super_admin: bono, cuenta Dropi y enlaces de administración
   const { datos } = esAdmin ? await verificarSuperAdmin() : { datos: null };
   const admin = datos ? await traerReferido(datos, id) : null;
-  const { referido: r, ficha, notas, citas, historial, etapa_automatica } = comercial;
+  const { referido: r, ficha, notas, citas, historial, etapa_automatica, pago_informado: pago } = comercial;
+  // Activación: el comercial informa el pago; el super_admin la registra en el módulo
+  const verActivacion = etapa_automatica === null && (ficha.etapa === "en_activacion" || pago !== null);
   const contactable = sePuedeContactar(ficha);
   const ahora = momentoConsulta();
   const correo = new Map(equipo.map((e) => [e.user_id, e.correo]));
@@ -85,7 +89,7 @@ async function Contenido({ id }: { id: string }) {
 
   return (
     <>
-      <ActualizadorTiempoReal tablas={["comercial_referidos", "comercial_notas", "comercial_citas", "referidos"]} canal={`comercial-${id}`} />
+      <ActualizadorTiempoReal tablas={["comercial_referidos", "comercial_notas", "comercial_citas", "comercial_pagos_informados", "referidos"]} canal={`comercial-${id}`} />
 
       <div className="grid gap-1">
         <Link href="/admin/comercial" className="text-sm text-muted-foreground hover:underline">
@@ -114,6 +118,37 @@ async function Contenido({ id }: { id: string }) {
               : `Nadie lo ha gestionado desde ${formatoFechaHoraIso(ficha.ultima_gestion_en ?? ficha.creado_en)}.`}
           </p>
         </div>
+      )}
+
+      {verActivacion && (
+        <Card className={cn(pago && "border-steel-pink/60")}>
+          <CardHeader>
+            <CardTitle>
+              <BadgeDollarSign className="mr-1.5 inline size-5 align-[-3px]" aria-hidden />
+              Activación
+            </CardTitle>
+            <CardDescription>
+              {pago
+                ? `Pago informado ${cuando(pago.informado_en, ahora)} por ${nombreCorto(pago.informado_por_correo)}: falta que un super_admin registre la activación.`
+                : esAdmin
+                  ? "Está «En activación». Cuando confirmes el pago, registra su activación con sus datos ya llenos."
+                  : "Cuando el referido pague, infórmalo aquí: los super_admin registran la activación. Tú no cambias el bono ni creas la activación."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            {pago?.nota && <p className="whitespace-pre-line rounded-2xl border bg-dark-gunmetal/40 p-3.5 text-sm">{pago.nota}</p>}
+            {esAdmin ? (
+              <>
+                <Link href={`/admin/activaciones/nueva?referido=${r.id}`} className={cn(buttonVariants(), "justify-self-start")}>
+                  Registrar activación
+                </Link>
+                {pago && <FormularioDescartarPago pago={pago.id} />}
+              </>
+            ) : (
+              !pago && <FormularioInformarPago id={r.id} />
+            )}
+          </CardContent>
+        </Card>
       )}
 
       <Card>
@@ -386,6 +421,9 @@ function describir(h: EntradaHistorialComercial): string[] {
     lineas.push(
       p.despues ? `Próxima acción: ${s(p.despues)} · ${formatoFechaHoraIso(s(p.despues_en))}` : "Próxima acción quitada",
     );
+  }
+  if (h.accion.startsWith("Pago informado:") && d.informado_por) {
+    lineas.push(`Informado por ${nombreCorto(s(d.informado_por))} el ${formatoFechaHoraIso(s(d.informado_en))}`);
   }
   for (const k of ["texto", "nota", "motivo"] as const) {
     if (typeof d[k] === "string" && d[k]) lineas.push(String(d[k]));

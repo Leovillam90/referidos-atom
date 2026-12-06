@@ -110,6 +110,22 @@ export const esquemaNoContactar = z.object({
     .max(500, { error: "Máximo 500 caracteres" }),
 });
 
+/** «Informar pago para activación» (nota opcional). */
+export const esquemaInformarPago = z.object({
+  id: z.uuid(),
+  nota: textoOpcional(500),
+});
+
+/** El super_admin descarta un pago informado (motivo obligatorio). */
+export const esquemaDescartarPago = z.object({
+  pago: z.uuid(),
+  motivo: z
+    .string({ error: "Escribe el motivo" })
+    .trim()
+    .min(5, { error: "Escribe el motivo (mínimo 5 caracteres)" })
+    .max(500, { error: "Máximo 500 caracteres" }),
+});
+
 export const esquemaPlantilla = z.object({
   clave: z.enum(CLAVES_PLANTILLA as [string, ...string[]]),
   texto: z

@@ -11,7 +11,8 @@ type TablaRealtime =
   | "referentes"
   | "comercial_referidos"
   | "comercial_notas"
-  | "comercial_citas";
+  | "comercial_citas"
+  | "comercial_pagos_informados";
 
 const TABLAS_CON_REFERENTE = new Set<TablaRealtime>(["referidos", "pagos"]);
 

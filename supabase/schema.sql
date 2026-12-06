@@ -4861,6 +4861,8 @@ grant execute on function public.telefonos_sospechosos()      to authenticated, 
 --    comercial_citas      → citas de presentación y de capacitación
 --    comercial_historial  → TODO lo que pasa (solo inserción)
 --    comercial_plantillas → mensajes de WhatsApp editables (solo super_admin)
+--    comercial_pagos_informados → «el referido ya pagó»: aviso del equipo
+--                           para que un super_admin registre la activación
 --
 --  Etapas (embudo): nuevo → contactado → agendado → presentacion_hecha →
 --  en_activacion → activado → capacitado; y perdido (con motivo).
@@ -5037,6 +5039,32 @@ insert into public.comercial_plantillas (clave, titulo, texto) values
    'Hola {nombre}, gracias por tu tiempo en la capacitación. Si necesitas ayuda con tu cuenta de ATOM, escríbeme por aquí. ¡Éxitos con tus ventas!')
 on conflict (clave) do nothing;
 
+-- Pagos informados: el equipo comercial avisa que un referido «En
+-- activación» ya pagó, para que un super_admin registre su activación en
+-- el módulo. El comercial NO crea la activación ni toca el bono. Se cierra
+-- sola («atendido») cuando el referido queda asociado a una activación, o
+-- la descarta un super_admin. Una sola pendiente por referido.
+create table if not exists public.comercial_pagos_informados (
+  id                   uuid primary key default gen_random_uuid(),
+  referido_id          uuid not null references public.referidos (id) on delete cascade,
+  nota                 text check (nota is null or length(nota) <= 500),
+  informado_por        uuid references auth.users (id) on delete set null,
+  informado_por_correo text,
+  informado_en         timestamptz not null default now(),
+  estado               text not null default 'pendiente' check (estado in ('pendiente', 'atendido', 'descartado')),
+  resuelto_por         uuid references auth.users (id) on delete set null,
+  resuelto_por_correo  text,
+  resuelto_en          timestamptz,
+  activacion_id        uuid,  -- la activación que lo atendió (sin llave: las activaciones nunca se borran)
+  motivo_descarte      text check (motivo_descarte is null or length(motivo_descarte) <= 500),
+  constraint comercial_pagos_informados_resuelto_check check ((estado = 'pendiente') = (resuelto_en is null))
+);
+
+create unique index if not exists comercial_pagos_informados_pendiente_idx
+  on public.comercial_pagos_informados (referido_id) where estado = 'pendiente';
+create index if not exists comercial_pagos_informados_referido_idx
+  on public.comercial_pagos_informados (referido_id, informado_en desc);
+
 -- ---------------------------------------------------------------------
 -- Acceso (los usan las políticas RLS: authenticated debe poder ejecutarlas)
 -- ---------------------------------------------------------------------
@@ -5185,6 +5213,8 @@ declare
   v_auto text;
   v_antes text;
   v_volver text;
+  v_act uuid;
+  v_pago public.comercial_pagos_informados;
 begin
   if not exists (select 1 from public.referidos where id = p_referido) then
     return;
@@ -5192,6 +5222,30 @@ begin
   insert into public.comercial_referidos (referido_id) values (p_referido) on conflict do nothing;
   select * into c from public.comercial_referidos where referido_id = p_referido for update;
   v_auto := public.comercial_etapa_automatica(p_referido);
+
+  -- Ya tiene activación: el pago que informó el equipo comercial queda atendido
+  if v_auto is not null then
+    select l.activacion_id into v_act
+      from public.activaciones_vinculos l join public.activaciones a on a.id = l.activacion_id
+     where l.referido_id = p_referido and a.estado <> 'anulado'
+     order by l.creado_en desc limit 1;
+    for v_pago in
+      update public.comercial_pagos_informados
+         set estado = 'atendido', resuelto_en = now(), resuelto_por = auth.uid(),
+             resuelto_por_correo = auth.jwt() ->> 'email', activacion_id = v_act
+       where referido_id = p_referido and estado = 'pendiente'
+      returning *
+    loop
+      perform public.comercial_anotar(p_referido, 'Pago informado: activación registrada', jsonb_build_object(
+        'automatico', true, 'informado_por', v_pago.informado_por_correo, 'informado_en', v_pago.informado_en,
+        'motivo', 'Un super_admin registró su activación en el módulo de activaciones'));
+      perform public.anotar_bitacora('pago_informado_atendido', v_act, null, p_referido, null,
+        jsonb_build_object('pago_informado_id', v_pago.id, 'informado_por', v_pago.informado_por_correo,
+                           'informado_en', v_pago.informado_en),
+        null);
+    end loop;
+  end if;
+
   -- Etapa del embudo a la que volvería (nunca una automática)
   v_antes := case when c.etapa in ('activado', 'capacitado', 'ya_cliente') then c.etapa_antes_activacion else c.etapa end;
 
@@ -5336,7 +5390,7 @@ returns table (
   etapa text, etapa_desde timestamptz, motivo_perdida text, responsable_id uuid,
   proxima_accion text, proxima_accion_en timestamptz, no_contactar boolean,
   ultimo_contacto_en timestamptz, ultima_gestion_en timestamptz, creado_en timestamptz,
-  estado_bono text)
+  estado_bono text, pago_informado_en timestamptz)
 language plpgsql
 stable
 security definer
@@ -5355,7 +5409,9 @@ begin
            c.etapa, c.etapa_desde, c.motivo_perdida, c.responsable_id,
            c.proxima_accion, c.proxima_accion_en, c.no_contactar,
            c.ultimo_contacto_en, c.ultima_gestion_en, c.creado_en,
-           case when v_admin then x.estado_bono end
+           case when v_admin then x.estado_bono end,
+           (select pi.informado_en from public.comercial_pagos_informados pi
+             where pi.referido_id = c.referido_id and pi.estado = 'pendiente')
       from public.comercial_referidos c
       join public.referidos x on x.id = c.referido_id
       left join public.referentes f on f.id = x.referente_id
@@ -5411,7 +5467,12 @@ begin
                'creado_en', h.creado_en) order by h.orden desc), '[]'::jsonb)
         from (select * from public.comercial_historial where referido_id = p_referido
                order by orden desc limit 300) h),
-    'etapa_automatica', public.comercial_etapa_automatica(p_referido));
+    'etapa_automatica', public.comercial_etapa_automatica(p_referido),
+    'pago_informado', (
+      select jsonb_build_object('id', pi.id, 'nota', pi.nota, 'informado_por_correo', pi.informado_por_correo,
+                                'informado_en', pi.informado_en)
+        from public.comercial_pagos_informados pi
+       where pi.referido_id = p_referido and pi.estado = 'pendiente'));
 end;
 $$;
 
@@ -5774,6 +5835,85 @@ begin
 end;
 $$;
 
+-- «Informar pago para activación» (equipo comercial): el referido está
+-- «En activación» y ya pagó. Queda en el historial y en la bitácora, y los
+-- super_admin lo ven en «Mi día» y en el correo de las 9 a. m. NO crea la
+-- activación ni cambia el bono: eso lo hace un super_admin en el módulo.
+create or replace function public.comercial_informar_pago(p_referido uuid, p_nota text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_id uuid;
+  v_nota text := nullif(trim(coalesce(p_nota, '')), '');
+begin
+  c := public.comercial_ficha_para_editar(p_referido);
+  if public.comercial_etapa_automatica(p_referido) is not null then
+    raise exception 'Este referido ya tiene su activación registrada' using errcode = '22023';
+  end if;
+  if c.etapa <> 'en_activacion' then
+    raise exception 'El pago se informa cuando el referido está «En activación»' using errcode = '22023';
+  end if;
+  if v_nota is not null and length(v_nota) > 500 then
+    raise exception 'La nota puede tener máximo 500 caracteres' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.comercial_pagos_informados where referido_id = p_referido and estado = 'pendiente') then
+    raise exception 'Ya se informó el pago de este referido: falta que un super_admin registre la activación' using errcode = '22023';
+  end if;
+
+  insert into public.comercial_pagos_informados (referido_id, nota, informado_por, informado_por_correo)
+  values (p_referido, v_nota, auth.uid(), auth.jwt() ->> 'email')
+  returning id into v_id;
+  update public.comercial_referidos set ultima_gestion_en = now() where referido_id = p_referido;
+  perform public.comercial_anotar(p_referido, 'Pago informado para activación', jsonb_strip_nulls(jsonb_build_object(
+    'pago_informado_id', v_id, 'nota', v_nota)));
+  perform public.anotar_bitacora('pago_informado', null, null, p_referido, null,
+    jsonb_strip_nulls(jsonb_build_object('pago_informado_id', v_id, 'nota', v_nota)), null);
+  return v_id;
+end;
+$$;
+
+-- El super_admin descarta un pago informado (no se pudo verificar, era un
+-- error…). Motivo obligatorio; queda en el historial y en la bitácora.
+create or replace function public.comercial_descartar_pago_informado(p_id uuid, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.comercial_pagos_informados;
+  v_motivo text := nullif(trim(coalesce(p_motivo, '')), '');
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede descartar un pago informado' using errcode = '42501';
+  end if;
+  if v_motivo is null or length(v_motivo) < 5 then
+    raise exception 'Escribe el motivo (mínimo 5 caracteres)' using errcode = '22023';
+  end if;
+  if length(v_motivo) > 500 then
+    raise exception 'El motivo puede tener máximo 500 caracteres' using errcode = '22023';
+  end if;
+  update public.comercial_pagos_informados
+     set estado = 'descartado', resuelto_en = now(), resuelto_por = auth.uid(),
+         resuelto_por_correo = auth.jwt() ->> 'email', motivo_descarte = v_motivo
+   where id = p_id and estado = 'pendiente'
+  returning * into v;
+  if not found then
+    raise exception 'El pago informado no existe o ya se resolvió' using errcode = 'P0002';
+  end if;
+  perform public.comercial_anotar(v.referido_id, 'Pago informado: descartado', jsonb_build_object(
+    'informado_por', v.informado_por_correo, 'informado_en', v.informado_en, 'motivo', v_motivo));
+  perform public.anotar_bitacora('pago_informado_descartado', null, null, v.referido_id, null,
+    jsonb_build_object('pago_informado_id', v.id, 'informado_por', v.informado_por_correo,
+                       'informado_en', v.informado_en),
+    v_motivo);
+end;
+$$;
+
 -- Equipo (super_admin y comerciales activos), para elegir responsable y
 -- mostrar quién hizo qué.
 drop function if exists public.comercial_equipo();
@@ -5943,6 +6083,7 @@ alter table public.comercial_historial  enable row level security;
 alter table public.comercial_plantillas enable row level security;
 alter table public.usuarios_comerciales enable row level security;
 alter table public.usuarios_comerciales_historial enable row level security;
+alter table public.comercial_pagos_informados enable row level security;
 
 drop policy if exists "super_admin ve fichas comerciales" on public.comercial_referidos;
 drop policy if exists "super_admin ve notas comerciales"  on public.comercial_notas;
@@ -5956,6 +6097,7 @@ drop policy if exists "equipo ve historial comercial"     on public.comercial_hi
 drop policy if exists "equipo ve plantillas comerciales"  on public.comercial_plantillas;
 drop policy if exists "super_admin ve comerciales"        on public.usuarios_comerciales;
 drop policy if exists "super_admin ve historial comerciales" on public.usuarios_comerciales_historial;
+drop policy if exists "equipo ve pagos informados"        on public.comercial_pagos_informados;
 
 create policy "equipo ve fichas comerciales" on public.comercial_referidos for select to authenticated
   using (public.es_super_admin()
@@ -5969,15 +6111,20 @@ create policy "super_admin ve comerciales" on public.usuarios_comerciales for se
   using (public.es_super_admin() or user_id = auth.uid());
 create policy "super_admin ve historial comerciales" on public.usuarios_comerciales_historial for select to authenticated
   using (public.es_super_admin());
+create policy "equipo ve pagos informados" on public.comercial_pagos_informados for select to authenticated
+  using (public.comercial_puede_ver(referido_id));
 
 revoke all on public.comercial_referidos, public.comercial_notas, public.comercial_citas,
               public.comercial_historial, public.comercial_plantillas,
-              public.usuarios_comerciales, public.usuarios_comerciales_historial from anon, authenticated;
+              public.usuarios_comerciales, public.usuarios_comerciales_historial,
+              public.comercial_pagos_informados from anon, authenticated;
 grant select on public.comercial_referidos, public.comercial_notas, public.comercial_citas,
                 public.comercial_historial, public.comercial_plantillas,
-                public.usuarios_comerciales, public.usuarios_comerciales_historial to authenticated;
+                public.usuarios_comerciales, public.usuarios_comerciales_historial,
+                public.comercial_pagos_informados to authenticated;
 grant select, insert, update, delete on public.comercial_referidos, public.comercial_notas,
-                public.comercial_citas, public.comercial_plantillas, public.usuarios_comerciales to service_role;
+                public.comercial_citas, public.comercial_plantillas, public.usuarios_comerciales,
+                public.comercial_pagos_informados to service_role;
 grant select, insert on public.comercial_historial, public.usuarios_comerciales_historial to service_role;
 revoke update, delete, truncate on public.comercial_historial from service_role;
 revoke all on all sequences in schema public from anon, authenticated;
@@ -6008,6 +6155,8 @@ revoke all on function public.comercial_agendar_cita(uuid, text, timestamptz, in
 revoke all on function public.comercial_cambiar_cita(uuid, text, text)     from public, anon;
 revoke all on function public.comercial_no_contactar(uuid, boolean, text)  from public, anon;
 revoke all on function public.comercial_guardar_plantilla(text, text)      from public, anon;
+revoke all on function public.comercial_informar_pago(uuid, text)          from public, anon;
+revoke all on function public.comercial_descartar_pago_informado(uuid, text) from public, anon;
 revoke all on function public.comercial_equipo()                           from public, anon;
 revoke all on function public.asignar_comercial(text, boolean)             from public, anon;
 revoke all on function public.cambiar_comercial(uuid, boolean, boolean)    from public, anon;
@@ -6023,6 +6172,8 @@ grant execute on function public.comercial_agendar_cita(uuid, text, timestamptz,
 grant execute on function public.comercial_cambiar_cita(uuid, text, text)     to authenticated;
 grant execute on function public.comercial_no_contactar(uuid, boolean, text)  to authenticated;
 grant execute on function public.comercial_guardar_plantilla(text, text)      to authenticated;
+grant execute on function public.comercial_informar_pago(uuid, text)          to authenticated;
+grant execute on function public.comercial_descartar_pago_informado(uuid, text) to authenticated;
 grant execute on function public.comercial_equipo()                           to authenticated;
 grant execute on function public.asignar_comercial(text, boolean)             to authenticated;
 grant execute on function public.cambiar_comercial(uuid, boolean, boolean)    to authenticated;
@@ -6036,7 +6187,8 @@ declare
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     foreach v_tabla in array array['referidos', 'activaciones', 'pagos', 'referentes',
-                                     'comercial_referidos', 'comercial_notas', 'comercial_citas'] loop
+                                     'comercial_referidos', 'comercial_notas', 'comercial_citas',
+                                     'comercial_pagos_informados'] loop
       begin
         execute format('alter publication supabase_realtime add table public.%I', v_tabla);
       exception when duplicate_object then
@@ -6075,7 +6227,7 @@ as $$
                         'lotes_activaciones','lotes_activaciones_filas','activaciones','activaciones_vinculos',
                         'notas_ajuste_pago','bitacora_activaciones','dominios_correo_temporales',
                         'comercial_referidos','comercial_notas','comercial_citas','comercial_historial','comercial_plantillas',
-                        'usuarios_comerciales','usuarios_comerciales_historial'])
+                        'usuarios_comerciales','usuarios_comerciales_historial','comercial_pagos_informados'])
            with ordinality as t(nombre, orden)
       left join pg_class c on c.relname = t.nombre and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
     ),
@@ -6128,7 +6280,8 @@ as $$
         'comercial_tiene_activacion','comercial_sincronizar_activacion','comercial_cambiar_etapa','comercial_registrar_nota',
         'comercial_fijar_seguimiento','comercial_agendar_cita','comercial_cambiar_cita','comercial_no_contactar',
         'comercial_guardar_plantilla','comercial_equipo','comercial_etapa_automatica','comercial_lista','comercial_ficha',
-        'comercial_cita_ics','comercial_puede_ver','es_comercial','asignar_comercial','cambiar_comercial','listar_comerciales'
+        'comercial_cita_ics','comercial_puede_ver','es_comercial','asignar_comercial','cambiar_comercial','listar_comerciales',
+        'comercial_informar_pago','comercial_descartar_pago_informado'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (

@@ -346,7 +346,8 @@ test("un referente no ve nada de la gestión comercial ni puede ejecutar sus acc
   const { id } = await nuevoReferido("permiso");
   await etapa(id, "contactado");
   await comoAdmin(`select public.comercial_registrar_nota($1, 'llamada', 'contesto', 'nota interna')`, [id]);
-  for (const tabla of ["comercial_referidos", "comercial_notas", "comercial_citas", "comercial_historial", "comercial_plantillas"]) {
+  for (const tabla of ["comercial_referidos", "comercial_notas", "comercial_citas", "comercial_historial", "comercial_plantillas",
+    "comercial_pagos_informados"]) {
     const filas = await comoReferente(`select * from public.${tabla}`);
     assert.deepEqual(filas, [], tabla);
     await assert.rejects(b.como({ rol: "anon" }, `select * from public.${tabla}`), /permission denied/, tabla);
@@ -548,4 +549,127 @@ test("rol comercial: con «ve todos» ve todos; al quitarle el rol deja de ver y
   // Al quitarle el rol, vuelve a poder leer planes como cualquier usuario (no es comercial)
   const [{ es }] = await como<{ es: boolean }>(com, `select public.es_comercial() as es`);
   assert.equal(es, false);
+});
+
+// ---------------------------------------------------------------------
+// «Informar pago para activación»
+// ---------------------------------------------------------------------
+const informar = (quien: { uid: string; email: string }, id: string, nota: string | null = null) =>
+  como<{ id: string }>(quien, `select public.comercial_informar_pago($1, $2) as id`, [id, nota]);
+
+async function pagosInformados(id: string) {
+  return b.sql<{ id: string; estado: string; informado_por_correo: string; activacion_id: string | null;
+    resuelto_por_correo: string | null; motivo_descarte: string | null }>(
+    `select * from public.comercial_pagos_informados where referido_id = $1 order by informado_en`, [id]);
+}
+
+async function bitacoraDe(id: string) {
+  return b.sql<{ accion: string; usuario_correo: string; activacion_id: string | null; despues: Record<string, unknown>;
+    justificacion: string | null }>(
+    `select * from public.bitacora_activaciones where referido_id = $1 order by id`, [id]);
+}
+
+test("informar pago: solo «En activación», una vez; queda en historial y bitácora sin tocar el bono ni crear la activación", async () => {
+  const com = await crearComercial(`pago${n}@empresa-prueba.co`);
+  const { id } = await nuevoReferido("pagoinf");
+  await asignar(id, com.uid);
+  const antes = await leerReferido(b, id);
+
+  await assert.rejects(informar(com, id), /«En activación»/);
+  await como(com, `select public.comercial_cambiar_etapa($1, 'en_activacion', null, null, null)`, [id]);
+  await assert.rejects(informar(com, id, "x".repeat(501)), /máximo 500/);
+  await informar(com, id, "Pagó por transferencia el plan Experto");
+  await assert.rejects(informar(com, id), /Ya se informó el pago/);
+
+  const [p] = await pagosInformados(id);
+  assert.equal(p.estado, "pendiente");
+  assert.equal(p.informado_por_correo, com.email);
+  const h = await historial(id);
+  assert.deepEqual(h.at(-1), {
+    accion: "Pago informado para activación", usuario_correo: com.email,
+    detalle: { pago_informado_id: p.id, nota: "Pagó por transferencia el plan Experto" },
+  });
+  const bit = await bitacoraDe(id);
+  assert.equal(bit.at(-1)!.accion, "pago_informado");
+  assert.equal(bit.at(-1)!.usuario_correo, com.email);
+  // No crea la activación ni cambia el bono
+  const [{ n: activaciones }] = await b.sql<{ n: number }>(
+    `select count(*)::int as n from public.activaciones_vinculos where referido_id = $1`, [id]);
+  assert.equal(activaciones, 0);
+  const despues = await leerReferido(b, id);
+  assert.equal(despues.estado_bono, antes.estado_bono);
+  assert.equal(despues.bono, antes.bono);
+  assert.equal((await ficha(id)).etapa, "en_activacion");
+
+  // Lo ven el comercial (en su ficha y su lista) y el super_admin
+  const [{ f }] = await como<{ f: { pago_informado: { id: string } | null } }>(com, `select public.comercial_ficha($1) as f`, [id]);
+  assert.equal(f.pago_informado?.id, p.id);
+  const fila = (await comoAdmin<{ referido_id: string; pago_informado_en: string | null }>(
+    `select referido_id, pago_informado_en from public.comercial_lista()`)).find((x) => x.referido_id === id);
+  assert.ok(fila?.pago_informado_en);
+  assert.equal((await comoAdmin(`select id from public.comercial_pagos_informados where referido_id = $1`, [id])).length, 1);
+});
+
+test("informar pago: ni un comercial con un referido ajeno ni un referente; tampoco con la activación ya registrada", async () => {
+  const com = await crearComercial(`pagoajeno${n}@empresa-prueba.co`);
+  const { id, correo } = await nuevoReferido("pagoajeno");
+  await etapa(id, "en_activacion");
+  await assert.rejects(informar(com, id), /no está asignado/);
+  await assert.rejects(
+    comoReferente(`select public.comercial_informar_pago($1, null)`, [id]), /super_admin o el equipo comercial|permission denied/);
+  assert.deepEqual(await comoReferente(`select * from public.comercial_pagos_informados`), []);
+  // Con la activación registrada ya no se informa
+  await activar(correo);
+  await assert.rejects(comoAdmin(`select public.comercial_informar_pago($1, null)`, [id]), /ya tiene su activación/);
+  // Escribir directo: nunca
+  await assert.rejects(
+    como(com, `insert into public.comercial_pagos_informados (referido_id) values ($1)`, [id]), /permission denied/);
+});
+
+test("al registrar la activación, el pago informado queda atendido (con la activación) en historial y bitácora", async () => {
+  const com = await crearComercial(`pagoatendido${n}@empresa-prueba.co`);
+  const { id, correo } = await nuevoReferido("pagoaten");
+  await asignar(id, com.uid);
+  await etapa(id, "en_activacion");
+  await informar(com, id);
+
+  const r = await activar(correo);
+  const [p] = await pagosInformados(id);
+  assert.equal(p.estado, "atendido");
+  assert.equal(p.activacion_id, r.id);
+  assert.equal(p.resuelto_por_correo, admin.email);
+  assert.equal((await ficha(id)).etapa, "activado");
+  const h = await historial(id);
+  assert.ok(h.some((x) => x.accion === "Pago informado: activación registrada"));
+  const bit = await bitacoraDe(id);
+  const atendido = bit.find((x) => x.accion === "pago_informado_atendido");
+  assert.equal(atendido?.activacion_id, r.id);
+  assert.equal(atendido?.despues.informado_por, com.email);
+  // Ya no aparece como pendiente
+  const [{ f }] = await comoAdmin<{ f: { pago_informado: unknown } }>(`select public.comercial_ficha($1) as f`, [id]);
+  assert.equal(f.pago_informado, null);
+});
+
+test("el super_admin descarta un pago informado con motivo; el comercial no puede; luego se puede informar otra vez", async () => {
+  const com = await crearComercial(`pagodesc${n}@empresa-prueba.co`);
+  const { id } = await nuevoReferido("pagodesc");
+  await asignar(id, com.uid);
+  await etapa(id, "en_activacion");
+  const [{ id: pagoId }] = await informar(com, id);
+
+  await assert.rejects(como(com, `select public.comercial_descartar_pago_informado($1, 'No pagó todavía')`, [pagoId]), /super_admin/);
+  await assert.rejects(comoAdmin(`select public.comercial_descartar_pago_informado($1, 'no')`, [pagoId]), /mínimo 5/);
+  await comoAdmin(`select public.comercial_descartar_pago_informado($1, 'El pago no aparece en la cuenta')`, [pagoId]);
+  await assert.rejects(comoAdmin(`select public.comercial_descartar_pago_informado($1, 'Otra vez el mismo')`, [pagoId]), /ya se resolvió/);
+
+  const [p] = await pagosInformados(id);
+  assert.equal(p.estado, "descartado");
+  assert.equal(p.motivo_descarte, "El pago no aparece en la cuenta");
+  assert.equal((await historial(id)).at(-1)!.accion, "Pago informado: descartado");
+  const bit = (await bitacoraDe(id)).at(-1)!;
+  assert.equal(bit.accion, "pago_informado_descartado");
+  assert.equal(bit.justificacion, "El pago no aparece en la cuenta");
+
+  await informar(com, id, "Ahora sí pagó");
+  assert.deepEqual((await pagosInformados(id)).map((x) => x.estado), ["descartado", "pendiente"]);
 });
