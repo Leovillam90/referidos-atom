@@ -13,6 +13,7 @@ import {
   etapasDisponibles,
   tituloEtapa,
   type Etapa,
+  type EtapaAutomatica,
   type EstadoCita,
 } from "@/lib/comercial/etapas";
 import {
@@ -41,17 +42,33 @@ function ErrorCampo({ texto }: { texto?: string }) {
   return texto ? <p className="text-xs text-destructive">{texto}</p> : null;
 }
 
-type Miembro = { user_id: string; correo: string };
+type Miembro = { user_id: string; correo: string; rol: "super_admin" | "comercial" };
 
 // ---------------------------------------------------------------------
 // Etapa
 // ---------------------------------------------------------------------
-export function FormularioEtapa({ id, actual, tieneActivacion }: { id: string; actual: Etapa; tieneActivacion: boolean }) {
+export function FormularioEtapa({
+  id,
+  actual,
+  automatica,
+}: {
+  id: string;
+  actual: Etapa;
+  automatica: EtapaAutomatica | null;
+}) {
   const [estado, accion, enviando] = useActionState(cambiarEtapa, inicial);
-  const opciones = etapasDisponibles(actual, tieneActivacion);
+  const opciones = etapasDisponibles(actual, automatica);
   const [etapa, setEtapa] = useState<Etapa | "">("");
   const [motivo, setMotivo] = useState("");
   const e = estado.errores ?? {};
+  if (automatica === "ya_cliente") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Ya era cliente de ATOM (lo registraron como cliente previo en Activaciones): está fuera del embudo, su etapa no se
+        cambia y el equipo no lo llama. Si el registro de Activaciones se anula, vuelve a la etapa en que estaba.
+      </p>
+    );
+  }
 
   return (
     <form action={accion} className="grid gap-3">
@@ -77,7 +94,7 @@ export function FormularioEtapa({ id, actual, tieneActivacion }: { id: string; a
         </select>
         <ErrorCampo texto={e.etapa} />
         <p className="text-xs text-muted-foreground">
-          {tieneActivacion
+          {automatica
             ? "Tiene su activación registrada: solo puede estar en «Activado» o «Capacitado»."
             : "«Activado» se pone solo cuando se registra su activación en el módulo de Activaciones."}
         </p>
@@ -124,28 +141,36 @@ export function FormularioSeguimiento({
   id,
   equipo,
   valores,
+  puedeAsignar,
 }: {
   id: string;
   equipo: Miembro[];
   valores: { responsable: string | null; accion: string | null; accion_en: string };
+  /** Solo el super_admin asigna el responsable (la base lo vuelve a verificar) */
+  puedeAsignar: boolean;
 }) {
   const [estado, accion, enviando] = useActionState(guardarSeguimiento, inicial);
   const e = estado.errores ?? {};
   return (
     <form action={accion} className="grid gap-3">
       <input type="hidden" name="id" value={id} />
-      <div className="grid gap-1.5">
-        <Label htmlFor="responsable">Responsable</Label>
-        <select id="responsable" name="responsable" defaultValue={valores.responsable ?? ""} className={selectClase}>
-          <option value="">Sin responsable</option>
-          {equipo.map((m) => (
-            <option key={m.user_id} value={m.user_id}>
-              {m.correo}
-            </option>
-          ))}
-        </select>
-        <ErrorCampo texto={e.responsable} />
-      </div>
+      {puedeAsignar ? (
+        <div className="grid gap-1.5">
+          <Label htmlFor="responsable">Responsable</Label>
+          <select id="responsable" name="responsable" defaultValue={valores.responsable ?? ""} className={selectClase}>
+            <option value="">Sin responsable</option>
+            {equipo.map((m) => (
+              <option key={m.user_id} value={m.user_id}>
+                {m.correo}
+                {m.rol === "comercial" ? " (comercial)" : ""}
+              </option>
+            ))}
+          </select>
+          <ErrorCampo texto={e.responsable} />
+        </div>
+      ) : (
+        <input type="hidden" name="responsable" value={valores.responsable ?? ""} />
+      )}
       <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
         <div className="grid gap-1.5">
           <Label htmlFor="accion">Próxima acción</Label>

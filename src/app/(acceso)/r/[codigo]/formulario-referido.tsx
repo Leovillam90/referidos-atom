@@ -118,8 +118,9 @@ export function FormularioReferido({
         )}
       </fieldset>
 
+      {/* [VALIDAR CON ABOGADO] Si cambias este texto, sube POLITICA_DATOS_VERSION (hoy 2026-12-v2) */}
       <CasillaAutorizacion
-        finalidad="contactarme y gestionar el programa de referidos"
+        finalidad="gestionar el programa de referidos y a contactarme por llamada telefónica, WhatsApp y correo electrónico para presentarme sus servicios, acompañar la activación de mi cuenta y capacitarme"
         error={e.autoriza_datos}
       />
 

@@ -2,7 +2,8 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { verificarSuperAdmin } from "@/lib/datos-admin";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { verificarAccesoComercial } from "@/lib/comercial/acceso";
 import { logError } from "@/lib/registro";
 import { erroresPorCampo } from "@/lib/validaciones";
 import { RESULTADOS_NOTA, TIPOS_NOTA } from "@/lib/comercial/etapas";
@@ -16,9 +17,11 @@ import {
   esquemaSeguimiento,
 } from "@/lib/comercial/validaciones";
 
-// Gestión comercial: SOLO super_admin. Cada acción se puede llamar desde
-// fuera de la página, por eso vuelve a verificar el rol; y las funciones
-// de la base lo verifican otra vez y dejan el historial con el usuario.
+// Gestión comercial: super_admin o rol comercial (las plantillas, solo el
+// super_admin). Cada acción se puede llamar desde fuera de la página, por
+// eso vuelve a verificar el rol; y las funciones de la base lo verifican
+// otra vez (también que el referido esté asignado al comercial) y dejan el
+// historial con el usuario.
 
 const SIN_PERMISO = "No tienes permiso para hacer esto.";
 
@@ -30,7 +33,8 @@ function leer(fd: FormData, campo: string) {
 }
 
 function mensajeBD(error: { message?: string; code?: string }) {
-  if (error.code === "42501") return SIN_PERMISO;
+  // Sin permiso: se muestra el motivo de la base (ej. "Este referido no está asignado a ti")
+  if (error.code === "42501") return error.message?.startsWith("permission denied") ? SIN_PERMISO : (error.message ?? SIN_PERMISO);
   if (error.code === "22023" || error.code === "P0002") return error.message ?? "Datos no válidos.";
   return "No se pudo guardar. Intenta de nuevo.";
 }
@@ -39,14 +43,15 @@ function mensajeBD(error: { message?: string; code?: string }) {
 async function ejecutar<T>(
   esquema: z.ZodType<T>,
   entrada: Record<string, unknown>,
-  llamar: (d: T, supabase: Awaited<ReturnType<typeof verificarSuperAdmin>>["supabase"]) => PromiseLike<{
+  llamar: (d: T, supabase: SupabaseClient) => PromiseLike<{
     error: { message?: string; code?: string } | null;
   }>,
   exito: string,
   etiqueta: string,
+  soloSuperAdmin = false,
 ): Promise<EstadoComercial> {
-  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
-  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  const { supabase, rol } = await verificarAccesoComercial();
+  if (!rol || (soloSuperAdmin && rol !== "super_admin")) return { ok: false, mensaje: SIN_PERMISO };
   const r = esquema.safeParse(entrada);
   if (!r.success) return { ok: false, errores: erroresPorCampo(r.error) };
   const { error } = await llamar(r.data, supabase);
@@ -156,5 +161,6 @@ export async function guardarPlantilla(_a: EstadoComercial, fd: FormData): Promi
     (d, s) => s.rpc("comercial_guardar_plantilla", { p_clave: d.clave, p_texto: d.texto }),
     "Plantilla guardada.",
     "plantilla",
+    true,
   );
 }

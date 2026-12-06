@@ -62,13 +62,20 @@ test("el referente solo ve SUS referidos", async () => {
 });
 
 test("el referente NO puede leer correo, celular ni cuenta Dropi de sus referidos", async () => {
-  for (const col of ["correo", "telefono", "telefono_normalizado", "cuenta_dropi", "correo_identidad",
+  for (const col of ["nombre", "correo", "telefono", "telefono_normalizado", "cuenta_dropi", "correo_identidad",
     "dropi_normalizada", "identificadores", "hoja_identificadores", "ip_origen", "user_agent", "token_confirmacion_hash"]) {
     await assert.rejects(b.como(sesion(ana.id), `select ${col} from public.referidos`), /permission denied/, col);
   }
-  const [r] = await b.como<{ correo_oculto: string; nombre: string }>(
-    sesion(ana.id), `select nombre, correo_oculto from public.referidos`);
+  // Del nombre, solo la versión parcial (política de datos): 'Ana M.'
+  const [r] = await b.como<{ correo_oculto: string; nombre_parcial: string | null }>(
+    sesion(ana.id), `select nombre_parcial, correo_oculto from public.referidos`);
   assert.equal(r.correo_oculto, "cl•••@correo-prueba.co");
+  const [{ n }] = await b.sql<{ n: string }>(`select public.nombre_parcial('  ANA   maría pérez ') as n`);
+  assert.equal(n, "Ana M.");
+  const [{ uno, vacio }] = await b.sql<{ uno: string; vacio: string | null }>(
+    `select public.nombre_parcial('carlos') as uno, public.nombre_parcial('  ') as vacio`);
+  assert.equal(uno, "Carlos");
+  assert.equal(vacio, null);
 });
 
 test("el referente no puede cambiar su fila (ni rol, ni código, ni suspensión, ni datos)", async () => {

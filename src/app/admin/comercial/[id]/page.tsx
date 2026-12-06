@@ -7,11 +7,10 @@ import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { EstadoBonoEtiqueta } from "@/components/estado-bono";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { exigirSuperAdmin, traerReferido } from "@/lib/datos-admin";
-import { nombrePlan } from "@/lib/estados";
+import { traerReferido, verificarSuperAdmin } from "@/lib/datos-admin";
 import { formatoFecha, formatoFechaHoraIso } from "@/lib/formato";
-import { traerPlanes } from "@/lib/planes";
 import { formatoTelefono } from "@/lib/telefono";
+import { exigirAccesoComercial } from "@/lib/comercial/acceso";
 import { cn } from "@/lib/utils";
 import { LINK_AGENDA_CAPACITACION, LINK_VIDEOS_ACTIVACION } from "@/lib/config-programa";
 import {
@@ -20,6 +19,7 @@ import {
   TIPOS_CITA,
   TIPOS_NOTA,
   alertaFicha,
+  sePuedeContactar,
   titulo,
   tituloEtapa,
   tituloMotivo,
@@ -49,7 +49,7 @@ export const metadata: Metadata = { title: "Ficha comercial · Referidos ATOM" }
 
 export default function PaginaFichaComercial({ params }: PageProps<"/admin/comercial/[id]">) {
   return (
-    <EncabezadoAdmin>
+    <EncabezadoAdmin comercial>
       <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-muted" aria-busy="true" />}>
         {params.then(({ id }) => (
           <Contenido id={id} />
@@ -60,22 +60,26 @@ export default function PaginaFichaComercial({ params }: PageProps<"/admin/comer
 }
 
 async function Contenido({ id }: { id: string }) {
-  const { supabase, datos, usuario } = await exigirSuperAdmin();
+  const { supabase, usuario, rol } = await exigirAccesoComercial();
+  const esAdmin = rol === "super_admin";
   if (!z.uuid().safeParse(id).success) return <NoEncontrado />;
 
-  const [r, comercial, equipo, plantillas, planes] = await Promise.all([
-    traerReferido(datos, id),
-    traerFichaComercial(datos, id),
+  // La base devuelve la ficha solo si le corresponde a quien consulta (el comercial: si está asignado a él)
+  const [comercial, equipo, plantillas] = await Promise.all([
+    traerFichaComercial(supabase, id),
     traerEquipo(supabase),
-    traerPlantillas(datos),
-    traerPlanes(supabase),
+    traerPlantillas(supabase),
   ]);
-  if (!r || !comercial) return <NoEncontrado />;
-  const { ficha, notas, citas, historial, tieneActivacion } = comercial;
+  if (!comercial) return <NoEncontrado />;
+  // Solo el super_admin: bono, cuenta Dropi y enlaces de administración
+  const { datos } = esAdmin ? await verificarSuperAdmin() : { datos: null };
+  const admin = datos ? await traerReferido(datos, id) : null;
+  const { referido: r, ficha, notas, citas, historial, etapa_automatica } = comercial;
+  const contactable = sePuedeContactar(ficha);
   const ahora = momentoConsulta();
   const correo = new Map(equipo.map((e) => [e.user_id, e.correo]));
   const alerta = alertaFicha(ficha, ahora);
-  const plan = nombrePlan(planes, r.plan_solicitado);
+  const plan = r.plan_nombre;
   const agendadas = citas.filter((c) => c.estado === "agendada").sort((a, b) => a.inicio.localeCompare(b.inicio));
   const proxima = agendadas.find((c) => new Date(c.inicio).getTime() >= ahora - 3_600_000) ?? agendadas[0];
 
@@ -96,7 +100,7 @@ async function Contenido({ id }: { id: string }) {
           {ficha.etapa === "perdido"
             ? `Perdido: ${tituloMotivo(ficha.motivo_perdida)}${ficha.motivo_perdida_detalle ? ` (${ficha.motivo_perdida_detalle})` : ""} · `
             : ""}
-          En esta etapa desde {formatoFecha(ficha.etapa_desde)} · registrado el {formatoFecha(r.created_at)}
+          En esta etapa desde {formatoFecha(ficha.etapa_desde)} · registrado el {formatoFecha(r.registrado_en)}
           {ficha.responsable_id && <> · responsable: {nombreCorto(correo.get(ficha.responsable_id))}</>}
         </p>
       </div>
@@ -127,11 +131,12 @@ async function Contenido({ id }: { id: string }) {
             telefono={r.telefono}
             telefonoLegible={formatoTelefono(r.telefono)}
             noContactar={ficha.no_contactar}
+            yaCliente={ficha.etapa === "ya_cliente"}
             plantillas={plantillas}
             sugerida={PLANTILLA_POR_ETAPA[ficha.etapa]}
             variables={{
               nombre: primerNombre(r.nombre),
-              referente: r.referente?.nombre ?? "",
+              referente: r.referente_nombre ?? "",
               plan: plan ?? "plan de ATOM",
               asesor: nombreCorto(usuario.email),
               fecha_cita: proxima ? fechaCita(proxima.inicio) : "",
@@ -154,7 +159,7 @@ async function Contenido({ id }: { id: string }) {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <FormularioEtapa id={r.id} actual={ficha.etapa} tieneActivacion={tieneActivacion} />
+              <FormularioEtapa id={r.id} actual={ficha.etapa} automatica={etapa_automatica} />
             </CardContent>
           </Card>
 
@@ -175,6 +180,7 @@ async function Contenido({ id }: { id: string }) {
               <FormularioSeguimiento
                 id={r.id}
                 equipo={equipo}
+                puedeAsignar={esAdmin}
                 valores={{
                   responsable: ficha.responsable_id,
                   accion: ficha.proxima_accion,
@@ -229,8 +235,12 @@ async function Contenido({ id }: { id: string }) {
                   ))}
                 </ol>
               )}
-              {ficha.no_contactar ? (
-                <p className="text-sm text-muted-foreground">Pidió no ser contactado: no se le pueden agendar citas.</p>
+              {!contactable ? (
+                <p className="text-sm text-muted-foreground">
+                  {ficha.no_contactar
+                    ? "Pidió no ser contactado: no se le pueden agendar citas."
+                    : "Ya era cliente de ATOM: el equipo no le agenda citas."}
+                </p>
               ) : (
                 <FormularioCita
                   id={r.id}
@@ -249,7 +259,7 @@ async function Contenido({ id }: { id: string }) {
               <CardDescription>Llamadas, WhatsApp, reuniones y correos.</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-5">
-              <FormularioNota id={r.id} noContactar={ficha.no_contactar} />
+              <FormularioNota id={r.id} noContactar={!contactable} />
               {notas.length > 0 && (
                 <ol className="grid gap-3">
                   {notas.map((n) => (
@@ -279,28 +289,38 @@ async function Contenido({ id }: { id: string }) {
             <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
               <Dato titulo="Celular">{formatoTelefono(r.telefono)}</Dato>
               <Dato titulo="Correo">{r.correo}</Dato>
-              <Dato titulo="Cuenta Dropi">{r.cuenta_dropi}</Dato>
               <Dato titulo="Tipo">
                 <span className="capitalize">{r.tipo}</span>
               </Dato>
               <Dato titulo="Plan de interés">{plan ?? "—"}</Dato>
-              <Dato titulo="Estado del bono">
-                <EstadoBonoEtiqueta estado={r.estado_bono} pago={r.pago} plazo={r} />
-              </Dato>
               <Dato titulo="Referente">
-                <Link href={`/admin/referentes/${r.referente_id}`} className="hover:underline">
-                  {r.referente?.nombre ?? "—"}
-                </Link>
-                <span className="block font-mono text-xs text-muted-foreground">{r.referente?.codigo}</span>
+                {admin ? (
+                  <>
+                    <Link href={`/admin/referentes/${admin.referente_id}`} className="hover:underline">
+                      {r.referente_nombre ?? "—"}
+                    </Link>
+                    <span className="block font-mono text-xs text-muted-foreground">{admin.referente?.codigo}</span>
+                  </>
+                ) : (
+                  (r.referente_nombre ?? "—")
+                )}
               </Dato>
               <Dato titulo="Autorizó datos">
-                {formatoFechaHoraIso(r.autorizado_en)} · versión {r.version_politica}
+                {r.autorizado_en ? `${formatoFechaHoraIso(r.autorizado_en)} · versión ${r.version_politica ?? "—"}` : "—"}
               </Dato>
-              <div className="sm:col-span-2">
-                <Link href={`/admin/referidos/${r.id}`} className="text-sm underline-offset-4 hover:underline">
-                  Ver el referido en administración (bono, activación, historial del bono) →
-                </Link>
-              </div>
+              {admin && (
+                <>
+                  <Dato titulo="Cuenta Dropi">{admin.cuenta_dropi}</Dato>
+                  <Dato titulo="Estado del bono">
+                    <EstadoBonoEtiqueta estado={admin.estado_bono} pago={admin.pago} plazo={admin} />
+                  </Dato>
+                  <div className="sm:col-span-2">
+                    <Link href={`/admin/referidos/${r.id}`} className="text-sm underline-offset-4 hover:underline">
+                      Ver el referido en administración (bono, activación, historial del bono) →
+                    </Link>
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
 

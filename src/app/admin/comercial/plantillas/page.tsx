@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "Plantillas de WhatsApp · Gestión c
 
 export default function PaginaPlantillas() {
   return (
-    <EncabezadoAdmin>
+    <EncabezadoAdmin comercial>
       <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-muted" aria-busy="true" />}>
         <Contenido />
       </Suspense>
@@ -21,8 +21,9 @@ export default function PaginaPlantillas() {
 }
 
 async function Contenido() {
-  const { datos } = await exigirSuperAdmin();
-  const plantillas = await traerPlantillas(datos);
+  // Las plantillas son configuración: solo el super_admin (al comercial, exigirSuperAdmin lo devuelve a la lista)
+  const { supabase } = await exigirSuperAdmin();
+  const plantillas = await traerPlantillas(supabase);
   return (
     <>
       <div className="grid gap-1">

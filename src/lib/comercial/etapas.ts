@@ -13,7 +13,11 @@ export type Etapa =
   | "en_activacion"
   | "activado"
   | "capacitado"
-  | "perdido";
+  | "perdido"
+  | "ya_cliente";
+
+/** Etapas que pone el módulo de activaciones (comercial_etapa_automatica en la base). */
+export type EtapaAutomatica = "activado" | "ya_cliente";
 
 export const ETAPAS: { id: Etapa; titulo: string; detalle: string }[] = [
   { id: "nuevo", titulo: "Nuevo", detalle: "Se registró; nadie lo ha contactado" },
@@ -24,9 +28,20 @@ export const ETAPAS: { id: Etapa; titulo: string; detalle: string }[] = [
   { id: "activado", titulo: "Activado", detalle: "Su activación está registrada (automático)" },
   { id: "capacitado", titulo: "Capacitado", detalle: "Recibió la capacitación" },
   { id: "perdido", titulo: "Perdido", detalle: "No siguió (con motivo)" },
+  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya era cliente de ATOM (automático): no se le llama" },
 ];
 
-export const ETAPAS_ACTIVAS: Etapa[] = ["nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion", "activado"];
+/**
+ * El embudo comercial. «Ya era cliente» queda FUERA: no se cuenta en la
+ * lista general, en las alertas ni en las métricas de conversión.
+ */
+export const ETAPAS_EMBUDO: Etapa[] = [
+  "nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion", "activado", "capacitado", "perdido",
+];
+
+export function enEmbudo(e: Etapa) {
+  return e !== "ya_cliente";
+}
 
 export function esEtapa(v: unknown): v is Etapa {
   return ETAPAS.some((e) => e.id === v);
@@ -37,17 +52,24 @@ export function tituloEtapa(e: string | null | undefined) {
 }
 
 /**
- * Etapas a las que el super_admin puede mover un referido (igual que
+ * Etapas a las que el equipo puede mover un referido (igual que
  * comercial_cambiar_etapa en la base):
- *   • «Activado» lo pone el sistema al registrar la activación.
+ *   • «Activado» y «Ya era cliente» los pone el sistema (módulo de activaciones).
  *   • Con activación registrada: solo «Activado» o «Capacitado».
+ *   • «Ya era cliente»: fuera del embudo, no se cambia a mano.
  */
-export function etapasDisponibles(actual: Etapa, tieneActivacion: boolean): Etapa[] {
+export function etapasDisponibles(actual: Etapa, automatica: EtapaAutomatica | null): Etapa[] {
+  if (automatica === "ya_cliente") return [];
   return ETAPAS.map((e) => e.id).filter((e) => {
-    if (e === actual) return false;
-    if (tieneActivacion) return e === "activado" || e === "capacitado";
+    if (e === actual || e === "ya_cliente") return false;
+    if (automatica) return e === "activado" || e === "capacitado";
     return e !== "activado" && e !== "capacitado";
   });
+}
+
+/** ¿Se le puede llamar, escribir por WhatsApp o agendar citas? (no si pidió «No contactar» o ya era cliente) */
+export function sePuedeContactar(f: { etapa: Etapa; no_contactar: boolean }) {
+  return !f.no_contactar && f.etapa !== "ya_cliente";
 }
 
 export type MotivoPerdida = "no_contesta" | "no_le_interesa" | "precio" | "otra_solucion" | "otro";
@@ -113,13 +135,13 @@ export const DIAS_SIN_GESTION = 3;
 /**
  * ¿Se marca en rojo? Próxima acción vencida, o más de 3 días sin gestión
  * (cuenta desde la última acción del equipo, o desde que se registró).
- * Los capacitados y los perdidos ya no piden gestión.
+ * Los capacitados, los perdidos y los que ya eran clientes no piden gestión.
  */
 export function alertaFicha(
   f: { etapa: Etapa; proxima_accion_en: string | null; ultima_gestion_en: string | null; creado_en: string },
   ahora = Date.now(),
 ) {
-  const cerrada = f.etapa === "capacitado" || f.etapa === "perdido";
+  const cerrada = f.etapa === "capacitado" || f.etapa === "perdido" || f.etapa === "ya_cliente";
   const vencida = !cerrada && Boolean(f.proxima_accion_en) && new Date(f.proxima_accion_en!).getTime() < ahora;
   const desde = new Date(f.ultima_gestion_en ?? f.creado_en).getTime();
   const sinGestion = !cerrada && ahora - desde > DIAS_SIN_GESTION * 86_400_000;

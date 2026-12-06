@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { refresh } from "next/cache";
+import { z } from "zod";
 import { after } from "next/server";
 import { correoPagoRegistrado, enviarCorreo } from "@/lib/correo";
 import { verificarSuperAdmin } from "@/lib/datos-admin";
@@ -397,4 +398,78 @@ export async function registrarPago(
 
   refresh();
   return { ok: true, mensaje: "Pago registrado. Le enviamos un correo al referente." };
+}
+
+// ---------------------------------------------------------------------
+// Equipo comercial (rol "comercial": solo entra a /admin/comercial)
+// ---------------------------------------------------------------------
+const esquemaComercial = z.object({
+  correo: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.email({ error: "Escribe un correo válido" }).max(254, { error: "Correo demasiado largo" })),
+  ve_todos: z.boolean(),
+});
+
+/**
+ * Da el rol comercial a un correo. Si esa persona nunca ha entrado, se le
+ * crea el usuario (sin contraseña ni perfil de referente): entra en
+ * /ingresar con el código que le llega al correo. La base revisa que no
+ * sea referente ni super_admin y deja el historial.
+ */
+export async function asignarComercial(_a: EstadoEdicion, formData: FormData): Promise<EstadoEdicion> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  const r = esquemaComercial.safeParse({ correo: leer(formData, "correo"), ve_todos: formData.get("ve_todos") === "si" });
+  if (!r.success) return { ok: false, errores: erroresPorCampo(r.error) };
+
+  const asignar = () => supabase.rpc("asignar_comercial", { p_correo: r.data.correo, p_ve_todos: r.data.ve_todos });
+  let { data, error } = await asignar();
+  if (!error && (data as { resultado?: string } | null)?.resultado === "no_existe") {
+    const { error: errorCrear } = await crearClienteAdmin().auth.admin.createUser({
+      email: r.data.correo,
+      email_confirm: true,
+      user_metadata: { rol: "comercial" },
+    });
+    if (errorCrear && errorCrear.code !== "email_exists") {
+      logError("[admin] crear usuario comercial:", errorCrear.status, errorCrear.code);
+      return { ok: false, mensaje: "No se pudo crear el usuario. Intenta de nuevo." };
+    }
+    ({ data, error } = await asignar());
+  }
+  if (error) {
+    logError("[admin] asignar comercial:", error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  if ((data as { resultado?: string } | null)?.resultado !== "ok") {
+    return { ok: false, mensaje: "No se pudo asignar el rol. Intenta de nuevo." };
+  }
+  refresh();
+  return {
+    ok: true,
+    mensaje: `Listo: ${r.data.correo} ya es del equipo comercial. Debe entrar en /ingresar con ese correo (le llega un código). Asígnale referidos desde la ficha de cada uno (Seguimiento → Responsable).`,
+  };
+}
+
+/** Cambia «ve todos» o quita/reactiva el rol comercial. */
+export async function cambiarComercial(_a: EstadoAccion, formData: FormData): Promise<EstadoAccion> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  const usuario = z.uuid().safeParse(leer(formData, "usuario"));
+  const accion = leer(formData, "accion");
+  const cambios: Record<string, { p_activo: boolean | null; p_ve_todos: boolean | null }> = {
+    quitar: { p_activo: false, p_ve_todos: null },
+    reactivar: { p_activo: true, p_ve_todos: null },
+    ver_todos: { p_activo: null, p_ve_todos: true },
+    solo_asignados: { p_activo: null, p_ve_todos: false },
+  };
+  if (!usuario.success || !cambios[accion]) return { ok: false, mensaje: "Datos no válidos." };
+  const { error } = await supabase.rpc("cambiar_comercial", { p_usuario: usuario.data, ...cambios[accion] });
+  if (error) {
+    logError("[admin] cambiar comercial:", error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  refresh();
+  return { ok: true, mensaje: "Guardado." };
 }

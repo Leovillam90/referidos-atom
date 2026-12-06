@@ -3,7 +3,7 @@
  * Sin imports de servidor (lo usan la página, la exportación y las pruebas).
  */
 import type { EstadoBono } from "@/lib/estados";
-import { alertaFicha, esEtapa, type Etapa, type TipoCita } from "./etapas";
+import { alertaFicha, enEmbudo, esEtapa, type Etapa, type TipoCita } from "./etapas";
 import { diaColombia, semanaColombia } from "./fechas";
 
 export type CitaResumen = { id: string; tipo: TipoCita; inicio: string; duracion_min: number; responsable_id: string | null };
@@ -14,7 +14,9 @@ export type FilaComercial = {
   correo: string;
   telefono: string;
   plan_solicitado: string | null;
-  estado_bono: EstadoBono;
+  plan_nombre: string | null;
+  /** Solo para el super_admin (el rol comercial no ve nada del bono): null para el comercial */
+  estado_bono: EstadoBono | null;
   registrado_en: string;
   referente_id: string;
   referente_nombre: string | null;
@@ -93,7 +95,8 @@ export function aplicarFiltros(filas: FilaComercial[], f: FiltrosComercial, ahor
   const digitos = f.q.replace(/\D/g, "");
 
   return filas.filter((r) => {
-    if (f.etapa !== "todas" && r.etapa !== f.etapa) return false;
+    // «Ya era cliente» está fuera del embudo: solo aparece en su propia pestaña
+    if (f.etapa === "todas" ? !enEmbudo(r.etapa) : r.etapa !== f.etapa) return false;
     if (f.responsable === "sin" ? r.responsable_id !== null : f.responsable !== "todos" && r.responsable_id !== f.responsable)
       return false;
     if (f.referente !== "todos" && r.referente_id !== f.referente) return false;

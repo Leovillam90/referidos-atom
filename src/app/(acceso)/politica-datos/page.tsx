@@ -42,14 +42,25 @@ export default function PaginaPolitica() {
         </section>
         <section className="grid gap-1">
           <h2>3. Para qué los usamos</h2>
+          <p>Si eres referido, usamos tus datos para:</p>
           <ul className="list-disc pl-5">
-            <li>Contactarte para presentarte los servicios de ATOM.</li>
+            <li>Gestionar el programa de referidos.</li>
+            <li>
+              Contactarte por llamada telefónica, WhatsApp y correo electrónico para presentarte los servicios de
+              ATOM, acompañar la activación de tu cuenta y capacitarte.
+            </li>
             <li>Verificar si te afiliaste a ATOM y con qué plan.</li>
             <li>Calcular y pagar el bono a la persona que te refirió.</li>
           </ul>
           <p>
-            La persona que te refirió podrá ver tu nombre, tus datos de contacto, el plan que te interesa,
-            el plan que tomaste y si estás activo en ATOM. También le avisaremos por correo que te registraste.
+            La persona que te refirió solo ve tu nombre de forma parcial (por ejemplo, «Ana M.») y el estado de tu
+            proceso en el programa (si te registraste, el plan que te interesa o que tomaste y si te activaste en
+            ATOM). No ve tu correo, tu celular ni tu cuenta de Dropi. También le avisaremos por correo que te
+            registraste, con tu nombre de forma parcial.
+          </p>
+          <p>
+            Puedes pedir en cualquier momento que no te contactemos más por llamada o WhatsApp escribiéndonos al
+            correo de la sección 5 o diciéndolo a la persona de ATOM que te contacte.
           </p>
           <p>Si eres referente, usamos tus datos para:</p>
           <ul className="list-disc pl-5">

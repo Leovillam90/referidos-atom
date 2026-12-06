@@ -27,6 +27,7 @@ export const PLANTILLA_POR_ETAPA: Record<Etapa, ClavePlantilla> = {
   activado: "recordatorio_cita",
   capacitado: "despues_capacitacion",
   perdido: "primer_contacto",
+  ya_cliente: "despues_capacitacion",
 };
 
 export const VARIABLES_PLANTILLA: { clave: string; detalle: string }[] = [

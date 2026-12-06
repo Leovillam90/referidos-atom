@@ -115,7 +115,7 @@ No hay que conectar ninguna hoja de cálculo: los clientes de ATOM y sus activac
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → **Project Settings → Data API** (Project URL) |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase → **Project Settings → API Keys** → *Publishable key* (o la antigua *anon*) |
 | `SUPABASE_SECRET_KEY` | Mismo lugar → *Secret key* (o la antigua *service_role*). **Es secreta.** |
-| `POLITICA_DATOS_VERSION` | Una etiqueta de la versión de tu política de datos (ej. `2026-11-v1`) |
+| `POLITICA_DATOS_VERSION` | Una etiqueta de la versión de tu política de datos (ej. `2026-12-v2`) |
 | `TERMINOS_VERSION` | Una etiqueta de la versión de los términos del programa (`/terminos`) |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | (Opcional) Claves de Cloudflare Turnstile para frenar robots. Sin ellas los formularios funcionan igual |
 | `TURNSTILE_ACTIVO` | (Opcional) Interruptor de emergencia: `false` apaga Turnstile sin borrar las claves (requiere Redeploy). Vacío = encendido |
@@ -161,7 +161,7 @@ Páginas disponibles:
 | `/gracias` | Página que ve el referido al terminar: 3 pasos para activarse |
 | `/admin` | Panel del super_admin: referentes, referidos, pagos y reportes |
 | `/admin/reglas` | Reglas del programa (vigencia, permanencia, confirmación, dominios excluidos, límite por hora) |
-| `/admin/comercial` | Gestión comercial: llamar, agendar, activar y capacitar a cada referido (solo super_admin) |
+| `/admin/comercial` | Gestión comercial: llamar, agendar, activar y capacitar a cada referido (super_admin y equipo comercial) |
 
 ### Probar el formulario de referidos
 
@@ -364,14 +364,16 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 
 ### Gestión comercial (`/admin/comercial`)
 
-Solo la ve el super_admin (los referentes no ven nada: la base de datos lo impide con RLS). Sirve para que el equipo de ATOM llame, agende, explique, active y capacite a cada referido, con todo registrado.
+La ven el super_admin y el **equipo comercial** (los referentes no ven nada: la base de datos lo impide con RLS). Sirve para que el equipo de ATOM llame, agende, explique, active y capacite a cada referido, con todo registrado.
 
-- **Etapas:** nuevo → contactado → agendado → presentación hecha → en activación → activado → capacitado; y perdido (con motivo obligatorio). Todo referido nuevo entra en *nuevo*.
-- **Activado es automático:** cuando una activación queda asociada al referido en el módulo de Activaciones, pasa solo a *activado*; si esa activación se anula o se revierte, vuelve a la etapa en que estaba. A mano no se puede poner *activado*, y con la activación registrada solo puede estar en *activado* o *capacitado*.
+- **Rol comercial:** el super_admin lo da en `/admin` → *Equipo comercial* (por correo; si la persona nunca ha entrado, se le crea el usuario y entra en `/ingresar` con el código del correo). El comercial **solo** entra a `/admin/comercial` y, por defecto, **solo ve sus referidos asignados** (responsable = él; se asignan en la ficha → *Seguimiento*); el super_admin puede dejarle ver todos. Ve nombre, correo, celular, plan, etapa, notas, citas, historial comercial y el nombre del referente. **No** ve bonos, montos, pagos, activaciones, bitácora ni configuración (ni siquiera la tabla de planes), no exporta a Excel, no edita plantillas y no cambia el responsable. Todo lo filtra la base (`comercial_lista`, `comercial_ficha`, RLS y cada función `comercial_*`). Al quitarle el acceso, sus referidos quedan sin responsable.
+- **Etapas:** nuevo → contactado → agendado → presentación hecha → en activación → activado → capacitado; y perdido (con motivo obligatorio). Todo referido nuevo entra en *nuevo*. Fuera del embudo: **ya era cliente**.
+- **Etapas automáticas (módulo de Activaciones):** si el referido queda asociado a un **cliente previo** (o ya era cliente al registrarse), pasa a *ya era cliente*: fuera del embudo y de las métricas, sin llamadas, WhatsApp ni citas (sí se pueden anotar correos o reuniones que él pida) y su etapa no se cambia a mano. Si queda asociado a una **activación nueva**, pasa a *activado*. Si la activación se anula o se revierte, vuelve a la etapa en que estaba. A mano no se pone *activado* ni *ya era cliente*, y con la activación registrada solo puede estar en *activado* o *capacitado*.
 - **La etapa comercial no toca el bono:** ninguna acción de este módulo cambia el estado ni el valor del bono.
-- **Ficha** (`/admin/comercial/[id]`): botones **Llamar** y **WhatsApp** (con la plantilla de su etapa, editable antes de enviar; al volver, un toque lo deja en las notas), notas de interacción, responsable y próxima acción, citas de presentación o capacitación (con enlace, por defecto `LINK_AGENDA_CAPACITACION`, y descarga `.ics` para el calendario), **No contactar** (bloquea llamar, WhatsApp y citas) e historial completo.
-- **Lista** con filtros (etapa, responsable, referente, plan, sin contactar, acción vencida, citas de hoy y de esta semana), exportación a Excel y marca **en rojo** si la acción está vencida o lleva más de 3 días sin gestión. Se actualiza sola (tiempo real).
-- **Plantillas de WhatsApp:** se editan en `/admin/comercial/plantillas`.
+- **Ficha** (`/admin/comercial/[id]`): botones **Llamar** y **WhatsApp** (con la plantilla de su etapa, editable antes de enviar; al volver, un toque lo deja en las notas), notas de interacción, responsable y próxima acción, citas de presentación o capacitación (con enlace, por defecto `LINK_AGENDA_CAPACITACION`, y descarga `.ics` para el calendario), **No contactar** (bloquea llamar, WhatsApp y citas; sí deja anotar un correo o una reunión que él pida) e historial completo.
+- **Lista** con filtros (etapa, responsable, referente, plan, sin contactar, acción vencida, citas de hoy y de esta semana), exportación a Excel (solo super_admin) y marca **en rojo** si la acción está vencida o lleva más de 3 días sin gestión. Se actualiza sola (tiempo real).
+- **El botón Llamar de la lista** solo marca el número; la llamada se registra en la ficha.
+- **Plantillas de WhatsApp:** se editan en `/admin/comercial/plantillas` (solo super_admin).
 
 ### Tareas diarias
 

@@ -131,11 +131,18 @@ export async function verificarSuperAdmin() {
   return { supabase, usuario: data.user, esSuperAdmin, datos };
 }
 
-/** Para páginas: manda a /ingresar o /panel si no es super_admin. */
+/**
+ * Para páginas: manda a /ingresar si no hay sesión; si no es super_admin,
+ * al rol comercial a /admin/comercial (lo único que puede ver) y a los
+ * demás a /panel.
+ */
 export async function exigirSuperAdmin() {
   const r = await verificarSuperAdmin();
   if (!r.usuario) redirect("/ingresar");
-  if (!r.esSuperAdmin || !r.datos) redirect("/panel");
+  if (!r.esSuperAdmin || !r.datos) {
+    const { data: comercial } = await r.supabase.rpc("es_comercial");
+    redirect(comercial === true ? "/admin/comercial" : "/panel");
+  }
   return { ...r, usuario: r.usuario, datos: r.datos };
 }
 

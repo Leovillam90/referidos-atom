@@ -21,6 +21,7 @@ export function BarraContacto({
   telefono,
   telefonoLegible,
   noContactar,
+  yaCliente,
   plantillas,
   sugerida,
   variables,
@@ -29,6 +30,7 @@ export function BarraContacto({
   telefono: string;
   telefonoLegible: string;
   noContactar: boolean;
+  yaCliente: boolean;
   plantillas: Plantilla[];
   sugerida: ClavePlantilla;
   variables: VariablesPlantilla;
@@ -43,6 +45,19 @@ export function BarraContacto({
   const [resultado, setResultado] = useState<EstadoComercial | null>(null);
   const [guardando, iniciar] = useTransition();
   const linkWa = linkWhatsAppTelefono(telefono, mensaje);
+
+  if (yaCliente && !noContactar) {
+    return (
+      <div role="status" className="flex items-start gap-3 rounded-2xl border border-dashed p-4 text-sm text-muted-foreground">
+        <BellOff className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <p>
+          <span className="font-bold text-foreground">Ya era cliente de ATOM.</span> Está fuera del embudo comercial: el
+          equipo no lo llama ni le escribe por WhatsApp. Si él escribe o pide una reunión, regístralo en las notas (correo o
+          reunión).
+        </p>
+      </div>
+    );
+  }
 
   if (noContactar) {
     return (

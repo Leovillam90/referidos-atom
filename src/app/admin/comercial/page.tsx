@@ -8,12 +8,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { exigirSuperAdmin, traerReferentes } from "@/lib/datos-admin";
-import { nombrePlan } from "@/lib/estados";
 import { formatoTelefono } from "@/lib/telefono";
-import { traerPlanes } from "@/lib/planes";
 import { cn } from "@/lib/utils";
-import { ETAPAS, alertaFicha, tituloMotivo } from "@/lib/comercial/etapas";
+import { exigirAccesoComercial } from "@/lib/comercial/acceso";
+import { ETAPAS, alertaFicha, sePuedeContactar, tituloMotivo } from "@/lib/comercial/etapas";
 import { cuando, momentoConsulta } from "@/lib/comercial/fechas";
 import {
   VISTAS,
@@ -31,7 +29,7 @@ export const metadata: Metadata = { title: "Gestión comercial · Referidos ATOM
 
 export default function PaginaComercial({ searchParams }: PageProps<"/admin/comercial">) {
   return (
-    <EncabezadoAdmin>
+    <EncabezadoAdmin comercial>
       <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-muted" aria-busy="true" />}>
         {searchParams.then((sp) => (
           <Contenido filtros={leerFiltros(sp)} />
@@ -42,15 +40,17 @@ export default function PaginaComercial({ searchParams }: PageProps<"/admin/come
 }
 
 async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
-  const { supabase, datos } = await exigirSuperAdmin();
-  const [filas, equipo, referentes, planes] = await Promise.all([
-    traerFilasComerciales(datos),
-    traerEquipo(supabase),
-    traerReferentes(supabase),
-    traerPlanes(supabase),
-  ]);
+  const { supabase, rol } = await exigirAccesoComercial();
+  const esAdmin = rol === "super_admin";
+  // La base solo devuelve lo que le corresponde a quien consulta (el comercial: sus asignados)
+  const [filas, equipo] = await Promise.all([traerFilasComerciales(supabase), traerEquipo(supabase)]);
   const ahora = momentoConsulta();
   const correo = new Map(equipo.map((e) => [e.user_id, e.correo]));
+  // Referentes y planes para los filtros: salen de las mismas filas (el comercial no lee esas tablas)
+  const referentes = [...new Map(filas.map((r) => [r.referente_id, r.referente_nombre ?? "—"])).entries()].sort((a, b) =>
+    a[1].localeCompare(b[1], "es"),
+  );
+  const planes = [...new Map(filas.filter((r) => r.plan_solicitado).map((r) => [r.plan_solicitado!, r.plan_nombre ?? r.plan_solicitado!])).entries()];
 
   // Los conteos de etapa y de vista respetan los demás filtros
   const sinEtapa = aplicarFiltros(filas, { ...filtros, etapa: "todas", vista: "todas" }, ahora);
@@ -69,10 +69,13 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
         <div className="grid gap-1">
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Gestión comercial</h1>
           <p className="text-sm text-muted-foreground">
-            Llamar, agendar, activar y capacitar a cada referido. Solo lo ve el equipo de ATOM.
+            {esAdmin
+              ? "Llamar, agendar, activar y capacitar a cada referido. Solo lo ve el equipo de ATOM."
+              : "Los referidos que tienes asignados: llámalos, agéndalos, acompaña su activación y capacítalos."}
             {enRojo > 0 && <span className="font-bold text-destructive"> {enRojo} en rojo.</span>}
           </p>
         </div>
+        {esAdmin && (
         <div className="flex flex-wrap gap-2">
           <Link href="/admin/comercial/plantillas" className={buttonVariants({ variant: "outline", size: "sm" })}>
             <MessageSquareText aria-hidden /> Plantillas de WhatsApp
@@ -84,11 +87,13 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
             <Download aria-hidden /> Exportar a Excel
           </a>
         </div>
+        )}
       </div>
 
       <nav aria-label="Etapas" className="flex gap-2 overflow-x-auto pb-1">
         {[{ id: "todas" as const, titulo: "Todas" }, ...ETAPAS].map((e) => {
-          const n = e.id === "todas" ? sinEtapa.length : sinEtapa.filter((r) => r.etapa === e.id).length;
+          // «Todas» = el embudo («Ya era cliente» va aparte, en su pestaña)
+          const n = aplicarFiltros(filas, { ...filtros, etapa: e.id, vista: "todas" }, ahora).length;
           const activa = filtros.etapa === e.id;
           return (
             <Link
@@ -98,6 +103,7 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
               className={cn(
                 "shrink-0 rounded-2xl border px-3 py-2 text-sm",
                 activa ? "border-primary bg-primary/15 font-bold" : "border-border hover:bg-muted",
+                e.id === "ya_cliente" && "border-dashed",
               )}
             >
               {e.titulo} <span className="tabular-nums text-muted-foreground">{n}</span>
@@ -135,6 +141,7 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
               <Label htmlFor="q">Buscar</Label>
               <Input id="q" name="q" defaultValue={filtros.q} placeholder="Nombre, correo o celular" />
             </div>
+            {esAdmin && (
             <div className="grid gap-1.5">
               <Label htmlFor="responsable">Responsable</Label>
               <select id="responsable" name="responsable" defaultValue={filtros.responsable} className={selectClase}>
@@ -143,17 +150,19 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
                 {equipo.map((e) => (
                   <option key={e.user_id} value={e.user_id}>
                     {e.correo}
+                    {e.rol === "comercial" ? " (comercial)" : ""}
                   </option>
                 ))}
               </select>
             </div>
+            )}
             <div className="grid gap-1.5">
               <Label htmlFor="referente">Referente</Label>
               <select id="referente" name="referente" defaultValue={filtros.referente} className={selectClase}>
                 <option value="todos">Todos</option>
-                {referentes.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.nombre} ({f.codigo})
+                {referentes.map(([id, nombre]) => (
+                  <option key={id} value={id}>
+                    {nombre}
                   </option>
                 ))}
               </select>
@@ -162,9 +171,9 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
               <Label htmlFor="plan">Plan de interés</Label>
               <select id="plan" name="plan" defaultValue={filtros.plan} className={selectClase}>
                 <option value="todos">Todos</option>
-                {planes.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre}
+                {planes.map(([id, nombre]) => (
+                  <option key={id} value={id}>
+                    {nombre}
                   </option>
                 ))}
               </select>
@@ -246,10 +255,13 @@ async function Contenido({ filtros }: { filtros: FiltrosComercial }) {
                         {r.responsable_id ? nombreCorto(correo.get(r.responsable_id)) : <span className="text-muted-foreground">—</span>}
                       </TableCell>
                       <TableCell data-label="Referente">{r.referente_nombre ?? "—"}</TableCell>
-                      <TableCell data-label="Plan">{nombrePlan(planes, r.plan_solicitado) ?? "—"}</TableCell>
+                      <TableCell data-label="Plan">{r.plan_nombre ?? "—"}</TableCell>
                       <TableCell data-label="Llamar" className="text-right">
-                        {r.no_contactar ? (
-                          <span className="text-xs text-muted-foreground">Bloqueado</span>
+                        {/* Este botón solo marca el número: el registro de la llamada se hace en la ficha */}
+                        {!sePuedeContactar(r) ? (
+                          <span className="text-xs text-muted-foreground">
+                            {r.no_contactar ? "Bloqueado" : "Ya era cliente"}
+                          </span>
                         ) : (
                           <a
                             href={`tel:+${r.telefono}`}

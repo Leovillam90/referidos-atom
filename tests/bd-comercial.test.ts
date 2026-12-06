@@ -2,10 +2,11 @@
  * npm test — GESTIÓN COMERCIAL en la base de datos (supabase/schema.sql),
  * en una base de PRUEBA en memoria (no toca Supabase).
  *   • Etapas: entrada en "nuevo", cambios manuales con historial, reglas.
- *   • Paso automático a "activado" con el módulo de activaciones, y vuelta atrás.
+ *   • Paso automático a "activado" / "ya_cliente" con el módulo de activaciones, y vuelta atrás.
  *   • "No contactar" bloquea llamadas, WhatsApp y citas.
  *   • La etapa comercial no toca el bono.
- *   • Permisos: solo el super_admin; un referente no ve ni hace nada.
+ *   • Permisos: super_admin todo; el rol comercial solo lo suyo y sin bonos;
+ *     un referente no ve ni hace nada.
  */
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -199,12 +200,57 @@ test("un perdido que se activa pasa a «activado» y, si se revierte, vuelve a p
   assert.equal(c.motivo_perdida, "no_contesta");
 });
 
-test("un referido nuevo que ya tenía una activación registrada entra directo en «activado»", async () => {
+test("un referido nuevo que ya era cliente previo entra directo en «ya_cliente» (no en «activado»)", async () => {
   const correo = `yacliente${n}@correo-prueba.co`;
   await activar(correo, { tipo: "cliente_previo", fecha: null });
   const { id } = await crearReferido(b, ref.id, { correo });
   assert.equal((await leerReferido(b, id)).estado_bono, "ya_cliente");
-  assert.equal((await ficha(id)).etapa, "activado");
+  assert.equal((await ficha(id)).etapa, "ya_cliente");
+  assert.equal((await historial(id)).at(-1)!.accion, "Etapa automática: ya era cliente");
+});
+
+test("cliente previo cargado después: pasa a «ya_cliente» y, si se anula, vuelve a su etapa", async () => {
+  const { id, correo } = await nuevoReferido("previo");
+  await etapa(id, "contactado");
+  const a = await activar(correo, { tipo: "cliente_previo", fecha: null });
+  let c = await ficha(id);
+  assert.equal(c.etapa, "ya_cliente");
+  assert.equal(c.etapa_antes_activacion, "contactado");
+  await anular(a.id as string);
+  c = await ficha(id);
+  assert.equal(c.etapa, "contactado");
+  assert.equal(c.etapa_antes_activacion, null);
+});
+
+test("activación nueva con fecha ANTERIOR al registro: ya era cliente → «ya_cliente»", async () => {
+  const { id, correo } = await nuevoReferido("antes");
+  await activar(correo, { fecha: hace(10) });
+  assert.equal((await leerReferido(b, id)).estado_bono, "ya_cliente");
+  assert.equal((await ficha(id)).etapa, "ya_cliente");
+});
+
+test("«ya_cliente»: fuera del embudo, sin cambios de etapa a mano, sin llamadas, WhatsApp ni citas", async () => {
+  const { id, correo } = await nuevoReferido("fuera");
+  await activar(correo, { tipo: "cliente_previo", fecha: null });
+  for (const e of ["contactado", "activado", "capacitado"]) {
+    await assert.rejects(etapa(id, e), /fuera del embudo/, e);
+  }
+  for (const tipo of ["llamada", "whatsapp"]) {
+    await assert.rejects(
+      comoAdmin(`select public.comercial_registrar_nota($1, $2, 'contesto', null)`, [id, tipo]), /no lo llama/, tipo);
+  }
+  await assert.rejects(comoAdmin(
+    `select public.comercial_agendar_cita($1, 'capacitacion', now() + interval '1 day', 30, $2, null, null, true)`,
+    [id, admin.uid]), /no le agenda citas/);
+  // Si ÉL escribe o pide una reunión, sí se registra
+  await comoAdmin(`select public.comercial_registrar_nota($1, 'correo', 'otro', 'Preguntó por su cuenta')`, [id]);
+  await comoAdmin(`select public.comercial_registrar_nota($1, 'reunion', 'otro', null)`, [id]);
+  assert.equal((await ficha(id)).etapa, "ya_cliente");
+});
+
+test("«ya_cliente» no se pone a mano", async () => {
+  const { id } = await nuevoReferido("amano");
+  await assert.rejects(etapa(id, "ya_cliente"), /solo cuando el módulo de Activaciones/);
 });
 
 test("la etapa comercial no cambia nada del referido ni de su bono", async () => {
@@ -346,4 +392,160 @@ test("el super_admin ve el equipo y puede editar las plantillas", async () => {
   assert.equal(p.texto, "Hola {nombre}, soy {asesor} de ATOM.");
   assert.equal(p.actualizado_por, admin.uid);
   await assert.rejects(comoAdmin(`select public.comercial_guardar_plantilla('no_existe', 'Hola {nombre}')`), /no existe/);
+});
+
+// ---------------------------------------------------------------------
+// Rol COMERCIAL: solo /admin/comercial, solo sus referidos, sin bonos
+// ---------------------------------------------------------------------
+async function crearComercial(correo: string, veTodos = false) {
+  const [u] = await b.sql<{ id: string }>(`insert into auth.users (email) values ($1) returning id`, [correo]);
+  const [r] = await comoAdmin<{ r: { resultado: string } }>(`select public.asignar_comercial($1, $2) as r`, [correo, veTodos]);
+  assert.equal(r.r.resultado, "ok");
+  return { uid: u.id, email: correo };
+}
+
+const como = <T = Record<string, unknown>>(quien: { uid: string; email: string }, consulta: string, params?: unknown[]) =>
+  b.como<T>({ rol: "authenticated", uid: quien.uid, email: quien.email }, consulta, params);
+
+/** Asigna el referido a un responsable (lo hace el super_admin). */
+const asignar = (id: string, responsable: string) =>
+  comoAdmin(`select public.comercial_fijar_seguimiento($1, $2, null, null)`, [id, responsable]);
+
+test("rol comercial: solo el super_admin lo asigna; no a referentes ni a super_admin; correo sin usuario → no_existe", async () => {
+  await assert.rejects(comoReferente(`select public.asignar_comercial('x@correo-prueba.co', false)`), /super_admin/);
+  const [r] = await comoAdmin<{ r: { resultado: string } }>(`select public.asignar_comercial($1, false) as r`, [
+    `nadie${n}@correo-prueba.co`]);
+  assert.equal(r.r.resultado, "no_existe");
+  await assert.rejects(comoAdmin(`select public.asignar_comercial($1, false)`, [`referente${n}@empresa-prueba.co`]), /referente/);
+  await assert.rejects(comoAdmin(`select public.asignar_comercial($1, false)`, [admin2.email]), /ya es super_admin/);
+  await assert.rejects(comoAdmin(`select public.asignar_comercial('no es correo', false)`), /correo válido/);
+
+  const com = await crearComercial(`asesor${n}@empresa-prueba.co`);
+  const [{ es }] = await como<{ es: boolean }>(com, `select public.es_comercial() as es`);
+  assert.equal(es, true);
+  const lista = await comoAdmin<{ correo: string; activo: boolean; ve_todos: boolean }>(`select * from public.listar_comerciales()`);
+  assert.ok(lista.some((x) => x.correo === com.email && x.activo && !x.ve_todos));
+  await assert.rejects(como(com, `select * from public.listar_comerciales()`), /super_admin/);
+  await assert.rejects(como(com, `select public.asignar_comercial('otro@correo-prueba.co', true)`), /super_admin/);
+});
+
+test("rol comercial: por defecto ve SOLO sus referidos asignados, y nunca el estado del bono", async () => {
+  const com = await crearComercial(`solo${n}@empresa-prueba.co`);
+  const mio = await nuevoReferido("mio");
+  const ajeno = await nuevoReferido("ajeno");
+  await asignar(mio.id, com.uid);
+  await comoAdmin(`select public.comercial_registrar_nota($1, 'llamada', 'contesto', 'nota del ajeno')`, [ajeno.id]);
+
+  const lista = await como<{ referido_id: string; correo: string; telefono: string; referente_nombre: string;
+    plan_nombre: string; estado_bono: string | null }>(com, `select * from public.comercial_lista()`);
+  assert.deepEqual(lista.map((x) => x.referido_id), [mio.id]);
+  assert.equal(lista[0].correo, mio.correo, "ve el correo para contactarlo");
+  assert.ok(lista[0].telefono);
+  assert.equal(lista[0].referente_nombre, "Referente Prueba");
+  assert.ok(lista[0].plan_nombre);
+  assert.equal(lista[0].estado_bono, null, "no ve el estado del bono");
+  // El super_admin sí lo ve
+  const deAdmin = await comoAdmin<{ referido_id: string; estado_bono: string | null }>(`select * from public.comercial_lista()`);
+  assert.ok(deAdmin.find((x) => x.referido_id === mio.id)?.estado_bono);
+
+  const [{ f: fMio }] = await como<{ f: Record<string, unknown> | null }>(com, `select public.comercial_ficha($1) as f`, [mio.id]);
+  assert.ok(fMio);
+  assert.equal((fMio.referido as Record<string, unknown>).correo, mio.correo);
+  assert.equal(JSON.stringify(fMio).includes("bono"), false, "la ficha no trae nada del bono");
+  const [{ f: fAjeno }] = await como<{ f: unknown }>(com, `select public.comercial_ficha($1) as f`, [ajeno.id]);
+  assert.equal(fAjeno, null);
+
+  // RLS: en las tablas solo aparece lo suyo
+  for (const tabla of ["comercial_referidos", "comercial_notas", "comercial_historial"]) {
+    const filas = await como<{ referido_id: string }>(com, `select referido_id from public.${tabla}`);
+    assert.ok(filas.every((x) => x.referido_id === mio.id), tabla);
+  }
+  const notasAjeno = await como(com, `select * from public.comercial_notas where referido_id = $1`, [ajeno.id]);
+  assert.deepEqual(notasAjeno, []);
+});
+
+test("rol comercial: NO ve bonos, montos, pagos, activaciones, bitácora ni configuración", async () => {
+  const com = await crearComercial(`nobonos${n}@empresa-prueba.co`);
+  const { id, correo } = await nuevoReferido("nobonos");
+  await asignar(id, com.uid);
+  await activar(correo);
+  for (const tabla of [
+    "referidos", "referentes", "pagos", "planes", "activaciones", "activaciones_vinculos", "lotes_activaciones",
+    "bitacora_activaciones", "notas_ajuste_pago", "reglas_programa", "reglas_historial", "super_admins",
+    "referidos_historial", "telefonos_bloqueados", "dominios_correo_temporales", "errores_sistema",
+    "usuarios_comerciales_historial",
+  ]) {
+    // Vacío (RLS) o denegado (permisos): nunca una fila
+    const filas = await como(com, `select * from public.${tabla}`).catch((e: Error) => {
+      assert.match(e.message, /permission denied/, tabla);
+      return [];
+    });
+    assert.deepEqual(filas, [], tabla);
+  }
+  assert.deepEqual(await como(com, `select id, bono, estado_bono from public.referidos`), [], "bonos de referidos");
+  assert.deepEqual(await como(com, `select * from public.telefonos_sospechosos()`), []);
+  // Las funciones del super_admin le dicen que no
+  const prohibidas = [
+    [`select public.editar_referido($1, null, true, 1000, 'por_pagar', null, 'Intento del comercial')`, [id]],
+    [`select public.actualizar_reglas(30, 10, false, '', 10, 1750905)`, []],
+    [`select public.crear_activacion('{}'::jsonb, '{}'::jsonb)`, []],
+    [`select public.registrar_pago($1, array[$2]::uuid[], current_date, 1, null, 'x/y.pdf')`, [ref.id, id]],
+    [`select public.suspender_referente($1, 'Intento del comercial')`, [ref.id]],
+    [`select public.comercial_guardar_plantilla('primer_contacto', 'Hola {nombre}')`, []],
+  ] as const;
+  for (const [consulta, params] of prohibidas) {
+    await assert.rejects(como(com, consulta, [...params]), /super_admin|super administrador|permission denied/, consulta);
+  }
+  // Las plantillas sí las puede LEER (para escribir por WhatsApp)
+  const plantillas = await como(com, `select clave from public.comercial_plantillas`);
+  assert.equal(plantillas.length, 4);
+});
+
+test("rol comercial: gestiona lo suyo (nota, etapa, próxima acción, cita) pero no reasigna ni toca lo ajeno", async () => {
+  const com = await crearComercial(`gestiona${n}@empresa-prueba.co`);
+  const mio = await nuevoReferido("gest");
+  const ajeno = await nuevoReferido("gestajeno");
+  await asignar(mio.id, com.uid);
+
+  await como(com, `select public.comercial_registrar_nota($1, 'llamada', 'contesto', 'Le interesa')`, [mio.id]);
+  await como(com, `select public.comercial_cambiar_etapa($1, 'contactado', null, null, null)`, [mio.id]);
+  await como(com, `select public.comercial_fijar_seguimiento($1, $2, 'Llamar el lunes', now() + interval '3 days')`, [mio.id, com.uid]);
+  await como(com, `select public.comercial_agendar_cita($1, 'presentacion', now() + interval '2 days', 30, $2, null, null, true)`,
+    [mio.id, com.uid]);
+  const c = await ficha(mio.id);
+  assert.equal(c.etapa, "agendado");
+  assert.equal(c.proxima_accion, "Llamar el lunes");
+  const h = await historial(mio.id);
+  assert.ok(h.some((x) => x.usuario_correo === com.email && x.accion === "Nota"));
+
+  await assert.rejects(
+    como(com, `select public.comercial_fijar_seguimiento($1, $2, null, null)`, [mio.id, admin.uid]), /Solo el super_admin asigna/);
+  await assert.rejects(
+    como(com, `select public.comercial_registrar_nota($1, 'llamada', 'contesto', null)`, [ajeno.id]), /no está asignado/);
+  await assert.rejects(
+    como(com, `select public.comercial_cambiar_etapa($1, 'contactado', null, null, null)`, [ajeno.id]), /no está asignado/);
+  // Escribir directo en las tablas: nunca
+  await assert.rejects(
+    como(com, `update public.comercial_referidos set etapa = 'perdido' where referido_id = $1`, [mio.id]), /permission denied/);
+});
+
+test("rol comercial: con «ve todos» ve todos; al quitarle el rol deja de ver y sus referidos quedan sin responsable", async () => {
+  const com = await crearComercial(`todos${n}@empresa-prueba.co`, true);
+  const uno = await nuevoReferido("todos1");
+  await nuevoReferido("todos2");
+  await asignar(uno.id, com.uid);
+  const lista = await como(com, `select * from public.comercial_lista()`);
+  assert.ok(lista.length >= 2);
+  // El equipo para elegir responsable incluye al comercial
+  const equipo = await comoAdmin<{ correo: string; rol: string }>(`select * from public.comercial_equipo()`);
+  assert.ok(equipo.some((e) => e.correo === com.email && e.rol === "comercial"));
+
+  await comoAdmin(`select public.cambiar_comercial($1, false, null)`, [com.uid]);
+  await assert.rejects(como(com, `select * from public.comercial_lista()`), /equipo comercial/);
+  assert.deepEqual(await como(com, `select * from public.comercial_referidos`), []);
+  assert.equal((await ficha(uno.id)).responsable_id, null);
+  assert.equal((await historial(uno.id)).at(-1)!.detalle.motivo, "Se le quitó el rol comercial al responsable");
+  // Al quitarle el rol, vuelve a poder leer planes como cualquier usuario (no es comercial)
+  const [{ es }] = await como<{ es: boolean }>(com, `select public.es_comercial() as es`);
+  assert.equal(es, false);
 });

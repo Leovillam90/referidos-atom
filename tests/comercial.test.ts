@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alertaFicha, etapasDisponibles, ETAPAS } from "../src/lib/comercial/etapas";
+import { alertaFicha, enEmbudo, etapasDisponibles, ETAPAS, ETAPAS_EMBUDO, sePuedeContactar } from "../src/lib/comercial/etapas";
 import { diaColombia, isoALocalColombia, localColombiaAIso, semanaColombia } from "../src/lib/comercial/fechas";
 import { llenarPlantilla, PLANTILLA_POR_ETAPA, primerNombre } from "../src/lib/comercial/plantillas";
 import { eventoIcs, textoIcs } from "../src/lib/comercial/ics";
@@ -71,6 +71,7 @@ function fila(p: Partial<FilaComercial>): FilaComercial {
     correo: "ana@correo.co",
     telefono: "573104827756",
     plan_solicitado: "experto",
+    plan_nombre: "Plan Experto",
     estado_bono: "estimado",
     registrado_en: new Date(AHORA - DIA).toISOString(),
     referente_id: "ref-1",
@@ -118,6 +119,8 @@ test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas de
     fila({ nombre: "Fabio", etapa: "contactado", proxima_accion: "Llamar", proxima_accion_en: new Date(AHORA - HORA).toISOString(),
       ultimo_contacto_en: new Date(AHORA).toISOString(), telefono: "573209998877" }),
     fila({ nombre: "Gina Muñoz", etapa: "perdido", motivo_perdida: "precio" }),
+    // Fuera del embudo: no aparece en «Todas» ni en las vistas rápidas, solo en su pestaña
+    fila({ nombre: "Hugo", etapa: "ya_cliente", creado_en: new Date(AHORA - 9 * DIA).toISOString() }),
   ];
   const nombres = (sp: Record<string, string>) => aplicarFiltros(filas, leerFiltros(sp), AHORA).map((f) => f.nombre);
 
@@ -130,7 +133,11 @@ test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas de
   assert.deepEqual(nombres({ vista: "citas_semana" }), ["Carla", "Dario"]);
   assert.deepEqual(nombres({ q: "munoz" }), ["Gina Muñoz"]);
   assert.deepEqual(nombres({ q: "999 8877" }), ["Fabio"]);
-  assert.deepEqual(nombres({ etapa: "inventada", vista: "otra" }).length, filas.length);
+  assert.deepEqual(nombres({ etapa: "inventada", vista: "otra" }).length, filas.length - 1);
+  assert.ok(!nombres({}).includes("Hugo"));
+  assert.ok(!nombres({ vista: "en_rojo" }).includes("Hugo"), "ya_cliente no se marca en rojo");
+  assert.ok(!nombres({ vista: "sin_contactar" }).includes("Hugo"));
+  assert.deepEqual(nombres({ etapa: "ya_cliente" }), ["Hugo"]);
   assert.equal(filtrosAUrl({ etapa: "todas", vista: "vencidas", responsable: "todos", q: "" }), "?vista=vencidas");
 
   // Primero los que están en rojo
@@ -138,9 +145,19 @@ test("filtros de la lista: etapa, responsable, sin contactar, vencidas, citas de
 });
 
 test("etapas permitidas a mano: igual que la base de datos", () => {
-  assert.ok(!etapasDisponibles("nuevo", false).includes("activado"));
-  assert.ok(!etapasDisponibles("nuevo", false).includes("capacitado"));
-  assert.ok(!etapasDisponibles("nuevo", false).includes("nuevo"));
-  assert.deepEqual(etapasDisponibles("activado", true), ["capacitado"]);
-  assert.deepEqual(etapasDisponibles("capacitado", true), ["activado"]);
+  assert.ok(!etapasDisponibles("nuevo", null).includes("activado"));
+  assert.ok(!etapasDisponibles("nuevo", null).includes("capacitado"));
+  assert.ok(!etapasDisponibles("nuevo", null).includes("nuevo"));
+  assert.ok(!etapasDisponibles("nuevo", null).includes("ya_cliente"), "«Ya era cliente» no se pone a mano");
+  assert.deepEqual(etapasDisponibles("activado", "activado"), ["capacitado"]);
+  assert.deepEqual(etapasDisponibles("capacitado", "activado"), ["activado"]);
+  assert.deepEqual(etapasDisponibles("ya_cliente", "ya_cliente"), [], "fuera del embudo: no se cambia");
+});
+
+test("«Ya era cliente»: fuera del embudo y sin llamar, WhatsApp ni citas", () => {
+  assert.ok(!ETAPAS_EMBUDO.includes("ya_cliente"));
+  assert.equal(enEmbudo("ya_cliente"), false);
+  assert.equal(sePuedeContactar({ etapa: "ya_cliente", no_contactar: false }), false);
+  assert.equal(sePuedeContactar({ etapa: "nuevo", no_contactar: true }), false);
+  assert.equal(sePuedeContactar({ etapa: "nuevo", no_contactar: false }), true);
 });

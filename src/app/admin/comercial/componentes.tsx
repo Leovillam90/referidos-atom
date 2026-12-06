@@ -18,6 +18,7 @@ const COLOR_ETAPA: Record<Etapa, string> = {
   activado: "bg-sea-green text-dark-gunmetal",
   capacitado: "bg-sea-green/70 text-dark-gunmetal",
   perdido: "border-[#7a8899] border-dashed text-muted-foreground",
+  ya_cliente: "border-[#7a8899] bg-[#7a8899]/20 text-muted-foreground",
 };
 
 export function EtapaEtiqueta({ etapa, className }: { etapa: Etapa; className?: string }) {

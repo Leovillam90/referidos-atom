@@ -15,7 +15,7 @@ import { BUCKET_CARGAS } from "./servidor";
 
 type PorAvisar = {
   id: string;
-  nombre: string | null;
+  nombre_parcial: string | null;
   correo_oculto: string | null;
   bono: number | string | null;
   referente: { nombre: string; correo: string } | null;
@@ -25,7 +25,7 @@ export async function avisarBonosPorPagar(): Promise<{ enviados: number; fallido
   const supabase = crearClienteAdmin();
   const { data, error } = await supabase
     .from("referidos")
-    .select("id, nombre, correo_oculto, bono, referente:referentes(nombre, correo)")
+    .select("id, nombre_parcial, correo_oculto, bono, referente:referentes(nombre, correo)")
     .eq("estado_bono", "por_pagar")
     .is("aviso_por_pagar_en", null)
     .order("created_at", { ascending: true })
@@ -50,7 +50,8 @@ export async function avisarBonosPorPagar(): Promise<{ enviados: number; fallido
         para: r.referente.correo,
         ...correoBonoPorPagar({
           referenteNombre: r.referente.nombre,
-          referidoNombre: r.nombre ?? r.correo_oculto ?? "Tu referido",
+          // Al referente solo su nombre parcial ('Ana M.'), nunca el completo
+          referidoNombre: r.nombre_parcial ?? r.correo_oculto ?? "Tu referido",
           bono: r.bono === null ? null : Number(r.bono),
         }),
       });

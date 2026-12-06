@@ -20,10 +20,14 @@ const ESPERA_REDIRECCION_MS = 2000;
 
 type Fase = "esperando" | "verificando" | "listo" | "entrando";
 
-/** /admin para el super_admin; /panel para los demás. */
+/** /admin para el super_admin; /admin/comercial para el equipo comercial; /panel para los demás. */
 async function destinoTrasIngreso() {
-  const { data } = await crearClienteNavegador().rpc("es_super_admin");
-  return data === true ? "/admin" : "/panel";
+  const supabase = crearClienteNavegador();
+  const [{ data: admin }, { data: comercial }] = await Promise.all([
+    supabase.rpc("es_super_admin"),
+    supabase.rpc("es_comercial"),
+  ]);
+  return admin === true ? "/admin" : comercial === true ? "/admin/comercial" : "/panel";
 }
 
 function mensajeErrorCodigo(error: { code?: string; status?: number; message?: string }) {
