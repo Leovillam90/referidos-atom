@@ -161,6 +161,7 @@ Páginas disponibles:
 | `/gracias` | Página que ve el referido al terminar: 3 pasos para activarse |
 | `/admin` | Panel del super_admin: referentes, referidos, pagos y reportes |
 | `/admin/reglas` | Reglas del programa (vigencia, permanencia, confirmación, dominios excluidos, límite por hora) |
+| `/admin/comercial` | Gestión comercial: llamar, agendar, activar y capacitar a cada referido (solo super_admin) |
 
 ### Probar el formulario de referidos
 
@@ -360,6 +361,17 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 **Bitácora** (`/admin/activaciones/bitacora`): todo lo que pasa (creaciones, lotes, segunda aprobación, confirmaciones, reversiones, ediciones, reactivaciones, anulaciones y cambios automáticos de las reglas) con fecha y hora, usuario, valores antes y después, justificación, IP y navegador. Tiene filtros y **exportación a Excel**, y cada registro muestra su historial completo. **Nadie puede editarla ni borrarla, ni siquiera un super_admin**: lo impide la base de datos.
 
 **Resumen diario de las 9 a. m.**: incluye los registros cargados ayer, los lotes de ayer con su estado, los lotes esperando segunda aprobación y los casos en revisión manual.
+
+### Gestión comercial (`/admin/comercial`)
+
+Solo la ve el super_admin (los referentes no ven nada: la base de datos lo impide con RLS). Sirve para que el equipo de ATOM llame, agende, explique, active y capacite a cada referido, con todo registrado.
+
+- **Etapas:** nuevo → contactado → agendado → presentación hecha → en activación → activado → capacitado; y perdido (con motivo obligatorio). Todo referido nuevo entra en *nuevo*.
+- **Activado es automático:** cuando una activación queda asociada al referido en el módulo de Activaciones, pasa solo a *activado*; si esa activación se anula o se revierte, vuelve a la etapa en que estaba. A mano no se puede poner *activado*, y con la activación registrada solo puede estar en *activado* o *capacitado*.
+- **La etapa comercial no toca el bono:** ninguna acción de este módulo cambia el estado ni el valor del bono.
+- **Ficha** (`/admin/comercial/[id]`): botones **Llamar** y **WhatsApp** (con la plantilla de su etapa, editable antes de enviar; al volver, un toque lo deja en las notas), notas de interacción, responsable y próxima acción, citas de presentación o capacitación (con enlace, por defecto `LINK_AGENDA_CAPACITACION`, y descarga `.ics` para el calendario), **No contactar** (bloquea llamar, WhatsApp y citas) e historial completo.
+- **Lista** con filtros (etapa, responsable, referente, plan, sin contactar, acción vencida, citas de hoy y de esta semana), exportación a Excel y marca **en rojo** si la acción está vencida o lleva más de 3 días sin gestión. Se actualiza sola (tiempo real).
+- **Plantillas de WhatsApp:** se editan en `/admin/comercial/plantillas`.
 
 ### Tareas diarias
 

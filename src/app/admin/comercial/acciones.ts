@@ -1,0 +1,160 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { z } from "zod";
+import { verificarSuperAdmin } from "@/lib/datos-admin";
+import { logError } from "@/lib/registro";
+import { erroresPorCampo } from "@/lib/validaciones";
+import { RESULTADOS_NOTA, TIPOS_NOTA } from "@/lib/comercial/etapas";
+import {
+  esquemaCambioCita,
+  esquemaCita,
+  esquemaEtapa,
+  esquemaNoContactar,
+  esquemaNota,
+  esquemaPlantilla,
+  esquemaSeguimiento,
+} from "@/lib/comercial/validaciones";
+
+// Gestión comercial: SOLO super_admin. Cada acción se puede llamar desde
+// fuera de la página, por eso vuelve a verificar el rol; y las funciones
+// de la base lo verifican otra vez y dejan el historial con el usuario.
+
+const SIN_PERMISO = "No tienes permiso para hacer esto.";
+
+export type EstadoComercial = { ok: boolean; mensaje?: string; errores?: Record<string, string> };
+
+function leer(fd: FormData, campo: string) {
+  const v = fd.get(campo);
+  return typeof v === "string" ? v : "";
+}
+
+function mensajeBD(error: { message?: string; code?: string }) {
+  if (error.code === "42501") return SIN_PERMISO;
+  if (error.code === "22023" || error.code === "P0002") return error.message ?? "Datos no válidos.";
+  return "No se pudo guardar. Intenta de nuevo.";
+}
+
+/** Verifica el rol, valida, llama la función de la base y refresca la página. */
+async function ejecutar<T>(
+  esquema: z.ZodType<T>,
+  entrada: Record<string, unknown>,
+  llamar: (d: T, supabase: Awaited<ReturnType<typeof verificarSuperAdmin>>["supabase"]) => PromiseLike<{
+    error: { message?: string; code?: string } | null;
+  }>,
+  exito: string,
+  etiqueta: string,
+): Promise<EstadoComercial> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  const r = esquema.safeParse(entrada);
+  if (!r.success) return { ok: false, errores: erroresPorCampo(r.error) };
+  const { error } = await llamar(r.data, supabase);
+  if (error) {
+    logError(`[comercial] ${etiqueta}:`, error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  refresh();
+  return { ok: true, mensaje: exito };
+}
+
+export async function cambiarEtapa(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaEtapa,
+    { id: leer(fd, "id"), etapa: leer(fd, "etapa"), motivo: leer(fd, "motivo"), detalle: leer(fd, "detalle"), nota: leer(fd, "nota") },
+    (d, s) =>
+      s.rpc("comercial_cambiar_etapa", {
+        p_referido: d.id, p_etapa: d.etapa, p_motivo: d.motivo, p_detalle: d.detalle, p_nota: d.nota,
+      }),
+    "Etapa actualizada.",
+    "cambiar etapa",
+  );
+}
+
+export async function registrarNota(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaNota,
+    { id: leer(fd, "id"), tipo: leer(fd, "tipo"), resultado: leer(fd, "resultado"), texto: leer(fd, "texto") },
+    (d, s) =>
+      s.rpc("comercial_registrar_nota", { p_referido: d.id, p_tipo: d.tipo, p_resultado: d.resultado, p_texto: d.texto }),
+    "Nota guardada.",
+    "registrar nota",
+  );
+}
+
+/** Registro rápido después de tocar «Llamar» o «WhatsApp» (un botón, sin formulario). */
+export async function registrarContactoRapido(
+  id: string,
+  tipo: (typeof TIPOS_NOTA)[number]["id"],
+  resultado: (typeof RESULTADOS_NOTA)[number]["id"],
+  texto: string | null,
+): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaNota,
+    { id, tipo, resultado, texto: texto ?? "" },
+    (d, s) =>
+      s.rpc("comercial_registrar_nota", { p_referido: d.id, p_tipo: d.tipo, p_resultado: d.resultado, p_texto: d.texto }),
+    "Registrado en las notas.",
+    "contacto rápido",
+  );
+}
+
+export async function guardarSeguimiento(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaSeguimiento,
+    { id: leer(fd, "id"), responsable: leer(fd, "responsable"), accion: leer(fd, "accion"), accion_en: leer(fd, "accion_en") },
+    (d, s) =>
+      s.rpc("comercial_fijar_seguimiento", {
+        p_referido: d.id, p_responsable: d.responsable, p_accion: d.accion, p_accion_en: d.accion_en,
+      }),
+    "Seguimiento guardado.",
+    "seguimiento",
+  );
+}
+
+export async function agendarCita(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaCita,
+    {
+      id: leer(fd, "id"), tipo: leer(fd, "tipo"), inicio: leer(fd, "inicio"), duracion: leer(fd, "duracion"),
+      responsable: leer(fd, "responsable"), enlace: leer(fd, "enlace"), notas: leer(fd, "notas"), avanzar: leer(fd, "avanzar"),
+    },
+    (d, s) =>
+      s.rpc("comercial_agendar_cita", {
+        p_referido: d.id, p_tipo: d.tipo, p_inicio: d.inicio, p_duracion: d.duracion, p_responsable: d.responsable,
+        p_enlace: d.enlace, p_notas: d.notas, p_avanzar_etapa: d.avanzar,
+      }),
+    "Cita agendada. Puedes descargarla para tu calendario.",
+    "agendar cita",
+  );
+}
+
+export async function cambiarCita(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaCambioCita,
+    { cita: leer(fd, "cita"), estado: leer(fd, "estado"), nota: leer(fd, "nota") },
+    (d, s) => s.rpc("comercial_cambiar_cita", { p_cita: d.cita, p_estado: d.estado, p_nota: d.nota }),
+    "Cita actualizada.",
+    "cambiar cita",
+  );
+}
+
+export async function cambiarNoContactar(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaNoContactar,
+    { id: leer(fd, "id"), activo: leer(fd, "activo"), motivo: leer(fd, "motivo") },
+    (d, s) => s.rpc("comercial_no_contactar", { p_referido: d.id, p_activo: d.activo, p_motivo: d.motivo }),
+    "Guardado.",
+    "no contactar",
+  );
+}
+
+export async function guardarPlantilla(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaPlantilla,
+    { clave: leer(fd, "clave"), texto: leer(fd, "texto") },
+    (d, s) => s.rpc("comercial_guardar_plantilla", { p_clave: d.clave, p_texto: d.texto }),
+    "Plantilla guardada.",
+    "plantilla",
+  );
+}

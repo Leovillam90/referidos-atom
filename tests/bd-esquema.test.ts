@@ -158,6 +158,9 @@ test("funciones de super_admin y del servidor: authenticated no ejecuta las del 
     "simular_activacion(jsonb, text, uuid)", "soltar_vinculos(uuid, boolean)", "restaurar_referido(uuid, jsonb)",
     "anotar_bitacora(text, uuid, uuid, uuid, jsonb, jsonb, text)", "fijar_contexto_bitacora(jsonb)",
     "archivos_activaciones_por_borrar()", "marcar_archivos_borrados(uuid[])", "marcar_revision_sin_hoja()",
+    // Gestión comercial: internas (las llaman las acciones y los disparadores)
+    "comercial_tiene_activacion(uuid)", "comercial_anotar(uuid, text, jsonb)", "comercial_ficha_para_editar(uuid)",
+    "comercial_sincronizar_activacion(uuid)",
   ];
   for (const f of soloServidor) {
     const [r] = await b.sql<{ puede: boolean }>(

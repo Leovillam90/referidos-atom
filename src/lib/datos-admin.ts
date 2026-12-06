@@ -142,7 +142,7 @@ export async function exigirSuperAdmin() {
 const PAGINA = 1000;
 
 /** Trae todas las filas, de a 1000 (el máximo de Supabase por consulta). */
-async function traerTodo<T>(
+export async function traerTodo<T>(
   consulta: (desde: number, hasta: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
 ): Promise<T[]> {
   const filas: T[] = [];

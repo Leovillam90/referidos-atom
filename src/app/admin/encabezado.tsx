@@ -11,7 +11,10 @@ export function EncabezadoAdmin({ children }: { children: React.ReactNode }) {
       etiqueta="Super admin"
       acciones={
         <>
-          <Link href="/admin/activaciones" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+          <Link href="/admin/comercial" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+            Comercial
+          </Link>
+          <Link href="/admin/activaciones"className={buttonVariants({ variant: "ghost", size: "sm" })}>
             Activaciones
           </Link>
           <Link href="/admin/reglas" className={buttonVariants({ variant: "ghost", size: "sm" })}>

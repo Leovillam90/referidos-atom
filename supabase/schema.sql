@@ -21,6 +21,7 @@
 --    resumenes_admin      → cada correo diario de pagos pendientes a los super_admin
 --    telefonos_bloqueados → celulares que no se aceptan (/admin/reglas)
 --    dominios_correo_temporales → correos temporales que no se aceptan en activaciones (/admin/reglas)
+--    comercial_*          → gestión comercial de los referidos (solo super_admin, /admin/comercial)
 --    Storage "soportes-pagos" → comprobantes de pago (bucket PRIVADO)
 --
 --  Seguridad (Row Level Security):
@@ -4767,6 +4768,761 @@ grant execute on function public.registrar_pago(uuid, uuid[], date, numeric, tex
 grant execute on function public.problema_telefono(text, text) to service_role;
 grant execute on function public.telefonos_sospechosos()      to authenticated, service_role;
 
+-- =====================================================================
+--  GESTIÓN COMERCIAL (/admin/comercial) — SOLO super_admin
+-- ---------------------------------------------------------------------
+--  El equipo de ATOM llama, agenda, explica, activa y capacita a cada
+--  referido, y todo queda registrado. Los referentes NO ven nada de esto
+--  (RLS: solo super_admin; sin permisos de escritura desde el navegador).
+--
+--  Tablas:
+--    comercial_referidos  → la ficha comercial (una por referido): etapa,
+--                           responsable, próxima acción, "No contactar"
+--    comercial_notas      → interacciones (llamada, WhatsApp, reunión, correo)
+--    comercial_citas      → citas de presentación y de capacitación
+--    comercial_historial  → TODO lo que pasa (solo inserción)
+--    comercial_plantillas → mensajes de WhatsApp editables
+--
+--  Etapas: nuevo → contactado → agendado → presentacion_hecha →
+--  en_activacion → activado → capacitado; y perdido (con motivo).
+--    • Todo referido nuevo entra en "nuevo" (disparador al crearlo).
+--    • Pasa SOLO a "activado" cuando el módulo de activaciones lo asocia
+--      a una activación (activaciones_vinculos); si esa asociación se
+--      revierte, vuelve a la etapa en que estaba.
+--    • Las demás etapas las cambia el super_admin.
+--    • La etapa comercial NO cambia nada del bono (ninguna función de
+--      esta sección escribe en public.referidos).
+-- =====================================================================
+
+create table if not exists public.comercial_referidos (
+  referido_id            uuid primary key references public.referidos (id) on delete cascade,
+  etapa                  text not null default 'nuevo',
+  etapa_desde            timestamptz not null default now(),
+  -- Etapa en que estaba al registrarse su activación (para volver si se revierte)
+  etapa_antes_activacion text,
+  motivo_perdida         text,
+  motivo_perdida_detalle text check (motivo_perdida_detalle is null or length(motivo_perdida_detalle) <= 300),
+  responsable_id         uuid references auth.users (id) on delete set null,
+  proxima_accion         text check (proxima_accion is null or length(proxima_accion) between 1 and 300),
+  proxima_accion_en      timestamptz,
+  no_contactar           boolean not null default false,
+  no_contactar_desde     timestamptz,
+  no_contactar_motivo    text check (no_contactar_motivo is null or length(no_contactar_motivo) <= 500),
+  ultimo_contacto_en     timestamptz,  -- última interacción registrada (nota)
+  ultima_gestion_en      timestamptz,  -- última acción de una persona del equipo
+  creado_en              timestamptz not null default now(),
+  actualizado_en         timestamptz not null default now()
+);
+
+alter table public.comercial_referidos drop constraint if exists comercial_referidos_etapa_check;
+alter table public.comercial_referidos add constraint comercial_referidos_etapa_check check (etapa in (
+  'nuevo', 'contactado', 'agendado', 'presentacion_hecha', 'en_activacion', 'activado', 'capacitado', 'perdido'));
+alter table public.comercial_referidos drop constraint if exists comercial_referidos_etapa_antes_check;
+alter table public.comercial_referidos add constraint comercial_referidos_etapa_antes_check check (
+  etapa_antes_activacion is null or etapa_antes_activacion in (
+  'nuevo', 'contactado', 'agendado', 'presentacion_hecha', 'en_activacion', 'perdido'));
+alter table public.comercial_referidos drop constraint if exists comercial_referidos_motivo_check;
+alter table public.comercial_referidos add constraint comercial_referidos_motivo_check check (
+  motivo_perdida is null or motivo_perdida in ('no_contesta', 'no_le_interesa', 'precio', 'otra_solucion', 'otro'));
+-- "Perdido" siempre lleva motivo ("otro" con el detalle)
+alter table public.comercial_referidos drop constraint if exists comercial_referidos_perdido_check;
+alter table public.comercial_referidos add constraint comercial_referidos_perdido_check check (
+  etapa <> 'perdido' or (motivo_perdida is not null
+                         and (motivo_perdida <> 'otro' or length(trim(coalesce(motivo_perdida_detalle, ''))) >= 3)));
+alter table public.comercial_referidos drop constraint if exists comercial_referidos_accion_check;
+alter table public.comercial_referidos add constraint comercial_referidos_accion_check check (
+  (proxima_accion is null) = (proxima_accion_en is null));
+
+create index if not exists comercial_referidos_etapa_idx on public.comercial_referidos (etapa);
+create index if not exists comercial_referidos_responsable_idx on public.comercial_referidos (responsable_id);
+create index if not exists comercial_referidos_accion_idx on public.comercial_referidos (proxima_accion_en)
+  where proxima_accion_en is not null;
+
+drop trigger if exists comercial_referidos_actualizado on public.comercial_referidos;
+
+create or replace function public.comercial_marcar_actualizado()
+returns trigger
+language plpgsql
+set search_path = public, pg_catalog
+as $$
+begin
+  new.actualizado_en := now();
+  return new;
+end;
+$$;
+
+create trigger comercial_referidos_actualizado
+  before update on public.comercial_referidos
+  for each row execute function public.comercial_marcar_actualizado();
+
+create table if not exists public.comercial_notas (
+  id            uuid primary key default gen_random_uuid(),
+  referido_id   uuid not null references public.referidos (id) on delete cascade,
+  tipo          text not null check (tipo in ('llamada', 'whatsapp', 'reunion', 'correo')),
+  resultado     text not null check (resultado in (
+                  'contesto', 'no_contesto', 'mensaje_enviado', 'interesado', 'objecion', 'no_interesado', 'otro')),
+  texto         text check (texto is null or length(texto) <= 2000),
+  creado_por    uuid references auth.users (id) on delete set null,
+  creado_por_correo text,
+  creado_en     timestamptz not null default now()
+);
+
+create index if not exists comercial_notas_referido_idx on public.comercial_notas (referido_id, creado_en desc);
+
+create table if not exists public.comercial_citas (
+  id              uuid primary key default gen_random_uuid(),
+  referido_id     uuid not null references public.referidos (id) on delete cascade,
+  tipo            text not null check (tipo in ('presentacion', 'capacitacion')),
+  inicio          timestamptz not null,
+  duracion_min    int not null default 30 check (duracion_min between 5 and 480),
+  responsable_id  uuid references auth.users (id) on delete set null,
+  enlace          text check (enlace is null or (length(enlace) <= 500 and enlace ~ '^https://\S+$')),
+  notas           text check (notas is null or length(notas) <= 1000),
+  estado          text not null default 'agendada' check (estado in ('agendada', 'realizada', 'cancelada', 'no_asistio')),
+  realizada_en    timestamptz,
+  realizada_por   uuid references auth.users (id) on delete set null,
+  creado_por      uuid references auth.users (id) on delete set null,
+  creado_en       timestamptz not null default now(),
+  actualizado_en  timestamptz not null default now()
+);
+
+create index if not exists comercial_citas_referido_idx on public.comercial_citas (referido_id, inicio desc);
+create index if not exists comercial_citas_inicio_idx on public.comercial_citas (inicio) where estado = 'agendada';
+
+drop trigger if exists comercial_citas_actualizado on public.comercial_citas;
+create trigger comercial_citas_actualizado
+  before update on public.comercial_citas
+  for each row execute function public.comercial_marcar_actualizado();
+
+-- Historial de la gestión comercial: solo inserción (nadie lo edita ni lo
+-- borra; solo se va si se borra el referido completo).
+create table if not exists public.comercial_historial (
+  id             uuid primary key default gen_random_uuid(),
+  referido_id    uuid not null references public.referidos (id) on delete cascade,
+  usuario_id     uuid references auth.users (id) on delete set null, -- null = sistema
+  usuario_correo text,
+  accion         text not null,
+  detalle        jsonb not null default '{}'::jsonb,
+  creado_en      timestamptz not null default now(),
+  -- Orden exacto (varias acciones de una misma operación tienen la misma hora)
+  orden          bigint generated always as identity
+);
+
+create index if not exists comercial_historial_referido_idx on public.comercial_historial (referido_id, orden desc);
+create index if not exists comercial_historial_fecha_idx on public.comercial_historial (creado_en desc);
+
+create or replace function public.comercial_historial_solo_insercion()
+returns trigger
+language plpgsql
+set search_path = public, pg_catalog
+as $$
+begin
+  -- Borrado en cascada (se borró el referido): se permite
+  if tg_op = 'DELETE' and pg_trigger_depth() > 1 then
+    return old;
+  end if;
+  raise exception 'El historial comercial no se puede modificar ni borrar' using errcode = '42501';
+end;
+$$;
+
+drop trigger if exists comercial_historial_no_editar on public.comercial_historial;
+create trigger comercial_historial_no_editar
+  before update or delete on public.comercial_historial
+  for each row execute function public.comercial_historial_solo_insercion();
+
+-- Plantillas de WhatsApp (editables en /admin/comercial/plantillas).
+-- Variables: {nombre} {referente} {plan} {asesor} {fecha_cita} {hora_cita} {enlace} {videos}
+create table if not exists public.comercial_plantillas (
+  clave          text primary key check (clave in ('primer_contacto', 'recordatorio_cita', 'enviar_videos', 'despues_capacitacion')),
+  titulo         text not null check (length(titulo) between 2 and 80),
+  texto          text not null check (length(trim(texto)) between 5 and 1000),
+  actualizado_por uuid references auth.users (id) on delete set null,
+  actualizado_en timestamptz not null default now()
+);
+
+insert into public.comercial_plantillas (clave, titulo, texto) values
+  ('primer_contacto', 'Primer contacto',
+   'Hola {nombre}, te saluda {asesor} del equipo de ATOM. {referente} te recomendó y vimos que te interesa el {plan}. ¿Tienes unos minutos para contarte cómo funciona y resolver tus dudas?'),
+  ('recordatorio_cita', 'Recordatorio de cita',
+   'Hola {nombre}, te recuerdo nuestra cita del {fecha_cita} a las {hora_cita}. Este es el enlace para conectarte: {enlace}. ¡Nos vemos!'),
+  ('enviar_videos', 'Enviar videos',
+   'Hola {nombre}, como te comenté, aquí tienes los videos para activar tu cuenta de ATOM paso a paso: {videos}. Si te queda alguna duda, escríbeme por aquí.'),
+  ('despues_capacitacion', 'Después de la capacitación',
+   'Hola {nombre}, gracias por tu tiempo en la capacitación. Si necesitas ayuda con tu cuenta de ATOM, escríbeme por aquí. ¡Éxitos con tus ventas!')
+on conflict (clave) do nothing;
+
+-- ---------------------------------------------------------------------
+-- Funciones internas (no se pueden llamar desde la app)
+-- ---------------------------------------------------------------------
+
+-- ¿El referido tiene una activación registrada (no anulada) en el módulo?
+create or replace function public.comercial_tiene_activacion(p_referido uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.activaciones_vinculos l
+      join public.activaciones a on a.id = l.activacion_id
+     where l.referido_id = p_referido and a.estado <> 'anulado');
+$$;
+
+create or replace function public.comercial_anotar(p_referido uuid, p_accion text, p_detalle jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.comercial_historial (referido_id, usuario_id, usuario_correo, accion, detalle)
+  values (p_referido, auth.uid(), auth.jwt() ->> 'email', p_accion, coalesce(p_detalle, '{}'::jsonb));
+end;
+$$;
+
+-- Toda acción de la app: verifica el rol, bloquea la ficha y la devuelve
+-- (la crea si faltara). Marca la gestión con la fecha de hoy.
+create or replace function public.comercial_ficha_para_editar(p_referido uuid)
+returns public.comercial_referidos
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo el super_admin puede hacer esto' using errcode = '42501';
+  end if;
+  if p_referido is null or not exists (select 1 from public.referidos where id = p_referido) then
+    raise exception 'El referido no existe' using errcode = 'P0002';
+  end if;
+  insert into public.comercial_referidos (referido_id) values (p_referido) on conflict do nothing;
+  select * into c from public.comercial_referidos where referido_id = p_referido for update;
+  return c;
+end;
+$$;
+
+-- Lleva la etapa a "activado" si el referido tiene una activación, o la
+-- devuelve a donde estaba si ya no la tiene. La llaman los disparadores.
+create or replace function public.comercial_sincronizar_activacion(p_referido uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_activa boolean;
+  v_volver text;
+begin
+  if not exists (select 1 from public.referidos where id = p_referido) then
+    return;
+  end if;
+  insert into public.comercial_referidos (referido_id) values (p_referido) on conflict do nothing;
+  select * into c from public.comercial_referidos where referido_id = p_referido for update;
+  v_activa := public.comercial_tiene_activacion(p_referido);
+
+  if v_activa and c.etapa not in ('activado', 'capacitado') then
+    update public.comercial_referidos
+       set etapa = 'activado', etapa_desde = now(), etapa_antes_activacion = c.etapa
+     where referido_id = p_referido;
+    perform public.comercial_anotar(p_referido, 'Etapa automática: activado', jsonb_build_object(
+      'antes', c.etapa, 'despues', 'activado', 'automatico', true,
+      'motivo', 'Se registró su activación en el módulo de activaciones'));
+  elsif not v_activa and c.etapa = 'activado' then
+    v_volver := coalesce(c.etapa_antes_activacion, 'nuevo');
+    -- Si antes estaba perdido pero el motivo ya no está, vuelve a "nuevo"
+    if v_volver = 'perdido' and c.motivo_perdida is null then
+      v_volver := 'nuevo';
+    end if;
+    update public.comercial_referidos
+       set etapa = v_volver, etapa_desde = now(), etapa_antes_activacion = null
+     where referido_id = p_referido;
+    perform public.comercial_anotar(p_referido, 'Etapa automática: activación revertida', jsonb_build_object(
+      'antes', 'activado', 'despues', v_volver, 'automatico', true,
+      'motivo', 'Su activación se anuló o se revirtió en el módulo de activaciones'));
+  elsif not v_activa and c.etapa = 'capacitado' then
+    perform public.comercial_anotar(p_referido, 'Aviso: activación revertida', jsonb_build_object(
+      'automatico', true,
+      'motivo', 'Su activación se anuló o se revirtió, pero ya estaba capacitado: revisa la etapa'));
+  end if;
+end;
+$$;
+
+-- Todo referido nuevo entra en "nuevo"
+create or replace function public.comercial_alta_referido()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.comercial_referidos (referido_id, etapa_desde, creado_en)
+  values (new.id, new.created_at, new.created_at)
+  on conflict do nothing;
+  return null;
+end;
+$$;
+
+drop trigger if exists referidos_alta_comercial on public.referidos;
+create trigger referidos_alta_comercial
+  after insert on public.referidos
+  for each row execute function public.comercial_alta_referido();
+
+-- Activación asociada o soltada. Se evalúa AL FINAL de la transacción
+-- (deferred): editar una activación suelta y vuelve a asociar al referido
+-- en la misma operación, y así no quedan dos cambios de etapa de ida y vuelta.
+create or replace function public.comercial_vinculo_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform public.comercial_sincronizar_activacion(old.referido_id);
+  end if;
+  if tg_op in ('INSERT', 'UPDATE') and (tg_op = 'INSERT' or new.referido_id is distinct from old.referido_id) then
+    perform public.comercial_sincronizar_activacion(new.referido_id);
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists activaciones_vinculos_comercial on public.activaciones_vinculos;
+create constraint trigger activaciones_vinculos_comercial
+  after insert or update or delete on public.activaciones_vinculos
+  deferrable initially deferred
+  for each row execute function public.comercial_vinculo_cambio();
+
+-- Una activación que se anula sin soltar su vínculo (referido pagado o
+-- con excepción manual) también saca al referido de "activado".
+create or replace function public.comercial_activacion_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rid uuid;
+begin
+  if (old.estado = 'anulado') is distinct from (new.estado = 'anulado') then
+    for v_rid in select l.referido_id from public.activaciones_vinculos l where l.activacion_id = new.id loop
+      perform public.comercial_sincronizar_activacion(v_rid);
+    end loop;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists activaciones_comercial on public.activaciones;
+create constraint trigger activaciones_comercial
+  after update on public.activaciones
+  deferrable initially deferred
+  for each row execute function public.comercial_activacion_cambio();
+
+-- ---------------------------------------------------------------------
+-- Acciones del super_admin (/admin/comercial). Cada una verifica el rol
+-- y deja historial con el usuario y la fecha.
+-- ---------------------------------------------------------------------
+
+create or replace function public.comercial_cambiar_etapa(
+  p_referido uuid, p_etapa text, p_motivo text default null, p_detalle text default null, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_activa boolean;
+  v_detalle text := nullif(trim(coalesce(p_detalle, '')), '');
+  v_nota text := nullif(trim(coalesce(p_nota, '')), '');
+begin
+  c := public.comercial_ficha_para_editar(p_referido);
+  if p_etapa is null or p_etapa not in (
+    'nuevo', 'contactado', 'agendado', 'presentacion_hecha', 'en_activacion', 'activado', 'capacitado', 'perdido') then
+    raise exception 'Etapa no válida' using errcode = '22023';
+  end if;
+  if p_etapa = c.etapa then
+    raise exception 'El referido ya está en esa etapa' using errcode = '22023';
+  end if;
+  if v_nota is not null and length(v_nota) > 500 then
+    raise exception 'La nota puede tener máximo 500 caracteres' using errcode = '22023';
+  end if;
+
+  v_activa := public.comercial_tiene_activacion(p_referido);
+  if p_etapa = 'activado' and not v_activa then
+    raise exception 'Pasa a «Activado» solo cuando se registra su activación en el módulo de Activaciones' using errcode = '22023';
+  end if;
+  if p_etapa = 'capacitado' and not v_activa then
+    raise exception 'Para marcarlo como capacitado, primero debe tener su activación registrada' using errcode = '22023';
+  end if;
+  if v_activa and p_etapa not in ('activado', 'capacitado') then
+    raise exception 'El referido tiene una activación registrada: su etapa solo puede ser «Activado» o «Capacitado»' using errcode = '22023';
+  end if;
+
+  if p_etapa = 'perdido' then
+    if p_motivo is null or p_motivo not in ('no_contesta', 'no_le_interesa', 'precio', 'otra_solucion', 'otro') then
+      raise exception 'Elige el motivo por el que se perdió' using errcode = '22023';
+    end if;
+    if p_motivo = 'otro' and (v_detalle is null or length(v_detalle) < 3) then
+      raise exception 'Escribe cuál es el otro motivo' using errcode = '22023';
+    end if;
+    if v_detalle is not null and length(v_detalle) > 300 then
+      raise exception 'El detalle del motivo puede tener máximo 300 caracteres' using errcode = '22023';
+    end if;
+  end if;
+
+  update public.comercial_referidos
+     set etapa = p_etapa,
+         etapa_desde = now(),
+         etapa_antes_activacion = null,
+         motivo_perdida = case when p_etapa = 'perdido' then p_motivo end,
+         motivo_perdida_detalle = case when p_etapa = 'perdido' then v_detalle end,
+         ultima_gestion_en = now()
+   where referido_id = p_referido;
+
+  perform public.comercial_anotar(p_referido, 'Cambio de etapa', jsonb_strip_nulls(jsonb_build_object(
+    'antes', c.etapa, 'despues', p_etapa,
+    'motivo_perdida', case when p_etapa = 'perdido' then p_motivo end,
+    'motivo_detalle', case when p_etapa = 'perdido' then v_detalle end,
+    'nota', v_nota)));
+  return jsonb_build_object('antes', c.etapa, 'despues', p_etapa);
+end;
+$$;
+
+create or replace function public.comercial_registrar_nota(p_referido uuid, p_tipo text, p_resultado text, p_texto text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_id uuid;
+  v_texto text := nullif(trim(coalesce(p_texto, '')), '');
+begin
+  c := public.comercial_ficha_para_editar(p_referido);
+  if p_tipo is null or p_tipo not in ('llamada', 'whatsapp', 'reunion', 'correo') then
+    raise exception 'Tipo de interacción no válido' using errcode = '22023';
+  end if;
+  if p_resultado is null or p_resultado not in (
+    'contesto', 'no_contesto', 'mensaje_enviado', 'interesado', 'objecion', 'no_interesado', 'otro') then
+    raise exception 'Resultado no válido' using errcode = '22023';
+  end if;
+  if v_texto is not null and length(v_texto) > 2000 then
+    raise exception 'La nota puede tener máximo 2000 caracteres' using errcode = '22023';
+  end if;
+  if c.no_contactar and p_tipo in ('llamada', 'whatsapp') then
+    raise exception 'Este referido pidió no ser contactado: no se registran llamadas ni WhatsApp' using errcode = '22023';
+  end if;
+
+  insert into public.comercial_notas (referido_id, tipo, resultado, texto, creado_por, creado_por_correo)
+  values (p_referido, p_tipo, p_resultado, v_texto, auth.uid(), auth.jwt() ->> 'email')
+  returning id into v_id;
+
+  update public.comercial_referidos
+     set ultimo_contacto_en = now(), ultima_gestion_en = now()
+   where referido_id = p_referido;
+
+  perform public.comercial_anotar(p_referido, 'Nota', jsonb_strip_nulls(jsonb_build_object(
+    'nota_id', v_id, 'tipo', p_tipo, 'resultado', p_resultado, 'texto', v_texto)));
+  return v_id;
+end;
+$$;
+
+-- Responsable y próxima acción (p_accion vacía = sin próxima acción)
+create or replace function public.comercial_fijar_seguimiento(
+  p_referido uuid, p_responsable uuid, p_accion text, p_accion_en timestamptz)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_accion text := nullif(trim(coalesce(p_accion, '')), '');
+  v_cambios jsonb := '{}'::jsonb;
+begin
+  c := public.comercial_ficha_para_editar(p_referido);
+  if p_responsable is not null and not exists (select 1 from public.super_admins where user_id = p_responsable) then
+    raise exception 'El responsable debe ser un super_admin' using errcode = '22023';
+  end if;
+  if (v_accion is null) <> (p_accion_en is null) then
+    raise exception 'La próxima acción necesita la descripción y la fecha y hora' using errcode = '22023';
+  end if;
+  if v_accion is not null and length(v_accion) > 300 then
+    raise exception 'La próxima acción puede tener máximo 300 caracteres' using errcode = '22023';
+  end if;
+
+  if c.responsable_id is distinct from p_responsable then
+    v_cambios := v_cambios || jsonb_build_object('responsable', jsonb_build_object(
+      'antes', (select u.email from auth.users u where u.id = c.responsable_id),
+      'despues', (select u.email from auth.users u where u.id = p_responsable)));
+  end if;
+  if c.proxima_accion is distinct from v_accion or c.proxima_accion_en is distinct from p_accion_en then
+    v_cambios := v_cambios || jsonb_build_object('proxima_accion', jsonb_build_object(
+      'antes', c.proxima_accion, 'despues', v_accion,
+      'antes_en', c.proxima_accion_en, 'despues_en', p_accion_en));
+  end if;
+  if v_cambios = '{}'::jsonb then
+    return;
+  end if;
+
+  update public.comercial_referidos
+     set responsable_id = p_responsable, proxima_accion = v_accion, proxima_accion_en = p_accion_en,
+         ultima_gestion_en = now()
+   where referido_id = p_referido;
+  perform public.comercial_anotar(p_referido, 'Seguimiento', v_cambios);
+end;
+$$;
+
+create or replace function public.comercial_agendar_cita(
+  p_referido uuid, p_tipo text, p_inicio timestamptz, p_duracion int, p_responsable uuid,
+  p_enlace text, p_notas text, p_avanzar_etapa boolean default true)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_id uuid;
+  v_enlace text := nullif(trim(coalesce(p_enlace, '')), '');
+  v_notas text := nullif(trim(coalesce(p_notas, '')), '');
+begin
+  c := public.comercial_ficha_para_editar(p_referido);
+  if c.no_contactar then
+    raise exception 'Este referido pidió no ser contactado: no se le pueden agendar citas' using errcode = '22023';
+  end if;
+  if p_tipo is null or p_tipo not in ('presentacion', 'capacitacion') then
+    raise exception 'Tipo de cita no válido' using errcode = '22023';
+  end if;
+  if p_inicio is null then
+    raise exception 'Indica la fecha y hora de la cita' using errcode = '22023';
+  end if;
+  if p_inicio < now() - interval '1 day' then
+    raise exception 'La fecha de la cita ya pasó' using errcode = '22023';
+  end if;
+  if p_duracion is null or p_duracion not between 5 and 480 then
+    raise exception 'La duración debe estar entre 5 y 480 minutos' using errcode = '22023';
+  end if;
+  if p_responsable is null or not exists (select 1 from public.super_admins where user_id = p_responsable) then
+    raise exception 'El responsable debe ser un super_admin' using errcode = '22023';
+  end if;
+  if v_enlace is not null and (length(v_enlace) > 500 or v_enlace !~ '^https://\S+$') then
+    raise exception 'El enlace debe empezar por https://' using errcode = '22023';
+  end if;
+  if v_notas is not null and length(v_notas) > 1000 then
+    raise exception 'Las notas pueden tener máximo 1000 caracteres' using errcode = '22023';
+  end if;
+
+  insert into public.comercial_citas (referido_id, tipo, inicio, duracion_min, responsable_id, enlace, notas, creado_por)
+  values (p_referido, p_tipo, p_inicio, p_duracion, p_responsable, v_enlace, v_notas, auth.uid())
+  returning id into v_id;
+
+  update public.comercial_referidos set ultima_gestion_en = now() where referido_id = p_referido;
+  perform public.comercial_anotar(p_referido, 'Cita agendada', jsonb_strip_nulls(jsonb_build_object(
+    'cita_id', v_id, 'tipo', p_tipo, 'inicio', p_inicio, 'duracion_min', p_duracion,
+    'responsable', (select u.email from auth.users u where u.id = p_responsable), 'enlace', v_enlace, 'notas', v_notas)));
+
+  -- Cita de presentación con un referido que aún no tenía cita: pasa a "agendado"
+  if coalesce(p_avanzar_etapa, false) and p_tipo = 'presentacion' and c.etapa in ('nuevo', 'contactado') then
+    update public.comercial_referidos
+       set etapa = 'agendado', etapa_desde = now(), motivo_perdida = null, motivo_perdida_detalle = null
+     where referido_id = p_referido;
+    perform public.comercial_anotar(p_referido, 'Cambio de etapa', jsonb_build_object(
+      'antes', c.etapa, 'despues', 'agendado', 'nota', 'Al agendar la cita de presentación'));
+  end if;
+  return v_id;
+end;
+$$;
+
+create or replace function public.comercial_cambiar_cita(p_cita uuid, p_estado text, p_nota text default null)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ci public.comercial_citas;
+  v_nota text := nullif(trim(coalesce(p_nota, '')), '');
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo el super_admin puede hacer esto' using errcode = '42501';
+  end if;
+  select * into ci from public.comercial_citas where id = p_cita for update;
+  if not found then
+    raise exception 'La cita no existe' using errcode = 'P0002';
+  end if;
+  perform public.comercial_ficha_para_editar(ci.referido_id);
+  if p_estado is null or p_estado not in ('agendada', 'realizada', 'cancelada', 'no_asistio') then
+    raise exception 'Estado de cita no válido' using errcode = '22023';
+  end if;
+  if p_estado = ci.estado then
+    raise exception 'La cita ya está en ese estado' using errcode = '22023';
+  end if;
+  if v_nota is not null and length(v_nota) > 500 then
+    raise exception 'La nota puede tener máximo 500 caracteres' using errcode = '22023';
+  end if;
+
+  update public.comercial_citas
+     set estado = p_estado,
+         realizada_en = case when p_estado = 'realizada' then now() end,
+         realizada_por = case when p_estado = 'realizada' then auth.uid() end
+   where id = p_cita;
+  update public.comercial_referidos set ultima_gestion_en = now() where referido_id = ci.referido_id;
+  perform public.comercial_anotar(ci.referido_id, 'Cita actualizada', jsonb_strip_nulls(jsonb_build_object(
+    'cita_id', ci.id, 'tipo', ci.tipo, 'inicio', ci.inicio, 'antes', ci.estado, 'despues', p_estado, 'nota', v_nota)));
+end;
+$$;
+
+-- "No contactar": el referido pidió que no lo llamen ni le escriban
+create or replace function public.comercial_no_contactar(p_referido uuid, p_activo boolean, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.comercial_referidos;
+  v_motivo text := nullif(trim(coalesce(p_motivo, '')), '');
+begin
+  c := public.comercial_ficha_para_editar(p_referido);
+  if p_activo is null then
+    raise exception 'Indica si se activa o se quita «No contactar»' using errcode = '22023';
+  end if;
+  if p_activo = c.no_contactar then
+    raise exception 'Ya estaba así' using errcode = '22023';
+  end if;
+  if v_motivo is null or length(v_motivo) < 5 then
+    raise exception 'Escribe el motivo (mínimo 5 caracteres)' using errcode = '22023';
+  end if;
+  if length(v_motivo) > 500 then
+    raise exception 'El motivo puede tener máximo 500 caracteres' using errcode = '22023';
+  end if;
+
+  update public.comercial_referidos
+     set no_contactar = p_activo,
+         no_contactar_desde = case when p_activo then now() end,
+         no_contactar_motivo = case when p_activo then v_motivo end,
+         ultima_gestion_en = now()
+   where referido_id = p_referido;
+  perform public.comercial_anotar(p_referido,
+    case when p_activo then 'No contactar: activado' else 'No contactar: quitado' end,
+    jsonb_build_object('motivo', v_motivo));
+end;
+$$;
+
+create or replace function public.comercial_guardar_plantilla(p_clave text, p_texto text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_texto text := trim(coalesce(p_texto, ''));
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo el super_admin puede hacer esto' using errcode = '42501';
+  end if;
+  if length(v_texto) < 5 or length(v_texto) > 1000 then
+    raise exception 'El mensaje debe tener entre 5 y 1000 caracteres' using errcode = '22023';
+  end if;
+  update public.comercial_plantillas
+     set texto = v_texto, actualizado_por = auth.uid(), actualizado_en = now()
+   where clave = p_clave;
+  if not found then
+    raise exception 'La plantilla no existe' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+-- Equipo comercial (los super_admin) para elegir responsable
+create or replace function public.comercial_equipo()
+returns table (user_id uuid, correo text)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo el super_admin puede hacer esto' using errcode = '42501';
+  end if;
+  return query
+    select a.user_id, u.email::text
+      from public.super_admins a join auth.users u on u.id = a.user_id
+     order by u.email;
+end;
+$$;
+
+-- Referidos que existían antes de este módulo: su ficha, y "activado" si
+-- ya tienen activación (sin historial: no es una acción de nadie).
+insert into public.comercial_referidos (referido_id, etapa_desde, creado_en)
+select x.id, x.created_at, x.created_at from public.referidos x
+on conflict do nothing;
+
+update public.comercial_referidos c
+   set etapa = 'activado', etapa_antes_activacion = c.etapa
+ where c.etapa not in ('activado', 'capacitado')
+   and public.comercial_tiene_activacion(c.referido_id);
+
+-- Seguridad: solo el super_admin LEE (RLS); nadie escribe desde el
+-- navegador (todo pasa por las funciones de arriba).
+alter table public.comercial_referidos  enable row level security;
+alter table public.comercial_notas      enable row level security;
+alter table public.comercial_citas      enable row level security;
+alter table public.comercial_historial  enable row level security;
+alter table public.comercial_plantillas enable row level security;
+
+drop policy if exists "super_admin ve fichas comerciales" on public.comercial_referidos;
+drop policy if exists "super_admin ve notas comerciales"  on public.comercial_notas;
+drop policy if exists "super_admin ve citas comerciales"  on public.comercial_citas;
+drop policy if exists "super_admin ve historial comercial" on public.comercial_historial;
+drop policy if exists "super_admin ve plantillas comerciales" on public.comercial_plantillas;
+
+create policy "super_admin ve fichas comerciales"  on public.comercial_referidos  for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve notas comerciales"   on public.comercial_notas      for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve citas comerciales"   on public.comercial_citas      for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve historial comercial" on public.comercial_historial  for select to authenticated using (public.es_super_admin());
+create policy "super_admin ve plantillas comerciales" on public.comercial_plantillas for select to authenticated using (public.es_super_admin());
+
+revoke all on public.comercial_referidos, public.comercial_notas, public.comercial_citas,
+              public.comercial_historial, public.comercial_plantillas from anon, authenticated;
+grant select on public.comercial_referidos, public.comercial_notas, public.comercial_citas,
+                public.comercial_historial, public.comercial_plantillas to authenticated;
+grant select, insert, update, delete on public.comercial_referidos, public.comercial_notas,
+                public.comercial_citas, public.comercial_plantillas to service_role;
+grant select, insert on public.comercial_historial to service_role;
+revoke update, delete, truncate on public.comercial_historial from service_role;
+revoke all on all sequences in schema public from anon, authenticated;
+
+revoke all on function public.comercial_tiene_activacion(uuid)             from public, anon, authenticated;
+revoke all on function public.comercial_anotar(uuid, text, jsonb)          from public, anon, authenticated;
+revoke all on function public.comercial_ficha_para_editar(uuid)            from public, anon, authenticated;
+revoke all on function public.comercial_sincronizar_activacion(uuid)       from public, anon, authenticated;
+revoke all on function public.comercial_cambiar_etapa(uuid, text, text, text, text)  from public, anon;
+revoke all on function public.comercial_registrar_nota(uuid, text, text, text)       from public, anon;
+revoke all on function public.comercial_fijar_seguimiento(uuid, uuid, text, timestamptz) from public, anon;
+revoke all on function public.comercial_agendar_cita(uuid, text, timestamptz, int, uuid, text, text, boolean) from public, anon;
+revoke all on function public.comercial_cambiar_cita(uuid, text, text)     from public, anon;
+revoke all on function public.comercial_no_contactar(uuid, boolean, text)  from public, anon;
+revoke all on function public.comercial_guardar_plantilla(text, text)      from public, anon;
+revoke all on function public.comercial_equipo()                           from public, anon;
+
+grant execute on function public.comercial_cambiar_etapa(uuid, text, text, text, text)  to authenticated;
+grant execute on function public.comercial_registrar_nota(uuid, text, text, text)       to authenticated;
+grant execute on function public.comercial_fijar_seguimiento(uuid, uuid, text, timestamptz) to authenticated;
+grant execute on function public.comercial_agendar_cita(uuid, text, timestamptz, int, uuid, text, text, boolean) to authenticated;
+grant execute on function public.comercial_cambiar_cita(uuid, text, text)     to authenticated;
+grant execute on function public.comercial_no_contactar(uuid, boolean, text)  to authenticated;
+grant execute on function public.comercial_guardar_plantilla(text, text)      to authenticated;
+grant execute on function public.comercial_equipo()                           to authenticated;
+
 -- Publicación de Supabase Realtime (en PGlite de pruebas no existe
 -- supabase_realtime, por eso se verifica antes de agregar las tablas).
 do $$
@@ -4774,7 +5530,8 @@ declare
   v_tabla text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    foreach v_tabla in array array['referidos', 'activaciones', 'pagos', 'referentes'] loop
+    foreach v_tabla in array array['referidos', 'activaciones', 'pagos', 'referentes',
+                                     'comercial_referidos', 'comercial_notas', 'comercial_citas'] loop
       begin
         execute format('alter publication supabase_realtime add table public.%I', v_tabla);
       exception when duplicate_object then
@@ -4811,7 +5568,8 @@ as $$
                         'planes','referidos','pagos','referidos_historial','registros_intentos',
                         'telefonos_bloqueados','ejecuciones_cruce','errores_sistema','resumenes_admin',
                         'lotes_activaciones','lotes_activaciones_filas','activaciones','activaciones_vinculos',
-                        'notas_ajuste_pago','bitacora_activaciones','dominios_correo_temporales'])
+                        'notas_ajuste_pago','bitacora_activaciones','dominios_correo_temporales',
+                        'comercial_referidos','comercial_notas','comercial_citas','comercial_historial','comercial_plantillas'])
            with ordinality as t(nombre, orden)
       left join pg_class c on c.relname = t.nombre and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
     ),
@@ -4859,7 +5617,10 @@ as $$
         'crear_lote_activaciones','registrar_archivo_lote','agregar_filas_lote','simular_lote','aprobar_lote',
         'confirmar_lote','procesar_lote','revertir_lote','descartar_lote','resolver_nota_ajuste',
         'archivos_activaciones_por_borrar','marcar_archivos_borrados','marcar_revision_sin_hoja','vincular_referido_nuevo',
-        'problema_correo','problema_celular_libre','problema_contacto_activacion','registrar_intento_rechazado'
+        'problema_correo','problema_celular_libre','problema_contacto_activacion','registrar_intento_rechazado',
+        'comercial_tiene_activacion','comercial_sincronizar_activacion','comercial_cambiar_etapa','comercial_registrar_nota',
+        'comercial_fijar_seguimiento','comercial_agendar_cita','comercial_cambiar_cita','comercial_no_contactar',
+        'comercial_guardar_plantilla','comercial_equipo'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (
@@ -4872,7 +5633,8 @@ as $$
         'planes_recalcular','reglas_recalcular','reglas_historial_cambios','reglas_no_borrar',
         'referidos_updated_at','referentes_updated_at','planes_updated_at','reglas_updated_at','referentes_identidad',
         'referentes_a_telefono','referidos_a_telefono','activaciones_validar','bitacora_no_editar',
-        'bitacora_no_vaciar','referidos_vinculo_activacion'
+        'bitacora_no_vaciar','referidos_vinculo_activacion','referidos_alta_comercial','activaciones_vinculos_comercial',
+        'activaciones_comercial','comercial_historial_no_editar'
       ]) with ordinality as d(nombre, orden)
     ),
     'reglas', (select to_jsonb(r) - 'id' from public.reglas_programa r where r.id),

@@ -4,7 +4,14 @@ import { useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { crearClienteNavegador } from "@/lib/supabase/client";
 
-type TablaRealtime = "referidos" | "activaciones" | "pagos" | "referentes";
+type TablaRealtime =
+  | "referidos"
+  | "activaciones"
+  | "pagos"
+  | "referentes"
+  | "comercial_referidos"
+  | "comercial_notas"
+  | "comercial_citas";
 
 const TABLAS_CON_REFERENTE = new Set<TablaRealtime>(["referidos", "pagos"]);
 
