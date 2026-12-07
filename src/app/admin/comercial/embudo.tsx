@@ -24,11 +24,12 @@ import {
   BadgeDollarSign,
   BarChart3,
   CalendarClock,
-  ChevronLeft,
+  CircleCheck,
   ChevronRight,
   Download,
   Lock,
   MessageSquareText,
+  RotateCcw,
   Search,
   Siren,
   TimerReset,
@@ -39,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatoPesos } from "@/lib/formato";
 import {
+  COLUMNAS_EMBUDO,
   COLUMNAS_FUERA,
   COLUMNAS_TABLERO,
   MENSAJE_ACTIVADO,
@@ -46,6 +48,7 @@ import {
   detalleEtapa,
   grupoEtapa,
   movimiento,
+  numeroEtapa,
   puedeReactivar,
   soloConsulta,
   tituloCorto,
@@ -58,6 +61,8 @@ import {
   aplicarFiltros,
   contadores,
   filtrosAUrl,
+  resumenTablero,
+  type Columna,
   type FilaComercial,
   type FiltrosComercial,
 } from "@/lib/comercial/filtros";
@@ -173,8 +178,14 @@ export function Embudo({
   };
 
   const visibles = useMemo(() => aplicarFiltros(optimistas, filtros, ahora), [optimistas, filtros, ahora]);
-  const c = useMemo(() => contadores(aplicarFiltros(optimistas, { ...filtros, soloVencidos: false, citasHoy: false }, ahora), ahora),
+  // Contadores y resumen: con el buscador y el responsable, sin los filtros de los propios contadores
+  const base = useMemo(() => aplicarFiltros(optimistas, { ...filtros, soloVencidos: false, citasHoy: false }, ahora),
     [optimistas, filtros, ahora]);
+  const c = useMemo(() => contadores(base, ahora), [base, ahora]);
+  const resumen = useMemo(
+    () => resumenTablero(aplicarFiltros(base, { ...filtros, q: "", soloVencidos: false, citasHoy: false, pagoInformado: false }, ahora), ahora),
+    [base, filtros, ahora],
+  );
   const pagos = useMemo(() => optimistas.filter((r) => r.pago_informado_en).length, [optimistas]);
   const columnas = useMemo(() => agruparPorColumna(visibles, COLUMNAS_TABLERO, ahora), [visibles, ahora]);
   const columnasFuera = useMemo(() => agruparPorColumna(visibles, COLUMNAS_FUERA, ahora), [visibles, ahora]);
@@ -357,8 +368,8 @@ export function Embudo({
         {aviso?.texto}
       </p>
 
-      {/* Escritorio: tablero con arrastrar y soltar (mouse, toque y teclado) */}
-      <div className="hidden min-w-0 gap-4 md:grid md:grid-cols-[minmax(0,1fr)]">
+      {/* Tableta y escritorio: cuadrícula numerada con arrastrar y soltar (mouse, toque y teclado), sin desplazamiento horizontal */}
+      <div className="hidden min-w-0 gap-5 md:grid md:grid-cols-[minmax(0,1fr)]">
         <DndContext
           // Id estable: sin él, dnd-kit numera sus textos de ayuda con un contador global y no coinciden servidor y navegador
           id={`${ids}-dnd`}
@@ -386,59 +397,43 @@ export function Embudo({
             },
           }}
         >
-          <section aria-label="Embudo">
-            <Desplazable etiqueta="columnas del embudo">
-              {columnas.map((col) => (
-                <ColumnaDestino
-                  key={col.etapa}
-                  etapa={col.etapa}
-                  n={col.filas.length}
-                  bonos={esAdmin ? col.bonos : null}
-                  activo={activo}
-                  esAdmin={esAdmin}
-                  angosta={col.etapa === "no_requiere_capacitacion"}
-                  cierre={col.etapa === "no_requiere_capacitacion"}
-                >
-                  {col.filas.map((r) => (
-                    <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
-                  ))}
-                </ColumnaDestino>
-              ))}
-            </Desplazable>
+          {/* ≥1280 px: 5 columnas por fila (1–5 arriba; 6–8, el otro cierre y el resumen abajo). 768–1279 px: 3 por fila. */}
+          <section aria-label="Embudo" className="grid min-w-0 grid-cols-3 gap-3 xl:grid-cols-5">
+            {columnas.map((col, i) => (
+              <ColumnaDestino
+                key={col.etapa}
+                etapa={col.etapa}
+                n={col.filas.length}
+                bonos={esAdmin ? col.bonos : null}
+                activo={activo}
+                esAdmin={esAdmin}
+                flecha={i < COLUMNAS_EMBUDO.length - 1 ? claseFlecha(i) : null}
+                cierre={col.etapa === "no_requiere_capacitacion"}
+              >
+                {col.filas.map((r) => (
+                  <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
+                ))}
+              </ColumnaDestino>
+            ))}
+            <TarjetaResumen resumen={resumen} esAdmin={esAdmin} />
           </section>
 
-          <section aria-labelledby={`${ids}-fuera`} className="grid min-w-0 gap-2">
-            <h2 id={`${ids}-fuera`} className="text-xs font-black tracking-[0.14em] text-muted-foreground uppercase">
-              No efectivos{esAdmin && " · fuera del embudo"}
-            </h2>
-            <Desplazable etiqueta="columnas de no efectivos">
-              {columnasFuera.map((col) => (
-                <ColumnaDestino key={col.etapa} etapa={col.etapa} n={col.filas.length} bonos={null} activo={activo} esAdmin={esAdmin} angosta>
-                  {col.filas.map((r) => (
-                    <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
-                  ))}
-                </ColumnaDestino>
-              ))}
-              {columnasCliente.map((col) => (
-                <div key={col.etapa} className="flex gap-3 border-l border-dashed border-white/15 pl-3">
-                  <ColumnaDestino etapa={col.etapa} n={col.filas.length} bonos={null} activo={activo} esAdmin={esAdmin} angosta>
-                    {col.filas.map((r) => (
-                      <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
-                    ))}
-                  </ColumnaDestino>
-                </div>
-              ))}
-            </Desplazable>
-          </section>
+          <FranjaNoEfectivos
+            columnas={[...columnasFuera, ...columnasCliente]}
+            activo={activo}
+            esAdmin={esAdmin}
+            tarjeta={tarjetaProps}
+            reactivar={(r) => intentar(r, destinoReactivar(r.etapa_previa))}
+          />
 
           <DragOverlay dropAnimation={null}>{activo ? <ContenidoTarjeta r={activo} c={contexto} arrastrando /> : null}</DragOverlay>
         </DndContext>
       </div>
 
-      {/* Celular: pestañas por etapa y botón «Siguiente paso» (sin arrastrar) */}
+      {/* Celular: pestañas numeradas por etapa (sin desplazamiento) y botón «Siguiente paso» (sin arrastrar) */}
       <div className="grid min-w-0 gap-3 md:hidden">
-        <nav aria-label="Etapas" className="-mx-4 snap-x overflow-x-auto px-4 pb-1">
-          <div role="tablist" className="flex w-max gap-1.5">
+        <nav aria-label="Etapas">
+          <div role="tablist" className="flex flex-wrap gap-1.5">
             {[...columnas.map((col) => ({ id: col.etapa as Etapa | "fuera", titulo: tituloCorto(col.etapa), n: col.filas.length })),
               { id: "fuera" as const, titulo: "No efectivos", n: [...columnasFuera, ...columnasCliente].reduce((s, col) => s + col.filas.length, 0) }].map((p) => {
               const sel = pestana === p.id;
@@ -451,13 +446,14 @@ export function Embudo({
                   aria-controls={`${ids}-panel`}
                   onClick={() => setPestana(p.id)}
                   className={cn(
-                    "flex h-10 snap-start items-center gap-1.5 rounded-full border px-3.5 text-sm whitespace-nowrap",
+                    "flex h-9 items-center gap-1.5 rounded-full border px-2.5 text-sm whitespace-nowrap",
                     sel ? "border-sea-green bg-sea-green/15 font-bold" : "border-white/15",
                   )}
                 >
-                  {p.id !== "fuera" && <span className={cn("size-2 rounded-full", COLOR_ETAPA[p.id].punto)} aria-hidden />}
-                  {p.id === "activado" && <Lock className="size-3" aria-hidden />}
-                  {p.titulo} <span className="tabular-nums opacity-70">{p.n}</span>
+                  {p.id !== "fuera" && <NumeroEtapa etapa={p.id} />}
+                  {p.titulo}
+                  {p.id === "activado" && <Lock className="size-3" aria-label="bloqueada" />}
+                  <span className="tabular-nums opacity-70">{p.n}</span>
                 </button>
               );
             })}
@@ -502,6 +498,7 @@ export function Embudo({
             <p className="py-8 text-center text-sm text-muted-foreground">No hay referidos aquí.</p>
           )}
         </div>
+        <TarjetaResumen resumen={resumen} esAdmin={esAdmin} />
       </div>
 
       {/* Datos que pide el movimiento (cita, motivo, nota) */}
@@ -587,97 +584,37 @@ function Contador({
 }
 
 /**
- * Fila de columnas que se desplaza SOLA en horizontal (la página no se
- * mueve). Flechas ‹ › y sombras en los bordes cuando hay más columnas;
- * también con la rueda + Shift, el trackpad y el teclado.
+ * Flecha entre una etapa y la siguiente (en el espacio entre columnas). No
+ * se dibuja al final de una fila: con 3 columnas (768–1279 px) cada 3, con
+ * 5 (≥1280 px) cada 5.
  */
-function Desplazable({ etiqueta, children }: { etiqueta: string; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [bordes, setBordes] = useState({ izq: false, der: false });
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const medir = () => {
-      const izq = el.scrollLeft > 2;
-      const der = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-      setBordes((b) => (b.izq === izq && b.der === der ? b : { izq, der }));
-    };
-    // Rueda + Shift en navegadores que no la convierten solos en desplazamiento horizontal
-    const rueda = (e: WheelEvent) => {
-      if (!e.shiftKey || e.deltaX !== 0 || e.deltaY === 0 || el.scrollWidth <= el.clientWidth) return;
-      e.preventDefault();
-      el.scrollLeft += e.deltaY;
-    };
-    medir();
-    el.addEventListener("scroll", medir, { passive: true });
-    el.addEventListener("wheel", rueda, { passive: false });
-    const observador = new ResizeObserver(medir);
-    observador.observe(el);
-    if (el.firstElementChild) observador.observe(el.firstElementChild);
-    return () => {
-      el.removeEventListener("scroll", medir);
-      el.removeEventListener("wheel", rueda);
-      observador.disconnect();
-    };
-  }, []);
-
-  const mover = (sentido: 1 | -1) => {
-    const el = ref.current;
-    if (el) el.scrollBy({ left: sentido * Math.max(300, el.clientWidth * 0.8), behavior: "smooth" });
-  };
-
-  return (
-    <div className="relative min-w-0">
-      <div
-        ref={ref}
-        tabIndex={0}
-        role="region"
-        aria-label={`${etiqueta} (desplázate a los lados para ver más)`}
-        className="overflow-x-auto overscroll-x-contain rounded-3xl pb-3 outline-none focus-visible:ring-2 focus-visible:ring-sea-green"
-      >
-        <div className="flex w-max gap-3">{children}</div>
-      </div>
-      {/* Sombras de los bordes: hay más columnas hacia ese lado */}
-      <div
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-y-0 left-0 w-12 rounded-l-3xl bg-gradient-to-r from-dark-gunmetal/90 to-transparent transition-opacity",
-          bordes.izq ? "opacity-100" : "opacity-0",
-        )}
-      />
-      <div
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-3xl bg-gradient-to-l from-dark-gunmetal/90 to-transparent transition-opacity",
-          bordes.der ? "opacity-100" : "opacity-0",
-        )}
-      />
-      {bordes.izq && (
-        <FlechaDesplazar lado="izq" onClick={() => mover(-1)} />
-      )}
-      {bordes.der && (
-        <FlechaDesplazar lado="der" onClick={() => mover(1)} />
-      )}
-    </div>
-  );
+function claseFlecha(i: number) {
+  const finFila3 = (i + 1) % 3 === 0;
+  const finFila5 = (i + 1) % 5 === 0;
+  return cn("grid", finFila3 && "md:hidden xl:grid", finFila5 && "xl:hidden");
 }
 
-function FlechaDesplazar({ lado, onClick }: { lado: "izq" | "der"; onClick: () => void }) {
+/** Número de la etapa en un círculo de su color (✓ para «No requiere capacitación»). */
+function NumeroEtapa({ etapa, className }: { etapa: Etapa; className?: string }) {
+  const n = numeroEtapa(etapa);
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={lado === "izq" ? "Ver columnas anteriores" : "Ver más columnas"}
+    <span
+      aria-hidden
       className={cn(
-        "absolute top-6 z-10 grid size-9 place-items-center rounded-full border border-white/20 bg-[#223142]/95 shadow-lg backdrop-blur hover:bg-[#2b3d52] focus-visible:ring-2 focus-visible:ring-sea-green focus-visible:outline-none",
-        lado === "izq" ? "left-1" : "right-1",
+        "grid size-5 shrink-0 place-items-center rounded-full text-[0.7rem] leading-none font-black tabular-nums",
+        COLOR_ETAPA[etapa]?.punto,
+        // Azul y magenta (oscuros): número blanco; verdes (claros): número oscuro
+        grupoEtapa(etapa) === "proceso" ? "text-white" : "text-dark-gunmetal",
+        className,
       )}
     >
-      {lado === "izq" ? <ChevronLeft className="size-5" aria-hidden /> : <ChevronRight className="size-5" aria-hidden />}
-    </button>
+      {n ?? <CircleCheck className="size-3.5" />}
+    </span>
   );
 }
+
+/** Tarjetas que se ven sin desplegar la columna. */
+const VISIBLES_POR_COLUMNA = 3;
 
 function ColumnaDestino({
   etapa,
@@ -685,7 +622,7 @@ function ColumnaDestino({
   bonos,
   activo,
   esAdmin,
-  angosta = false,
+  flecha = null,
   cierre = false,
   children,
 }: {
@@ -694,50 +631,246 @@ function ColumnaDestino({
   bonos: number | null;
   activo: FilaComercial | null;
   esAdmin: boolean;
-  angosta?: boolean;
+  /** Clases de la flecha hacia la etapa siguiente (null = sin flecha) */
+  flecha?: string | null;
   /** Cierre exitoso junto a «Capacitado» (borde punteado) */
   cierre?: boolean;
-  children: React.ReactNode;
+  children: React.ReactNode[];
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: etapa });
+  const [todas, setTodas] = useState(false);
+  const m = activo ? movimiento(activo, etapa, esAdmin) : null;
+  const valido = Boolean(m && m.tipo !== "bloqueado");
+  const bloqueada = etapa === "activado";
+  const numero = numeroEtapa(etapa);
+  const ocultas = Math.max(0, children.length - VISIBLES_POR_COLUMNA);
+  return (
+    <div className="relative min-w-0">
+      <div
+        ref={setNodeRef}
+        role="group"
+        aria-label={`${numero ? `${numero}. ` : ""}${tituloEtapa(etapa)}: ${n}`}
+        className={cn(
+          "flex h-full min-w-0 flex-col rounded-3xl border border-white/8 bg-white/[0.03] transition-colors",
+          cierre && "border-dashed border-sea-green/30",
+          activo && valido && "border-sea-green/60 bg-sea-green/5",
+          isOver && valido && "border-sea-green bg-sea-green/10",
+          isOver && m?.tipo === "bloqueado" && "border-destructive/70 bg-destructive/10",
+        )}
+      >
+        <header className="grid gap-1 border-b border-white/8 p-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <NumeroEtapa etapa={etapa} />
+            <h3 className="line-clamp-2 min-w-0 text-sm leading-tight font-black" title={tituloEtapa(etapa)}>
+              {tituloEtapa(etapa)}
+            </h3>
+            {bloqueada && <Lock className="size-3.5 shrink-0 text-sea-green" aria-label="bloqueada" />}
+            {etapa === "capacitado" && <CircleCheck className="size-3.5 shrink-0 text-sea-green" aria-label="cierre exitoso" />}
+            <span className="ml-auto rounded-full bg-white/8 px-2 py-0.5 text-xs font-bold tabular-nums">{n}</span>
+          </div>
+          <p className={cn("line-clamp-2 text-xs text-muted-foreground", bloqueada && "text-sea-green/90")}>
+            {bloqueada ? MENSAJE_ACTIVADO : detalleEtapa(etapa)}
+          </p>
+          {bonos !== null && bonos > 0 && (
+            <p className="text-xs font-bold text-sea-green tabular-nums" title="Suma de bonos estimados (solo super admin)">
+              Bonos: {formatoPesos(bonos)}
+            </p>
+          )}
+        </header>
+        {/* Se ven 3; «Ver N más» muestra el resto con desplazamiento vertical dentro de la columna */}
+        <div
+          className={cn(
+            "grid content-start gap-2 p-2",
+            todas && "max-h-[min(36rem,70dvh)] overflow-y-auto overscroll-contain",
+          )}
+        >
+          {todas ? children : children.slice(0, VISIBLES_POR_COLUMNA)}
+          {n === 0 && <p className="px-2 py-6 text-center text-xs text-muted-foreground">Sin referidos</p>}
+        </div>
+        {ocultas > 0 && (
+          <div className="border-t border-white/8 p-1.5 text-center">
+            <Button variant="ghost" size="xs" aria-expanded={todas} onClick={() => setTodas((t) => !t)}>
+              {todas ? "Ver menos" : `Ver ${ocultas} más`}
+            </Button>
+          </div>
+        )}
+      </div>
+      {flecha && (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute top-5 -right-[0.95rem] z-10 hidden size-5 place-items-center rounded-full border border-white/15 bg-dark-gunmetal text-muted-foreground",
+            flecha,
+          )}
+        >
+          <ChevronRight className="size-3.5" />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Ficha de la franja de no efectivos: contador, destino al soltar y botón que despliega su lista. */
+function FichaNoEfectivo({
+  etapa,
+  n,
+  activo,
+  esAdmin,
+  abierta,
+  controla,
+  onClick,
+}: {
+  etapa: Etapa;
+  n: number;
+  activo: FilaComercial | null;
+  esAdmin: boolean;
+  abierta: boolean;
+  controla: string;
+  onClick: () => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: etapa });
   const m = activo ? movimiento(activo, etapa, esAdmin) : null;
   const valido = Boolean(m && m.tipo !== "bloqueado");
-  const bloqueada = etapa === "activado";
   return (
-    <div
+    <button
       ref={setNodeRef}
-      role="group"
-      aria-label={`${tituloEtapa(etapa)}: ${n}`}
+      type="button"
+      onClick={onClick}
+      aria-expanded={abierta}
+      aria-controls={abierta ? controla : undefined}
+      title={detalleEtapa(etapa)}
       className={cn(
-        "flex max-h-[calc(100dvh-14rem)] flex-col rounded-3xl border border-white/8 bg-white/[0.03] transition-colors",
-        angosta ? "w-60" : "w-72",
-        cierre && "border-dashed border-sea-green/30",
-        activo && valido && "border-sea-green/60 bg-sea-green/5",
-        isOver && valido && "border-sea-green bg-sea-green/10",
+        "flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3 text-xs whitespace-nowrap transition-colors hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-sea-green focus-visible:outline-none",
+        n === 0 && !abierta && !(activo && valido) && "opacity-50",
+        etapa === "ya_cliente" && "border-dashed",
+        abierta && "border-sea-green bg-sea-green/15 font-bold",
+        activo && valido && "border-sea-green/60 bg-sea-green/5 opacity-100",
+        isOver && valido && "border-sea-green bg-sea-green/20",
         isOver && m?.tipo === "bloqueado" && "border-destructive/70 bg-destructive/10",
       )}
     >
-      <header className="grid gap-1 border-b border-white/8 p-3">
-        <div className="flex items-center gap-2">
-          <span className={cn("size-2.5 shrink-0 rounded-full", COLOR_ETAPA[etapa].punto)} aria-hidden />
-          <h3 className="truncate text-sm font-black">{tituloEtapa(etapa)}</h3>
-          {bloqueada && <Lock className="size-3.5 text-sea-green" aria-hidden />}
-          <span className="ml-auto rounded-full bg-white/8 px-2 py-0.5 text-xs font-bold tabular-nums">{n}</span>
-        </div>
-        <p className={cn("text-xs text-muted-foreground", bloqueada && "text-sea-green/90")}>
-          {bloqueada ? MENSAJE_ACTIVADO : detalleEtapa(etapa)}
-        </p>
-        {bonos !== null && bonos > 0 && (
-          <p className="text-xs font-bold text-sea-green tabular-nums" title="Suma de bonos estimados (solo super admin)">
-            Bonos estimados: {formatoPesos(bonos)}
-          </p>
-        )}
-      </header>
-      <div className="grid content-start gap-2 overflow-y-auto p-2">
-        {children}
-        {n === 0 && <p className="px-2 py-6 text-center text-xs text-muted-foreground">Sin referidos</p>}
+      <span className={cn("size-2 rounded-full", COLOR_ETAPA[etapa].punto)} aria-hidden />
+      {tituloCorto(etapa)}
+      <span className="font-black tabular-nums">{n}</span>
+    </button>
+  );
+}
+
+type PropsTarjeta = Omit<React.ComponentProps<typeof TarjetaArrastrable>, "r" | "pie">;
+
+/**
+ * No efectivos: una franja de fichas con contador (atenuadas en 0). Se
+ * puede soltar una tarjeta del embudo en una ficha (pide el motivo) y al
+ * tocarla se despliega debajo su lista, con «Reactivar» cuando aplica.
+ */
+function FranjaNoEfectivos({
+  columnas,
+  activo,
+  esAdmin,
+  tarjeta,
+  reactivar,
+}: {
+  columnas: Columna[];
+  activo: FilaComercial | null;
+  esAdmin: boolean;
+  tarjeta: PropsTarjeta;
+  reactivar: (r: FilaComercial) => void;
+}) {
+  const ids = useId();
+  const [abierta, setAbierta] = useState<Etapa | null>(null);
+  const listaAbierta = columnas.find((col) => col.etapa === abierta) ?? null;
+  return (
+              <section aria-labelledby={`${ids}-fuera`} className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id={`${ids}-fuera`} className="mr-1 text-xs font-black tracking-[0.14em] text-muted-foreground uppercase">
+          No efectivos
+        </h2>
+        {columnas.map((col) => (
+          <FichaNoEfectivo
+            key={col.etapa}
+            etapa={col.etapa}
+            n={col.filas.length}
+            activo={activo}
+            esAdmin={esAdmin}
+            abierta={abierta === col.etapa}
+            controla={`${ids}-lista-fuera`}
+            onClick={() => setAbierta((a) => (a === col.etapa ? null : col.etapa))}
+          />
+        ))}
       </div>
-    </div>
+      {listaAbierta && (
+        <div id={`${ids}-lista-fuera`} className="grid min-w-0 gap-2 rounded-3xl border border-white/8 bg-white/[0.03] p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="grid gap-0.5">
+              <h3 className="text-sm font-black">
+                {tituloEtapa(listaAbierta.etapa)} ({listaAbierta.filas.length})
+              </h3>
+              <p className="text-xs text-muted-foreground">{detalleEtapa(listaAbierta.etapa)}</p>
+            </div>
+            <Button variant="ghost" size="icon-sm" aria-label="Cerrar la lista" onClick={() => setAbierta(null)}>
+              <X aria-hidden />
+            </Button>
+          </div>
+          {listaAbierta.filas.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">Sin referidos</p>
+          ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2">
+              {listaAbierta.filas.map((r) => (
+                <TarjetaArrastrable
+                  key={r.referido_id}
+                  r={r}
+                  {...tarjeta}
+                  pie={
+                    // «Reactivar»: vuelve a su etapa anterior (con nota)
+                    puedeReactivar(r.etapa, esAdmin) && (
+                      <Button size="xs" variant="outline" onClick={() => reactivar(r)}>
+                        <RotateCcw aria-hidden /> Reactivar
+                      </Button>
+                    )
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Resumen del tablero: activados este mes, capacitados y conversión Nuevo → Activado (montos solo para el super admin). */
+function TarjetaResumen({ resumen, esAdmin }: { resumen: ReturnType<typeof resumenTablero>; esAdmin: boolean }) {
+  return (
+    <section
+      aria-label="Resumen"
+      className="grid min-w-0 content-start gap-3 rounded-3xl border border-sea-green/25 bg-sea-green/[0.06] p-3"
+    >
+      <h3 className="text-xs font-black tracking-[0.14em] text-muted-foreground uppercase">Resumen</h3>
+      <dl className="grid gap-2.5 text-sm">
+        <div className="grid gap-0.5">
+          <dt className="text-xs text-muted-foreground">Activados este mes</dt>
+          <dd className="text-2xl leading-none font-black tabular-nums">{resumen.activadosMes}</dd>
+          {esAdmin && resumen.bonosMes > 0 && (
+            <dd className="text-xs font-bold text-sea-green tabular-nums" title="Bonos estimados (solo super admin)">
+              Bonos: {formatoPesos(resumen.bonosMes)}
+            </dd>
+          )}
+        </div>
+        <div className="grid gap-0.5">
+          <dt className="text-xs text-muted-foreground">Capacitados</dt>
+          <dd className="text-lg leading-none font-black tabular-nums">{resumen.capacitados}</dd>
+        </div>
+        <div className="grid gap-0.5">
+          <dt className="text-xs text-muted-foreground">Conversión Nuevo → Activado</dt>
+          <dd className="text-lg leading-none font-black tabular-nums">
+            {resumen.conversion === null ? "—" : `${resumen.conversion} %`}
+          </dd>
+          <dd className="text-xs text-muted-foreground tabular-nums">
+            {resumen.activados} de {resumen.total}
+          </dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
@@ -747,12 +880,14 @@ function TarjetaArrastrable({
   abrir,
   arrastrando,
   desactivada,
+  pie,
 }: {
   r: FilaComercial;
   c: ContextoTarjeta;
   abrir: (id: string) => void;
   arrastrando: React.RefObject<boolean>;
   desactivada: boolean;
+  pie?: React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: r.referido_id,
@@ -782,11 +917,11 @@ function TarjetaArrastrable({
         if (e.key === "Enter" && !arrastrando.current && desdeLaTarjeta(e) && !e.defaultPrevented) abrir(r.referido_id);
       }}
       className={cn(
-        "cursor-grab touch-manipulation rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-sea-green active:cursor-grabbing",
+        "min-w-0 cursor-grab touch-manipulation rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-sea-green active:cursor-grabbing",
         isDragging && "opacity-40",
       )}
     >
-      <ContenidoTarjeta r={r} c={c} />
+      <ContenidoTarjeta r={r} c={c} pie={pie} />
     </div>
   );
 }

@@ -71,6 +71,18 @@ export const COLUMNAS_EMBUDO: EtapaEmbudo[] = [
 /** Columnas de arriba del tablero: el embudo y, junto a «Capacitado», el otro cierre exitoso. */
 export const COLUMNAS_TABLERO: Etapa[] = [...COLUMNAS_EMBUDO, "no_requiere_capacitacion"];
 
+/** Fila 1 del tablero: hasta «En activación». */
+export const FILA_PROCESO: Etapa[] = ["nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion"];
+
+/** Fila 2: desde «Activado»; «No requiere capacitación» es el otro cierre exitoso (sin número). */
+export const FILA_ACTIVADO: Etapa[] = ["activado", "capacitacion_agendada", "capacitado", "no_requiere_capacitacion"];
+
+/** Número de cada etapa del embudo (1 Nuevo … 8 Capacitado); null = sin número. */
+export function numeroEtapa(e: Etapa): number | null {
+  const i = COLUMNAS_EMBUDO.indexOf(e as EtapaEmbudo);
+  return i < 0 ? null : i + 1;
+}
+
 /** Columnas de abajo: solo los no efectivos. */
 export const COLUMNAS_FUERA: Etapa[] = [
   "no_contesta", "no_interesado", "no_asistio", "no_se_activo", "datos_invalidos", "no_contactar",

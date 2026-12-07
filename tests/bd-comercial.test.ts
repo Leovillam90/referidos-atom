@@ -325,8 +325,14 @@ test("al registrar su activación pasa SOLO a «activado»; al anularla vuelve a
   let h = await historial(id);
   assert.equal(h.at(-1)!.accion, "Etapa automática: activado");
   assert.equal(h.at(-1)!.detalle.automatico, true);
+  // La lista trae cuándo quedó activado (resumen «activados este mes»)
+  const enLista = async () =>
+    (await comoAdmin<{ referido_id: string; activado_en: string | null }>(
+      `select referido_id, activado_en from public.comercial_lista()`)).find((x) => x.referido_id === id)!;
+  assert.ok((await enLista()).activado_en, "activado: tiene fecha de activación");
 
   await anular(a.id as string);
+  assert.equal((await enLista()).activado_en, null, "anulada: sin fecha de activación");
   c = await ficha(id);
   assert.equal(c.etapa, "agendado");
   assert.equal(c.etapa_antes_activacion, null);

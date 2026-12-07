@@ -9,11 +9,14 @@ import assert from "node:assert/strict";
 import {
   COLUMNAS_EMBUDO,
   ETAPAS,
+  FILA_ACTIVADO,
+  FILA_PROCESO,
   MENSAJE_ACTIVADO,
   destinoReactivar,
   duracion,
   movimiento,
   noEfectivoPermitido,
+  numeroEtapa,
   puedeReactivar,
   sePuedeEscribir,
   semaforo,
@@ -32,6 +35,7 @@ import {
   iniciales,
   leerFiltros,
   ordenarParaTrabajar,
+  resumenTablero,
   FILTROS_VACIOS,
   type FilaComercial,
 } from "../src/lib/comercial/filtros";
@@ -271,4 +275,33 @@ test("tiempo en la etapa: cuenta desde la asignación si es posterior al cambio 
   assert.equal(duracion(3 * 86_400_000, true), "3 d");
   // Cambió de etapa después de la asignación: cuenta desde el cambio
   assert.equal(enEtapaDesde({ etapa_desde: "2026-12-07T02:00:00Z", plazo_desde: "2026-12-07T00:51:34Z" }), Date.parse("2026-12-07T02:00:00Z"));
+});
+
+test("tablero: dos filas numeradas (1–5 y 6–8 con el otro cierre exitoso sin número)", () => {
+  assert.deepEqual(FILA_PROCESO.map(numeroEtapa), [1, 2, 3, 4, 5]);
+  assert.deepEqual(FILA_ACTIVADO.map(numeroEtapa), [6, 7, 8, null]);
+  assert.deepEqual([...FILA_PROCESO, ...FILA_ACTIVADO].slice(0, 8), COLUMNAS_EMBUDO);
+  assert.equal(numeroEtapa("no_contesta"), null);
+});
+
+test("resumen del tablero: activados este mes, capacitados y conversión Nuevo → Activado", () => {
+  const esteMes = new Date(AHORA - 2 * DIA).toISOString();
+  const mesPasado = new Date(AHORA - 40 * DIA).toISOString();
+  const r = resumenTablero([
+    fila({ etapa: "nuevo" }),
+    fila({ etapa: "no_contesta" }),
+    fila({ etapa: "activado", activado_en: esteMes, bono_estimado: 80000 }),
+    fila({ etapa: "capacitado", activado_en: esteMes, bono_estimado: 20000 }),
+    fila({ etapa: "no_requiere_capacitacion", activado_en: mesPasado }),
+    // Base sin actualizar (sin activado_en): cuenta el cambio a «Activado»
+    fila({ etapa: "activado", etapa_desde: esteMes, bono_estimado: null }),
+    fila({ etapa: "ya_cliente" }),
+  ], AHORA);
+  assert.equal(r.activadosMes, 3);
+  assert.equal(r.bonosMes, 100000);
+  assert.equal(r.capacitados, 1);
+  assert.equal(r.activados, 4);
+  assert.equal(r.total, 6, "sin «Ya cliente»");
+  assert.equal(r.conversion, 67);
+  assert.equal(resumenTablero([], AHORA).conversion, null);
 });
