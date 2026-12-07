@@ -5,7 +5,7 @@ import { CalendarClock, Clock3, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { duracion, grupoEtapa, sePuedeEscribir, semaforo, siguientePaso, tituloEtapa, tituloMotivo } from "@/lib/comercial/etapas";
 import { cuando, fechaCita, horaCita } from "@/lib/comercial/fechas";
-import type { FilaComercial } from "@/lib/comercial/filtros";
+import { enEtapaDesde, type FilaComercial } from "@/lib/comercial/filtros";
 import { PLANTILLA_POR_ETAPA, primerNombre, type Plantilla } from "@/lib/comercial/plantillas";
 import { Avatar, COLOR_ETAPA, SemaforoPlazo } from "./componentes";
 import { BotonWhatsApp, type DatosWhatsApp } from "./gestion";
@@ -105,7 +105,7 @@ export function ContenidoTarjeta({
         <span className="inline-flex items-center gap-1" title="Tiempo en esta etapa">
           <Clock3 className="size-3.5" aria-hidden />
           <span className="sr-only">En esta etapa hace</span>
-          {duracion(c.ahora - new Date(r.etapa_desde).getTime())}
+          {duracion(c.ahora - enEtapaDesde(r), true)}
         </span>
         <SemaforoPlazo venceEn={r.plazo_vence_en} ahora={c.ahora} />
         {r.etapa === "activado" && <Lock className="size-3.5" aria-label="Lo confirmó el super admin" />}

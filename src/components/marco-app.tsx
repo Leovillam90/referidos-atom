@@ -32,7 +32,9 @@ export function MarcoApp({
         </div>
         <div aria-hidden className="linea-degradado h-0.5 rounded-none opacity-80" />
       </header>
-      <main className={cn("mx-auto grid w-full gap-6 px-[clamp(1rem,3vw,2.5rem)] py-6 sm:py-8", ancho)}>{children}</main>
+      {/* minmax(0, 1fr): un hijo ancho (el tablero comercial, una tabla) se desplaza
+          dentro de su propio contenedor y no ensancha toda la página */}
+      <main className={cn("mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-6 px-[clamp(1rem,3vw,2.5rem)] py-6 sm:py-8", ancho)}>{children}</main>
       <PieMarca />
     </div>
   );

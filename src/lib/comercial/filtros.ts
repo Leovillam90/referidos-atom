@@ -168,8 +168,20 @@ export function ordenarParaTrabajar(filas: FilaComercial[], ahora = Date.now()) 
     const fa = fecha(a);
     const fb = fecha(b);
     if (fa !== fb) return fa - fb;
-    return new Date(a.etapa_desde).getTime() - new Date(b.etapa_desde).getTime();
+    return enEtapaDesde(a) - enEtapaDesde(b);
   });
+}
+
+/**
+ * Desde cuándo cuenta el tiempo en la etapa: el cambio de etapa o, si es
+ * posterior, el inicio del plazo (asignación al comercial, migración). Así
+ * un referido registrado hace días pero asignado hoy muestra "3 h", igual
+ * que su plazo, y no el tiempo desde el registro.
+ */
+export function enEtapaDesde(r: { etapa_desde: string; plazo_desde?: string | null }) {
+  const etapa = new Date(r.etapa_desde).getTime();
+  const plazo = r.plazo_desde ? new Date(r.plazo_desde).getTime() : Number.NaN;
+  return Number.isFinite(plazo) && plazo > etapa ? plazo : etapa;
 }
 
 export type Columna = { etapa: Etapa; filas: FilaComercial[]; bonos: number };

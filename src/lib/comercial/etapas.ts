@@ -68,10 +68,12 @@ export const COLUMNAS_EMBUDO: EtapaEmbudo[] = [
   "nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion", "activado", "capacitacion_agendada", "capacitado",
 ];
 
-/** Columnas de abajo: no efectivos y cierres sin capacitación. «Ya cliente» solo lo ve el super admin. */
+/** Columnas de arriba del tablero: el embudo y, junto a «Capacitado», el otro cierre exitoso. */
+export const COLUMNAS_TABLERO: Etapa[] = [...COLUMNAS_EMBUDO, "no_requiere_capacitacion"];
+
+/** Columnas de abajo: solo los no efectivos. */
 export const COLUMNAS_FUERA: Etapa[] = [
   "no_contesta", "no_interesado", "no_asistio", "no_se_activo", "datos_invalidos", "no_contactar",
-  "no_requiere_capacitacion", "ya_cliente",
 ];
 
 export const NO_EFECTIVOS: EstadoNoEfectivo[] = [
@@ -182,13 +184,13 @@ export function semaforo(venceEn: string | null | undefined, ahora = Date.now())
   return "verde";
 }
 
-/** "3 días", "5 h", "40 min" */
-export function duracion(ms: number) {
+/** "3 días", "5 h", "40 min" (corta: "3 d") */
+export function duracion(ms: number, corta = false) {
   const min = Math.max(0, Math.round(Math.abs(ms) / 60_000));
   if (min < 60) return `${min} min`;
   const h = Math.round(min / 60);
   if (h < 48) return `${h} h`;
-  return `${Math.round(h / 24)} días`;
+  return `${Math.round(h / 24)}${corta ? " d" : " días"}`;
 }
 
 /** "tienes 2 días", "tienes 5 h" o "venció hace 3 h" (null = sin plazo). */

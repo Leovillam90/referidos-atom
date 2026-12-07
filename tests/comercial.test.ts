@@ -11,6 +11,7 @@ import {
   ETAPAS,
   MENSAJE_ACTIVADO,
   destinoReactivar,
+  duracion,
   movimiento,
   noEfectivoPermitido,
   puedeReactivar,
@@ -25,6 +26,7 @@ import { eventoIcs, textoIcs } from "../src/lib/comercial/ics";
 import {
   agruparPorColumna,
   aplicarFiltros,
+  enEtapaDesde,
   contadores,
   filtrosAUrl,
   iniciales,
@@ -259,4 +261,14 @@ test("avatar: iniciales del responsable", () => {
   assert.equal(iniciales("ana.perez@atom.co"), "AP");
   assert.equal(iniciales("consultor@atomsolutionsdata.com"), "CO");
   assert.equal(iniciales(null), "?");
+});
+
+test("tiempo en la etapa: cuenta desde la asignación si es posterior al cambio de etapa", () => {
+  // Registrada el 5 dic 11:00 a. m., asignada el 6 dic 7:51 p. m. (Colombia)
+  const r = { etapa_desde: "2026-12-05T16:00:44Z", plazo_desde: "2026-12-07T00:51:34Z" };
+  const ahora = Date.parse("2026-12-07T04:00:10Z");
+  assert.equal(duracion(ahora - enEtapaDesde(r), true), "3 h");
+  assert.equal(duracion(3 * 86_400_000, true), "3 d");
+  // Cambió de etapa después de la asignación: cuenta desde el cambio
+  assert.equal(enEtapaDesde({ etapa_desde: "2026-12-07T02:00:00Z", plazo_desde: "2026-12-07T00:51:34Z" }), Date.parse("2026-12-07T02:00:00Z"));
 });
