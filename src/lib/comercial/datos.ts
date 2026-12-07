@@ -69,6 +69,9 @@ export type FichaComercial = {
   no_contactar_motivo: string | null;
   ultimo_contacto_en: string | null;
   ultima_gestion_en: string | null;
+  plazo_desde: string;
+  /** Hasta cuándo hay plazo en la etapa actual (lo calcula la base; null = sin plazo) */
+  plazo_vence_en: string | null;
   creado_en: string;
 };
 

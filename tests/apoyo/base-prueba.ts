@@ -74,10 +74,11 @@ export function leerEsquema() {
   return readFileSync(join(RAIZ, "supabase", "schema.sql"), "utf8");
 }
 
-export async function crearBasePrueba(): Promise<BasePrueba> {
+/** Base nueva con schema.sql (o con otro esquema, ej. una versión anterior de Git). */
+export async function crearBasePrueba(esquema = leerEsquema()): Promise<BasePrueba> {
   const db = await PGlite.create({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_SIMULADO);
-  await db.exec(leerEsquema());
+  await db.exec(esquema);
 
   const sql: BasePrueba["sql"] = async (consulta, params) => {
     const r = await db.query(consulta, params);

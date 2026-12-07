@@ -1,8 +1,9 @@
 /**
- * Gestión comercial: etapas, motivos, tipos de nota y de cita.
+ * Gestión comercial: etapas, semáforo de plazos, botón principal por etapa,
+ * pestañas, motivos, notas y citas.
  * Sin imports de servidor: lo usan las páginas, los formularios y las
- * pruebas. Las mismas listas están en supabase/schema.sql (sección
- * GESTIÓN COMERCIAL), que es quien las hace cumplir.
+ * pruebas. Las reglas las hace cumplir supabase/schema.sql (sección
+ * GESTIÓN COMERCIAL); esto solo decide qué se muestra.
  */
 
 export type Etapa =
@@ -20,24 +21,25 @@ export type Etapa =
 export type EtapaAutomatica = "activado" | "ya_cliente";
 
 export const ETAPAS: { id: Etapa; titulo: string; detalle: string }[] = [
-  { id: "nuevo", titulo: "Nuevo", detalle: "Se registró; nadie lo ha contactado" },
-  { id: "contactado", titulo: "Contactado", detalle: "Ya hablamos con él o le escribimos" },
+  { id: "nuevo", titulo: "Nuevo", detalle: "Hay que escribirle por WhatsApp" },
+  { id: "contactado", titulo: "Contactado", detalle: "Ya respondió: hay que agendar la presentación" },
   { id: "agendado", titulo: "Agendado", detalle: "Tiene cita de presentación" },
   { id: "presentacion_hecha", titulo: "Presentación hecha", detalle: "Ya conoce ATOM y sus planes" },
   { id: "en_activacion", titulo: "En activación", detalle: "Está creando o pagando su cuenta" },
-  { id: "activado", titulo: "Activado", detalle: "Su activación está registrada (automático)" },
-  { id: "capacitado", titulo: "Capacitado", detalle: "Recibió la capacitación" },
+  { id: "activado", titulo: "Activado", detalle: "Su activación está registrada (automático): terminó la gestión" },
+  { id: "capacitado", titulo: "Capacitado", detalle: "Etapa de la versión anterior (activado y capacitado)" },
   { id: "perdido", titulo: "Perdido", detalle: "No siguió (con motivo)" },
-  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya era cliente de ATOM (automático): no se le llama" },
+  { id: "ya_cliente", titulo: "Ya era cliente", detalle: "Ya era cliente de ATOM (automático): no se le escribe" },
 ];
+
+/** Etapas en las que la gestión está activa (en orden). */
+export const ETAPAS_ACTIVAS: Etapa[] = ["nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion"];
 
 /**
  * El embudo comercial. «Ya era cliente» queda FUERA: no se cuenta en la
  * lista general, en las alertas ni en las métricas de conversión.
  */
-export const ETAPAS_EMBUDO: Etapa[] = [
-  "nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion", "activado", "capacitado", "perdido",
-];
+export const ETAPAS_EMBUDO: Etapa[] = [...ETAPAS_ACTIVAS, "activado", "capacitado", "perdido"];
 
 export function enEmbudo(e: Etapa) {
   return e !== "ya_cliente";
@@ -51,31 +53,104 @@ export function tituloEtapa(e: string | null | undefined) {
   return ETAPAS.find((x) => x.id === e)?.titulo ?? "—";
 }
 
-/**
- * Etapas a las que el equipo puede mover un referido (igual que
- * comercial_cambiar_etapa en la base):
- *   • «Activado» y «Ya era cliente» los pone el sistema (módulo de activaciones).
- *   • Con activación registrada: solo «Activado» o «Capacitado».
- *   • «Ya era cliente»: fuera del embudo, no se cambia a mano.
- */
-export function etapasDisponibles(actual: Etapa, automatica: EtapaAutomatica | null): Etapa[] {
-  if (automatica === "ya_cliente") return [];
-  return ETAPAS.map((e) => e.id).filter((e) => {
-    if (e === actual || e === "ya_cliente") return false;
-    if (automatica) return e === "activado" || e === "capacitado";
-    return e !== "activado" && e !== "capacitado";
-  });
+/** ¿Ya terminó la gestión? (activado por el módulo de activaciones) */
+export function gestionTerminada(e: Etapa) {
+  return e === "activado" || e === "capacitado";
 }
 
-/** ¿Se le puede llamar, escribir por WhatsApp o agendar citas? (no si pidió «No contactar» o ya era cliente) */
+/** ¿Se le puede escribir por WhatsApp o agendar? (no si pidió «No contactar», terminó, está perdido o ya era cliente) */
 export function sePuedeContactar(f: { etapa: Etapa; no_contactar: boolean }) {
-  return !f.no_contactar && f.etapa !== "ya_cliente";
+  return !f.no_contactar && ETAPAS_ACTIVAS.includes(f.etapa);
 }
 
+// ---------------------------------------------------------------------
+// Pestañas del panel del comercial
+// ---------------------------------------------------------------------
+export type Pestana = "pendientes" | "activados" | "perdidos";
+
+export const PESTANAS: { id: Pestana; titulo: string }[] = [
+  { id: "pendientes", titulo: "Pendientes" },
+  { id: "activados", titulo: "Activados" },
+  { id: "perdidos", titulo: "Perdidos" },
+];
+
+/** Pestaña de cada referido. «No contactar» va con los perdidos. «Ya era cliente»: ninguna. */
+export function pestanaDe(f: { etapa: Etapa; no_contactar: boolean }): Pestana | null {
+  if (f.etapa === "ya_cliente") return null;
+  if (gestionTerminada(f.etapa)) return "activados";
+  if (f.etapa === "perdido" || f.no_contactar) return "perdidos";
+  return "pendientes";
+}
+
+// ---------------------------------------------------------------------
+// Semáforo del plazo (lo calcula la base: plazo_vence_en)
+// ---------------------------------------------------------------------
+export type Semaforo = "verde" | "amarillo" | "rojo";
+
+/** verde = a tiempo · amarillo = vence en menos de 24 h · rojo = vencido · null = sin plazo */
+export function semaforo(venceEn: string | null | undefined, ahora = Date.now()): Semaforo | null {
+  if (!venceEn) return null;
+  const falta = new Date(venceEn).getTime() - ahora;
+  if (falta < 0) return "rojo";
+  if (falta < 24 * 3_600_000) return "amarillo";
+  return "verde";
+}
+
+// ---------------------------------------------------------------------
+// UN botón principal por etapa
+// ---------------------------------------------------------------------
+export type AccionPrincipal =
+  | { tipo: "whatsapp"; titulo: string }
+  | { tipo: "agendar"; titulo: string }
+  | { tipo: "presentacion"; titulo: string; habilitada: boolean; ayuda: string | null }
+  | { tipo: "en_activacion"; titulo: string }
+  | { tipo: "esperando"; titulo: string; pagoInformado: boolean }
+  | { tipo: "ninguna"; titulo: string };
+
+/**
+ *   Nuevo              → «Escribir por WhatsApp»
+ *   Contactado         → «Agendar cita»
+ *   Agendado           → «Marcar presentación hecha» (después de la hora de la cita)
+ *   Presentación hecha → «Pasar a En activación»
+ *   En activación      → «Esperando activación» (informativo)
+ */
+export function accionPrincipal(
+  f: { etapa: Etapa; no_contactar: boolean; cita_inicio: string | null; pago_informado_en?: string | null },
+  ahora = Date.now(),
+): AccionPrincipal {
+  if (f.etapa === "en_activacion") {
+    return { tipo: "esperando", titulo: "Esperando activación", pagoInformado: Boolean(f.pago_informado_en) };
+  }
+  if (gestionTerminada(f.etapa)) return { tipo: "ninguna", titulo: "Activado: terminó la gestión" };
+  if (f.etapa === "perdido") return { tipo: "ninguna", titulo: "Perdido" };
+  if (f.etapa === "ya_cliente") return { tipo: "ninguna", titulo: "Ya era cliente" };
+  if (f.no_contactar) return { tipo: "ninguna", titulo: "No contactar: WhatsApp y citas bloqueados" };
+  switch (f.etapa) {
+    case "nuevo":
+      return { tipo: "whatsapp", titulo: "Escribir por WhatsApp" };
+    case "contactado":
+      return { tipo: "agendar", titulo: "Agendar cita" };
+    case "agendado": {
+      const habilitada = Boolean(f.cita_inicio) && new Date(f.cita_inicio!).getTime() <= ahora;
+      return {
+        tipo: "presentacion",
+        titulo: "Marcar presentación hecha",
+        habilitada,
+        ayuda: habilitada ? null : "Se habilita después de la hora de la cita",
+      };
+    }
+    default:
+      return { tipo: "en_activacion", titulo: "Pasar a En activación" };
+  }
+}
+
+// ---------------------------------------------------------------------
+// Motivos, notas y citas
+// ---------------------------------------------------------------------
 export type MotivoPerdida = "no_contesta" | "no_le_interesa" | "precio" | "otra_solucion" | "otro";
 
 export const MOTIVOS_PERDIDA: { id: MotivoPerdida; titulo: string }[] = [
-  { id: "no_contesta", titulo: "No contesta" },
+  { id: "no_contesta", titulo: "No responde" },
   { id: "no_le_interesa", titulo: "No le interesa" },
   { id: "precio", titulo: "Precio" },
   { id: "otra_solucion", titulo: "Ya tiene otra solución" },
@@ -86,30 +161,39 @@ export function tituloMotivo(m: string | null | undefined) {
   return MOTIVOS_PERDIDA.find((x) => x.id === m)?.titulo ?? "—";
 }
 
-export type TipoNota = "llamada" | "whatsapp" | "reunion" | "correo";
+/** Tipos de nota. Solo se registran «whatsapp» y «nota»; los demás son de la versión anterior. */
+export type TipoNota = "whatsapp" | "nota" | "llamada" | "reunion" | "correo";
 export const TIPOS_NOTA: { id: TipoNota; titulo: string }[] = [
-  { id: "llamada", titulo: "Llamada" },
   { id: "whatsapp", titulo: "WhatsApp" },
+  { id: "nota", titulo: "Nota" },
+  { id: "llamada", titulo: "Llamada" },
   { id: "reunion", titulo: "Reunión" },
   { id: "correo", titulo: "Correo" },
 ];
 
+/** «¿Qué pasó?» después de escribir por WhatsApp (un toque). */
+export type ResultadoWhatsApp = "respondio" | "no_respondio" | "interesado" | "no_interesado";
+export const RESULTADOS_WHATSAPP: { id: ResultadoWhatsApp; titulo: string }[] = [
+  { id: "respondio", titulo: "Respondió" },
+  { id: "no_respondio", titulo: "No respondió" },
+  { id: "interesado", titulo: "Interesado" },
+  { id: "no_interesado", titulo: "No interesado" },
+];
+
 export type ResultadoNota =
+  | ResultadoWhatsApp
+  | "otro"
   | "contesto"
   | "no_contesto"
   | "mensaje_enviado"
-  | "interesado"
-  | "objecion"
-  | "no_interesado"
-  | "otro";
+  | "objecion";
 export const RESULTADOS_NOTA: { id: ResultadoNota; titulo: string }[] = [
+  ...RESULTADOS_WHATSAPP,
+  { id: "otro", titulo: "Nota" },
   { id: "contesto", titulo: "Contestó" },
   { id: "no_contesto", titulo: "No contestó" },
   { id: "mensaje_enviado", titulo: "Mensaje enviado" },
-  { id: "interesado", titulo: "Interesado" },
   { id: "objecion", titulo: "Tiene una objeción" },
-  { id: "no_interesado", titulo: "No le interesa" },
-  { id: "otro", titulo: "Otro" },
 ];
 
 export type TipoCita = "presentacion" | "capacitacion";
@@ -128,22 +212,3 @@ export const ESTADOS_CITA: { id: EstadoCita; titulo: string }[] = [
 
 export const titulo = <T extends string>(lista: { id: T; titulo: string }[], id: string | null | undefined) =>
   lista.find((x) => x.id === id)?.titulo ?? "—";
-
-/** Días sin ninguna gestión a partir de los cuales el referido se marca en rojo. */
-export const DIAS_SIN_GESTION = 3;
-
-/**
- * ¿Se marca en rojo? Próxima acción vencida, o más de 3 días sin gestión
- * (cuenta desde la última acción del equipo, o desde que se registró).
- * Los capacitados, los perdidos y los que ya eran clientes no piden gestión.
- */
-export function alertaFicha(
-  f: { etapa: Etapa; proxima_accion_en: string | null; ultima_gestion_en: string | null; creado_en: string },
-  ahora = Date.now(),
-) {
-  const cerrada = f.etapa === "capacitado" || f.etapa === "perdido" || f.etapa === "ya_cliente";
-  const vencida = !cerrada && Boolean(f.proxima_accion_en) && new Date(f.proxima_accion_en!).getTime() < ahora;
-  const desde = new Date(f.ultima_gestion_en ?? f.creado_en).getTime();
-  const sinGestion = !cerrada && ahora - desde > DIAS_SIN_GESTION * 86_400_000;
-  return { vencida, sinGestion, roja: vencida || sinGestion };
-}

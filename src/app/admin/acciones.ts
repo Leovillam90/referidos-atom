@@ -12,6 +12,7 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { ejemploCelular, esPaisPermitido, formatoEstandarPosible, formatoTelefono } from "@/lib/telefono";
 import { logError, ocultarDatos, registrarError, textoError } from "@/lib/registro";
 import { enviarResumenPrueba } from "@/lib/resumen-admin";
+import { esquemaReglasComercial } from "@/lib/comercial/validaciones";
 import {
   erroresPorCampo,
   esquemaEdicionReferido,
@@ -211,6 +212,46 @@ export async function guardarReglas(_anterior: EstadoEdicion, formData: FormData
 
   refresh();
   return { ok: true, mensaje: "Reglas guardadas. Los referidos en curso se recalcularon con los valores nuevos." };
+}
+
+/** Gestión comercial (/admin/reglas): comercial por defecto y plazos. No recalcula bonos. */
+export async function guardarReglasComercial(_anterior: EstadoEdicion, formData: FormData): Promise<EstadoEdicion> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  const r = esquemaReglasComercial.safeParse({
+    por_defecto: leer(formData, "comercial_por_defecto"),
+    horas_contactar: leer(formData, "comercial_horas_contactar"),
+    dias_agendar: leer(formData, "comercial_dias_agendar"),
+    horas_presentacion: leer(formData, "comercial_horas_presentacion"),
+  });
+  if (!r.success) {
+    const e = erroresPorCampo(r.error);
+    return {
+      ok: false,
+      errores: {
+        comercial_por_defecto: e.por_defecto, comercial_horas_contactar: e.horas_contactar,
+        comercial_dias_agendar: e.dias_agendar, comercial_horas_presentacion: e.horas_presentacion,
+      },
+    };
+  }
+  const { data, error } = await supabase.rpc("actualizar_reglas_comercial", {
+    p_por_defecto: r.data.por_defecto,
+    p_horas_contactar: r.data.horas_contactar,
+    p_dias_agendar: r.data.dias_agendar,
+    p_horas_presentacion: r.data.horas_presentacion,
+  });
+  if (error) {
+    logError("[admin] reglas comerciales:", error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  refresh();
+  const asignados = (data as { asignados?: number } | null)?.asignados ?? 0;
+  return {
+    ok: true,
+    mensaje: asignados > 0
+      ? `Guardado. ${asignados === 1 ? "1 referido sin asignar pasó" : `${asignados} referidos sin asignar pasaron`} al comercial por defecto.`
+      : "Guardado.",
+  };
 }
 
 // ---------------------------------------------------------------------
@@ -448,7 +489,7 @@ export async function asignarComercial(_a: EstadoEdicion, formData: FormData): P
   refresh();
   return {
     ok: true,
-    mensaje: `Listo: ${r.data.correo} ya es del equipo comercial. Debe entrar en /ingresar con ese correo (le llega un código). Asígnale referidos desde la ficha de cada uno (Seguimiento → Responsable).`,
+    mensaje: `Listo: ${r.data.correo} ya es del equipo comercial. Debe entrar en /ingresar con ese correo (le llega un código). Si es el comercial por defecto (/admin/reglas), recibe solo los referidos nuevos y los que estaban sin asignar.`,
   };
 }
 

@@ -1,7 +1,8 @@
 import { AlertTriangle, BellOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { alertaFicha, tituloEtapa, type Etapa } from "@/lib/comercial/etapas";
+import { semaforo, tituloEtapa, type Etapa, type Semaforo } from "@/lib/comercial/etapas";
+import { cuando } from "@/lib/comercial/fechas";
 
 /** Clases comunes de los campos de los formularios comerciales. */
 export const selectClase =
@@ -29,20 +30,24 @@ export function EtapaEtiqueta({ etapa, className }: { etapa: Etapa; className?: 
   );
 }
 
-/** Marca roja: acción vencida o más de 3 días sin gestión. */
-export function MarcaAlerta({
-  ficha,
-  ahora,
-}: {
-  ficha: Parameters<typeof alertaFicha>[0];
-  ahora: number;
-}) {
-  const a = alertaFicha(ficha, ahora);
-  if (!a.roja) return null;
-  const texto = a.vencida ? "Acción vencida" : "Más de 3 días sin gestión";
+const ESTILO_SEMAFORO: Record<Semaforo, { punto: string; texto: string }> = {
+  verde: { punto: "bg-sea-green", texto: "text-sea-green" },
+  amarillo: { punto: "bg-amber-400", texto: "text-amber-300" },
+  rojo: { punto: "bg-destructive", texto: "text-destructive" },
+};
+
+/** Semáforo del plazo: verde (a tiempo), amarillo (vence en menos de 24 h), rojo (vencido). Nada si no hay plazo. */
+export function SemaforoPlazo({ venceEn, ahora, className }: { venceEn: string | null; ahora: number; className?: string }) {
+  const s = semaforo(venceEn, ahora);
+  if (!s || !venceEn) return null;
+  const texto = s === "rojo" ? `Vencido ${cuando(venceEn, ahora)}` : `Vence ${cuando(venceEn, ahora)}`;
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-bold text-destructive" title={texto}>
-      <AlertTriangle className="size-3.5" aria-hidden />
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-bold", ESTILO_SEMAFORO[s].texto, className)} title={texto}>
+      {s === "rojo" ? (
+        <AlertTriangle className="size-3.5" aria-hidden />
+      ) : (
+        <span className={cn("inline-block size-2.5 rounded-full", ESTILO_SEMAFORO[s].punto)} aria-hidden />
+      )}
       {texto}
     </span>
   );

@@ -18,12 +18,18 @@ export type Reglas = {
   max_registros_por_link_por_hora: number;
   /** Salario mínimo mensual (COP). Con 1 SMMLV o más al mes se piden RUT, cuenta de cobro y PILA. */
   valor_smmlv: number;
+  /** Gestión comercial: correo del comercial por defecto (null = nadie) y plazos */
+  comercial_por_defecto: string | null;
+  comercial_horas_contactar: number;
+  comercial_dias_agendar: number;
+  comercial_horas_presentacion: number;
   updated_at: string;
 };
 
 const COLUMNAS =
   "dias_vigencia_registro, dias_permanencia_para_pagar, confirmacion_referido_por_correo, dominios_excluidos, " +
-  "max_registros_por_link_por_hora, valor_smmlv, updated_at";
+  "max_registros_por_link_por_hora, valor_smmlv, comercial_por_defecto, comercial_horas_contactar, " +
+  "comercial_dias_agendar, comercial_horas_presentacion, updated_at";
 
 /** Lee las reglas con el cliente indicado (RLS: solo el super_admin) o con la clave secreta. */
 export async function leerReglas(supabase: SupabaseClient = crearClienteAdmin()): Promise<Reglas> {
