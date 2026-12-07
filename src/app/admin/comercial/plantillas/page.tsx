@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { exigirSuperAdmin } from "@/lib/datos-admin";
 import { traerPlantillas } from "@/lib/comercial/datos";
-import { VARIABLES_PLANTILLA } from "@/lib/comercial/plantillas";
+import { SUGERIDA_EN, VARIABLES_PLANTILLA } from "@/lib/comercial/plantillas";
 import { EncabezadoAdmin } from "../../encabezado";
 import { FormularioPlantilla } from "./formulario";
 
@@ -58,9 +58,4 @@ async function Contenido() {
   );
 }
 
-const SUGERIDA_EN: Record<string, string> = {
-  primer_contacto: "Nuevo, Contactado y Perdido",
-  recordatorio_cita: "Agendado y Activado (cita de capacitación)",
-  enviar_videos: "Presentación hecha y En activación",
-  despues_capacitacion: "Capacitado",
-};
+

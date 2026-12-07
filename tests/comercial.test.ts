@@ -1,30 +1,36 @@
 /**
  * npm test — gestión comercial, la parte que no necesita base de datos:
  * fechas en hora de Colombia, plantillas de WhatsApp, evento .ics,
- * filtros de la lista, semáforo de plazos, botón principal por etapa y pestañas.
+ * semáforo de plazos, siguiente paso por etapa, arrastrar y soltar,
+ * no efectivos y filtros, contadores y columnas del embudo.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  accionPrincipal,
-  enEmbudo,
+  COLUMNAS_EMBUDO,
   ETAPAS,
-  ETAPAS_EMBUDO,
-  pestanaDe,
+  MENSAJE_ACTIVADO,
+  destinoReactivar,
+  movimiento,
+  noEfectivoPermitido,
+  puedeReactivar,
+  sePuedeEscribir,
   semaforo,
-  sePuedeContactar,
+  siguientePaso,
+  soloConsulta,
 } from "../src/lib/comercial/etapas";
 import { diaColombia, isoALocalColombia, localColombiaAIso, semanaColombia } from "../src/lib/comercial/fechas";
-import { llenarPlantilla, PLANTILLA_POR_ETAPA, primerNombre } from "../src/lib/comercial/plantillas";
+import { CLAVES_PLANTILLA, SUGERIDA_EN, llenarPlantilla, PLANTILLA_POR_ETAPA, primerNombre } from "../src/lib/comercial/plantillas";
 import { eventoIcs, textoIcs } from "../src/lib/comercial/ics";
 import {
+  agruparPorColumna,
   aplicarFiltros,
   contadores,
-  filasDePestana,
   filtrosAUrl,
+  iniciales,
   leerFiltros,
-  leerPestana,
   ordenarParaTrabajar,
+  FILTROS_VACIOS,
   type FilaComercial,
 } from "../src/lib/comercial/filtros";
 
@@ -56,6 +62,7 @@ test("plantillas: se llenan las variables; las que faltan quedan vacías y las d
   assert.equal(primerNombre("  ANA maría "), "Ana");
   assert.equal(primerNombre(null), "");
   for (const e of ETAPAS) assert.ok(PLANTILLA_POR_ETAPA[e.id], `falta plantilla sugerida para ${e.id}`);
+  for (const c of CLAVES_PLANTILLA) assert.ok(SUGERIDA_EN[c], `falta «se sugiere en» para ${c}`);
 });
 
 test(".ics: horas en UTC, texto escapado, líneas CRLF de máximo 75 bytes y recordatorio", () => {
@@ -87,19 +94,19 @@ function fila(p: Partial<FilaComercial>): FilaComercial {
     nombre: "Ana Pérez",
     correo: "ana@correo.co",
     telefono: "573104827756",
+    tipo: "proveedor",
     plan_solicitado: "experto",
     plan_nombre: "Plan Experto",
     estado_bono: "estimado",
+    bono_estimado: 100000,
     registrado_en: new Date(AHORA - DIA).toISOString(),
     referente_id: "ref-1",
     referente_nombre: "Juan",
     etapa: "nuevo",
     etapa_desde: new Date(AHORA - DIA).toISOString(),
-    motivo_perdida: null,
+    etapa_previa: null,
+    no_efectivo_motivo: null,
     responsable_id: null,
-    proxima_accion: null,
-    proxima_accion_en: null,
-    no_contactar: false,
     ultimo_contacto_en: null,
     ultima_gestion_en: null,
     creado_en: new Date(AHORA - DIA).toISOString(),
@@ -107,6 +114,9 @@ function fila(p: Partial<FilaComercial>): FilaComercial {
     plazo_desde: new Date(AHORA - DIA).toISOString(),
     plazo_vence_en: new Date(AHORA + 2 * DIA).toISOString(),
     cita_inicio: null,
+    cita_tipo: null,
+    intentos_sin_respuesta: 0,
+    sugerir_no_contesta: false,
     citas: [],
     ...p,
   };
@@ -119,36 +129,78 @@ test("semáforo: verde a tiempo, amarillo si vence en menos de 24 h, rojo vencid
   assert.equal(semaforo(null, AHORA), null);
 });
 
-test("UN botón principal por etapa; «Marcar presentación hecha» solo después de la hora de la cita", () => {
-  const f = (etapa: FilaComercial["etapa"], extra: Partial<FilaComercial> = {}) =>
-    accionPrincipal({ etapa, no_contactar: false, cita_inicio: null, pago_informado_en: null, ...extra }, AHORA);
-  assert.equal(f("nuevo").titulo, "Escribir por WhatsApp");
-  assert.equal(f("contactado").titulo, "Agendar cita");
-  const antes = f("agendado", { cita_inicio: new Date(AHORA + HORA).toISOString() });
-  assert.equal(antes.titulo, "Marcar presentación hecha");
-  assert.equal(antes.tipo === "presentacion" && antes.habilitada, false);
-  const despues = f("agendado", { cita_inicio: new Date(AHORA - HORA).toISOString() });
-  assert.equal(despues.tipo === "presentacion" && despues.habilitada, true);
-  assert.equal(f("presentacion_hecha").titulo, "Pasar a En activación");
-  assert.equal(f("en_activacion").titulo, "Esperando activación");
-  assert.equal(f("activado").tipo, "ninguna", "el comercial nunca marca «Activado»");
-  assert.equal(f("nuevo", { no_contactar: true }).tipo, "ninguna", "«No contactar» bloquea el WhatsApp");
-  assert.equal(f("contactado", { no_contactar: true }).tipo, "ninguna", "y las citas");
+test("SIGUIENTE PASO: una frase y un botón por etapa; marcar la cita solo después de su hora", () => {
+  const p = (etapa: FilaComercial["etapa"], extra: Partial<FilaComercial> = {}, admin = false) =>
+    siguientePaso(fila({ etapa, ...extra }), admin, AHORA);
+  assert.equal(p("nuevo").tipo, "whatsapp");
+  assert.match(p("nuevo").frase, /tienes 2 días/);
+  assert.equal(p("contactado").tipo, "agendar");
+  const antes = p("agendado", { cita_inicio: new Date(AHORA + HORA).toISOString() });
+  assert.ok(antes.tipo === "marcar" && !antes.habilitada);
+  const despues = p("agendado", { cita_inicio: new Date(AHORA - HORA).toISOString() });
+  assert.ok(despues.tipo === "marcar" && despues.habilitada && despues.etapa === "presentacion_hecha");
+  assert.equal(p("presentacion_hecha").tipo, "avanzar");
+  const esperando = p("en_activacion", { pago_informado_en: new Date(AHORA).toISOString() });
+  assert.ok(esperando.tipo === "esperando" && esperando.pagoInformado);
+  assert.equal(p("activado").tipo, "capacitacion");
+  const cap = p("capacitacion_agendada", { cita_inicio: new Date(AHORA - HORA).toISOString() });
+  assert.ok(cap.tipo === "marcar" && cap.etapa === "capacitado" && cap.habilitada);
+  assert.equal(p("capacitado").tipo, "resumen");
+  assert.equal(p("no_requiere_capacitacion").tipo, "resumen");
+  const re = p("no_interesado", { etapa_previa: "agendado" });
+  assert.ok(re.tipo === "reactivar" && re.puede && re.destino === "contactado", "Agendado vuelve a Contactado (su cita se cerró)");
+  const nc = p("no_contactar", { etapa_previa: "nuevo" });
+  assert.ok(nc.tipo === "reactivar" && !nc.puede, "solo el super admin reactiva «No contactar»");
+  const ncAdmin = p("no_contactar", { etapa_previa: "nuevo" }, true);
+  assert.ok(ncAdmin.tipo === "reactivar" && ncAdmin.puede);
 });
 
-test("pestañas: pendientes, activados y perdidos (No contactar va con perdidos; «ya era cliente» en ninguna)", () => {
-  assert.equal(pestanaDe({ etapa: "agendado", no_contactar: false }), "pendientes");
-  assert.equal(pestanaDe({ etapa: "en_activacion", no_contactar: false }), "pendientes");
-  assert.equal(pestanaDe({ etapa: "activado", no_contactar: false }), "activados");
-  assert.equal(pestanaDe({ etapa: "capacitado", no_contactar: true }), "activados");
-  assert.equal(pestanaDe({ etapa: "perdido", no_contactar: false }), "perdidos");
-  assert.equal(pestanaDe({ etapa: "nuevo", no_contactar: true }), "perdidos");
-  assert.equal(pestanaDe({ etapa: "ya_cliente", no_contactar: false }), null);
-  assert.equal(leerPestana({ pestana: "activados" }), "activados");
-  assert.equal(leerPestana({ pestana: "otra" }), "pendientes");
+test("no efectivos: desde qué etapa se puede pasar y a dónde vuelve al reactivar", () => {
+  assert.equal(noEfectivoPermitido("nuevo", "no_contesta"), null);
+  assert.equal(noEfectivoPermitido("en_activacion", "no_se_activo"), null);
+  assert.ok(noEfectivoPermitido("contactado", "no_se_activo"));
+  assert.ok(noEfectivoPermitido("nuevo", "no_asistio"));
+  assert.ok(noEfectivoPermitido("activado", "no_interesado"), "después de Activado ya no");
+  assert.ok(noEfectivoPermitido("no_contesta", "no_interesado"));
+  assert.equal(destinoReactivar(null), "nuevo");
+  assert.equal(destinoReactivar("en_activacion"), "en_activacion");
+  assert.equal(puedeReactivar("ya_cliente", true), false, "«Ya cliente» nunca se reactiva");
+  assert.equal(puedeReactivar("no_contactar", false), false);
+  assert.equal(puedeReactivar("no_contesta", false), true);
+  assert.equal(sePuedeEscribir("no_contactar"), false);
+  assert.equal(sePuedeEscribir("ya_cliente"), false);
+  assert.equal(sePuedeEscribir("activado"), true, "después de Activado se le escribe por la capacitación");
+  assert.ok(soloConsulta("capacitado") && soloConsulta("no_requiere_capacitacion") && soloConsulta("ya_cliente"));
 });
 
-test("contadores y orden: vencidos primero; vencen hoy y citas de hoy solo de pendientes", () => {
+test("arrastrar y soltar: solo a la columna siguiente, Activado bloqueado, datos por modal", () => {
+  const m = (etapa: FilaComercial["etapa"], hacia: FilaComercial["etapa"], extra: Partial<FilaComercial> = {}, admin = false) =>
+    movimiento(fila({ etapa, ...extra }), hacia, admin);
+  assert.deepEqual(m("nuevo", "contactado"), { tipo: "directo", etapa: "contactado" });
+  assert.deepEqual(m("contactado", "agendado"), { tipo: "cita", cita: "presentacion" });
+  assert.deepEqual(m("agendado", "presentacion_hecha"), { tipo: "directo", etapa: "presentacion_hecha" });
+  assert.equal(m("nuevo", "agendado")?.tipo, "bloqueado", "no se saltan etapas");
+  assert.equal(m("agendado", "contactado")?.tipo, "bloqueado", "no se retrocede");
+  assert.deepEqual(m("en_activacion", "activado"), { tipo: "bloqueado", mensaje: MENSAJE_ACTIVADO });
+  assert.deepEqual(m("presentacion_hecha", "activado", {}, true), { tipo: "bloqueado", mensaje: MENSAJE_ACTIVADO },
+    "ni el super admin: Activado solo por Activaciones");
+  assert.deepEqual(m("activado", "capacitacion_agendada"), { tipo: "cita", cita: "capacitacion" });
+  assert.deepEqual(m("activado", "no_requiere_capacitacion"), { tipo: "sin_capacitacion" });
+  assert.equal(m("activado", "en_activacion")?.tipo, "bloqueado");
+  assert.equal(m("activado", "no_interesado")?.tipo, "bloqueado");
+  assert.deepEqual(m("capacitacion_agendada", "capacitado"), { tipo: "directo", etapa: "capacitado" });
+  assert.equal(m("capacitado", "activado")?.tipo, "bloqueado");
+  assert.deepEqual(m("contactado", "no_interesado"), { tipo: "no_efectivo", estado: "no_interesado" });
+  assert.equal(m("contactado", "no_se_activo")?.tipo, "bloqueado");
+  assert.deepEqual(m("no_contesta", "nuevo", { etapa_previa: "nuevo" }), { tipo: "reactivar", destino: "nuevo" });
+  assert.equal(m("no_contesta", "contactado", { etapa_previa: "nuevo" })?.tipo, "bloqueado", "vuelve a su etapa anterior");
+  assert.equal(m("no_contactar", "nuevo", { etapa_previa: "nuevo" })?.tipo, "bloqueado");
+  assert.equal(m("no_contactar", "nuevo", { etapa_previa: "nuevo" }, true)?.tipo, "reactivar");
+  assert.equal(m("ya_cliente", "nuevo", {}, true)?.tipo, "bloqueado");
+  assert.equal(m("nuevo", "nuevo"), null);
+});
+
+test("contadores, orden de trabajo y columnas con la suma de bonos", () => {
   const hoyTarde = new Date(AHORA + 5 * HORA).toISOString(); // miércoles 3:00 p. m. Colombia
   const cita = (inicio: string) => ({ id: "c", tipo: "presentacion" as const, inicio, duracion_min: 30, responsable_id: null });
   const filas = [
@@ -156,62 +208,55 @@ test("contadores y orden: vencidos primero; vencen hoy y citas de hoy solo de pe
     fila({ nombre: "HoyAmarillo", plazo_vence_en: hoyTarde }),
     fila({ nombre: "Vencido2", plazo_vence_en: new Date(AHORA - HORA).toISOString() }),
     fila({ nombre: "Vencido1", plazo_vence_en: new Date(AHORA - 2 * DIA).toISOString() }),
-    fila({ nombre: "Cita", etapa: "agendado", citas: [cita(hoyTarde)], plazo_vence_en: new Date(AHORA + 2 * DIA).toISOString() }),
-    fila({ nombre: "SinPlazo", etapa: "presentacion_hecha", plazo_vence_en: null }),
-    fila({ nombre: "PerdidoVencido", etapa: "perdido", plazo_vence_en: null }),
-    fila({ nombre: "Activado", etapa: "activado", plazo_vence_en: null }),
+    fila({ nombre: "Cita", etapa: "agendado", citas: [cita(hoyTarde)], plazo_vence_en: null }),
+    fila({ nombre: "NoContesta", etapa: "no_contesta", plazo_vence_en: new Date(AHORA - DIA).toISOString() }),
+    fila({ nombre: "Activado", etapa: "activado", plazo_vence_en: null, bono_estimado: 250000 }),
   ];
-  assert.deepEqual(contadores(filas, AHORA), { vencidos: 2, vencenHoy: 1, citasHoy: 1 });
-  const orden = ordenarParaTrabajar(filasDePestana(filas, "pendientes"), AHORA).map((f) => f.nombre);
-  assert.deepEqual(orden, ["Vencido1", "Vencido2", "HoyAmarillo", "Cita", "Verde", "SinPlazo"]);
-  assert.deepEqual(filasDePestana(filas, "activados").map((f) => f.nombre), ["Activado"]);
-  assert.deepEqual(filasDePestana(filas, "perdidos").map((f) => f.nombre), ["PerdidoVencido"]);
+  assert.deepEqual(contadores(filas, AHORA), { vencidos: 2, vencenHoy: 1, citasHoy: 1 }, "los no efectivos no cuentan");
+  const nuevos = ordenarParaTrabajar(filas.filter((f) => f.etapa === "nuevo"), AHORA).map((f) => f.nombre);
+  assert.deepEqual(nuevos, ["Vencido1", "Vencido2", "HoyAmarillo", "Verde"]);
+  const columnas = agruparPorColumna(filas, COLUMNAS_EMBUDO, AHORA);
+  assert.deepEqual(columnas.map((c) => c.etapa), COLUMNAS_EMBUDO);
+  assert.equal(columnas[0].filas.length, 4);
+  assert.equal(columnas[0].bonos, 400000);
+  assert.equal(columnas.find((c) => c.etapa === "activado")?.bonos, 250000);
+  assert.equal(agruparPorColumna([fila({ bono_estimado: null })], ["nuevo"], AHORA)[0].bonos, 0, "el comercial no recibe bonos");
 });
 
-test("filtros de la vista del super_admin: etapa, responsable, sin asignar, vencidos, citas, pago informado, búsqueda", () => {
+test("filtros del embudo: buscador, responsable, sin asignar, solo vencidos, citas hoy, pago informado", () => {
   const hoy10 = new Date(AHORA + HORA).toISOString();
   const viernes = new Date(AHORA + 2 * DIA).toISOString();
-  const proximaSemana = new Date(AHORA + 6 * DIA).toISOString();
   const cita = (inicio: string) => ({ id: "c", tipo: "presentacion" as const, inicio, duracion_min: 30, responsable_id: null });
   const filas = [
     fila({ nombre: "Ana", etapa: "nuevo", responsable_id: "u2" }),
-    fila({ nombre: "Beto", etapa: "contactado", responsable_id: "u1" }),
     fila({ nombre: "Carla", etapa: "agendado", citas: [cita(hoy10)], responsable_id: "u1" }),
     fila({ nombre: "Dario", etapa: "agendado", citas: [cita(viernes)], responsable_id: "u1" }),
-    fila({ nombre: "Eva", etapa: "agendado", citas: [cita(proximaSemana)], responsable_id: "u1" }),
     fila({ nombre: "Fabio", etapa: "contactado", plazo_vence_en: new Date(AHORA - HORA).toISOString(), telefono: "573209998877",
       responsable_id: "u1" }),
-    fila({ nombre: "Gina Muñoz", etapa: "perdido", motivo_perdida: "precio", plazo_vence_en: null }),
+    fila({ nombre: "Gina Muñoz", etapa: "no_interesado", no_efectivo_motivo: "precio", plazo_vence_en: null }),
     fila({ nombre: "Iris", etapa: "en_activacion", plazo_vence_en: null, responsable_id: "u1",
       pago_informado_en: new Date(AHORA - HORA).toISOString() }),
-    fila({ nombre: "Hugo", etapa: "ya_cliente", plazo_vence_en: null }),
   ];
   const nombres = (sp: Record<string, string>) => aplicarFiltros(filas, leerFiltros(sp), AHORA).map((f) => f.nombre);
 
-  assert.deepEqual(nombres({ etapa: "agendado" }), ["Carla", "Dario", "Eva"]);
   assert.deepEqual(nombres({ responsable: "u2" }), ["Ana"]);
-  assert.deepEqual(nombres({ responsable: "sin" }), ["Gina Muñoz"]);
-  assert.deepEqual(nombres({ vista: "sin_asignar" }), [], "los perdidos sin responsable no cuentan como «sin asignar»");
+  assert.deepEqual(nombres({ vista: "sin_asignar" }), ["Gina Muñoz"]);
   assert.deepEqual(nombres({ vista: "vencidos" }), ["Fabio"]);
+  assert.deepEqual(nombres({ vencidos: "1", responsable: "u2" }), []);
   assert.deepEqual(nombres({ vista: "citas_hoy" }), ["Carla"]);
-  assert.deepEqual(nombres({ vista: "citas_semana" }), ["Carla", "Dario"]);
+  assert.deepEqual(nombres({ citas: "hoy" }), ["Carla"]);
   assert.deepEqual(nombres({ vista: "pago_informado" }), ["Iris"]);
   assert.deepEqual(nombres({ q: "munoz" }), ["Gina Muñoz"]);
   assert.deepEqual(nombres({ q: "999 8877" }), ["Fabio"]);
-  assert.equal(nombres({ etapa: "inventada", vista: "otra" }).length, filas.length - 1);
-  assert.ok(!nombres({}).includes("Hugo"));
-  assert.deepEqual(nombres({ etapa: "ya_cliente" }), ["Hugo"]);
-  assert.equal(filtrosAUrl({ etapa: "todas", vista: "vencidos", responsable: "todos", q: "" }), "?vista=vencidos");
-  assert.deepEqual(aplicarFiltros([fila({ nombre: "Nadie", responsable_id: null })], leerFiltros({ vista: "sin_asignar" }), AHORA)
-    .map((f) => f.nombre), ["Nadie"]);
+  assert.equal(nombres({}).length, filas.length);
+  assert.equal(filtrosAUrl(FILTROS_VACIOS), "");
+  assert.equal(filtrosAUrl({ ...FILTROS_VACIOS, soloVencidos: true, q: "ana" }), "?q=ana&vencidos=1");
+  assert.deepEqual(leerFiltros(new URLSearchParams(filtrosAUrl({ ...FILTROS_VACIOS, responsable: "sin", citasHoy: true }))),
+    { ...FILTROS_VACIOS, responsable: "sin", citasHoy: true });
 });
 
-test("solo se escribe por WhatsApp o se agenda en etapas activas y sin «No contactar»", () => {
-  assert.ok(!ETAPAS_EMBUDO.includes("ya_cliente"));
-  assert.equal(enEmbudo("ya_cliente"), false);
-  assert.equal(sePuedeContactar({ etapa: "ya_cliente", no_contactar: false }), false);
-  assert.equal(sePuedeContactar({ etapa: "activado", no_contactar: false }), false);
-  assert.equal(sePuedeContactar({ etapa: "perdido", no_contactar: false }), false);
-  assert.equal(sePuedeContactar({ etapa: "nuevo", no_contactar: true }), false);
-  assert.equal(sePuedeContactar({ etapa: "nuevo", no_contactar: false }), true);
+test("avatar: iniciales del responsable", () => {
+  assert.equal(iniciales("ana.perez@atom.co"), "AP");
+  assert.equal(iniciales("consultor@atomsolutionsdata.com"), "CO");
+  assert.equal(iniciales(null), "?");
 });

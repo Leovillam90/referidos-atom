@@ -1,12 +1,12 @@
 /**
- * Lista de la gestión comercial: el tipo de cada fila, los filtros (vista
- * del super_admin), las pestañas y contadores (panel del comercial) y el
- * orden de trabajo. Sin imports de servidor (lo usan las páginas, la
- * exportación y las pruebas).
+ * Embudo comercial: el tipo de cada fila, los filtros de arriba (buscador,
+ * responsable, «Solo vencidos», «Citas hoy»), los contadores, el orden de
+ * trabajo y las columnas (con su suma de bonos estimados). Sin imports de
+ * servidor (lo usan las páginas, la exportación y las pruebas).
  */
 import type { EstadoBono } from "@/lib/estados";
-import { enEmbudo, esEtapa, pestanaDe, semaforo, type Etapa, type Pestana, type TipoCita } from "./etapas";
-import { diaColombia, semanaColombia } from "./fechas";
+import { grupoEtapa, semaforo, type Etapa, type TipoCita } from "./etapas";
+import { diaColombia } from "./fechas";
 
 export type CitaResumen = { id: string; tipo: TipoCita; inicio: string; duracion_min: number; responsable_id: string | null };
 
@@ -15,20 +15,22 @@ export type FilaComercial = {
   nombre: string | null;
   correo: string;
   telefono: string;
+  tipo: "proveedor" | "marca" | null;
   plan_solicitado: string | null;
   plan_nombre: string | null;
   /** Solo para el super_admin (el rol comercial no ve nada del bono): null para el comercial */
   estado_bono: EstadoBono | null;
+  /** Bono estimado (solo super_admin; null para el comercial) */
+  bono_estimado: number | null;
   registrado_en: string;
   referente_id: string;
   referente_nombre: string | null;
   etapa: Etapa;
   etapa_desde: string;
-  motivo_perdida: string | null;
+  /** Etapa en que estaba al pasar a un no efectivo */
+  etapa_previa: Etapa | null;
+  no_efectivo_motivo: string | null;
   responsable_id: string | null;
-  proxima_accion: string | null;
-  proxima_accion_en: string | null;
-  no_contactar: boolean;
   ultimo_contacto_en: string | null;
   ultima_gestion_en: string | null;
   creado_en: string;
@@ -38,32 +40,29 @@ export type FilaComercial = {
   plazo_desde: string;
   /** Hasta cuándo hay plazo en la etapa actual (lo calcula la base; null = sin plazo) */
   plazo_vence_en: string | null;
-  /** Cita de presentación agendada (la más próxima) */
+  /** Próxima cita agendada (presentación o capacitación) */
   cita_inicio: string | null;
-  /** Citas agendadas (no canceladas ni realizadas), de la más próxima a la más lejana */
+  cita_tipo: TipoCita | null;
+  /** WhatsApp sin respuesta en días distintos */
+  intentos_sin_respuesta: number;
+  /** El sistema sugiere «No contesta» (el comercial confirma) */
+  sugerir_no_contesta: boolean;
+  /** Citas agendadas, de la más próxima a la más lejana */
   citas: CitaResumen[];
 };
 
-export type Vista = "todas" | "sin_asignar" | "vencidos" | "vencen_hoy" | "citas_hoy" | "citas_semana" | "pago_informado";
-
-export const VISTAS: { id: Vista; titulo: string }[] = [
-  { id: "todas", titulo: "Todos" },
-  { id: "vencidos", titulo: "Vencidos" },
-  { id: "vencen_hoy", titulo: "Vencen hoy" },
-  { id: "sin_asignar", titulo: "Sin asignar" },
-  { id: "citas_hoy", titulo: "Citas de hoy" },
-  { id: "citas_semana", titulo: "Citas de esta semana" },
-  { id: "pago_informado", titulo: "Pago informado" },
-];
-
 export type FiltrosComercial = {
-  etapa: Etapa | "todas";
-  /** id de un miembro del equipo, "sin" (sin responsable) o "todos" */
-  responsable: string;
-  referente: string; // id o "todos"
-  plan: string; // id o "todos"
-  vista: Vista;
   q: string;
+  /** id de un miembro del equipo, "sin" (sin responsable) o "todos" (solo super_admin) */
+  responsable: string;
+  soloVencidos: boolean;
+  citasHoy: boolean;
+  /** Solo los que tienen pago informado (enlace del resumen diario) */
+  pagoInformado: boolean;
+};
+
+export const FILTROS_VACIOS: FiltrosComercial = {
+  q: "", responsable: "todos", soloVencidos: false, citasHoy: false, pagoInformado: false,
 };
 
 type Parametros = Record<string, string | string[] | undefined> | URLSearchParams;
@@ -73,31 +72,30 @@ function uno(sp: Parametros, clave: string) {
   return (Array.isArray(v) ? v[0] : v)?.trim() || "";
 }
 
+/**
+ * Filtros desde la URL. Acepta los enlaces del resumen diario
+ * (?vista=vencidos, ?vista=citas_hoy, ?vista=pago_informado, ?vista=sin_asignar).
+ */
 export function leerFiltros(sp: Parametros): FiltrosComercial {
-  const etapa = uno(sp, "etapa");
   const vista = uno(sp, "vista");
   return {
-    etapa: esEtapa(etapa) ? etapa : "todas",
-    responsable: uno(sp, "responsable") || "todos",
-    referente: uno(sp, "referente") || "todos",
-    plan: uno(sp, "plan") || "todos",
-    vista: VISTAS.some((v) => v.id === vista) ? (vista as Vista) : "todas",
     q: uno(sp, "q").slice(0, 80),
+    responsable: vista === "sin_asignar" ? "sin" : uno(sp, "responsable") || "todos",
+    soloVencidos: vista === "vencidos" || uno(sp, "vencidos") === "1",
+    citasHoy: vista === "citas_hoy" || uno(sp, "citas") === "hoy",
+    pagoInformado: vista === "pago_informado",
   };
 }
 
-/** Pestaña del panel del comercial (?pestana=…); por defecto «pendientes». */
-export function leerPestana(sp: Parametros): Pestana {
-  const p = uno(sp, "pestana");
-  return p === "activados" || p === "perdidos" ? p : "pendientes";
-}
-
-/** Los filtros como texto de búsqueda (para los enlaces y la exportación). */
-export function filtrosAUrl(f: Partial<FiltrosComercial>) {
+/** Los filtros como texto de búsqueda (para la URL y la exportación). */
+export function filtrosAUrl(f: FiltrosComercial) {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(f)) {
-    if (v && v !== "todas" && v !== "todos") p.set(k, v);
-  }
+  if (f.q) p.set("q", f.q);
+  if (f.responsable === "sin") p.set("vista", "sin_asignar");
+  else if (f.responsable !== "todos") p.set("responsable", f.responsable);
+  if (f.soloVencidos) p.set("vencidos", "1");
+  if (f.citasHoy) p.set("citas", "hoy");
+  if (f.pagoInformado) p.set("vista", "pago_informado");
   const s = p.toString();
   return s ? `?${s}` : "";
 }
@@ -117,64 +115,42 @@ export function tieneCitaHoy(r: Pick<FilaComercial, "citas">, ahora = Date.now()
 }
 
 export function aplicarFiltros(filas: FilaComercial[], f: FiltrosComercial, ahora = Date.now()): FilaComercial[] {
-  const { lunes, domingo } = semanaColombia(ahora);
   const q = sinTildes(f.q);
   const digitos = f.q.replace(/\D/g, "");
-
   return filas.filter((r) => {
-    // «Ya era cliente» está fuera del embudo: solo aparece en su propia pestaña
-    if (f.etapa === "todas" ? !enEmbudo(r.etapa) : r.etapa !== f.etapa) return false;
     if (f.responsable === "sin" ? r.responsable_id !== null : f.responsable !== "todos" && r.responsable_id !== f.responsable)
       return false;
-    if (f.referente !== "todos" && r.referente_id !== f.referente) return false;
-    if (f.plan !== "todos" && r.plan_solicitado !== f.plan) return false;
+    if (f.soloVencidos && semaforo(r.plazo_vence_en, ahora) !== "rojo") return false;
+    if (f.citasHoy && !tieneCitaHoy(r, ahora)) return false;
+    if (f.pagoInformado && !r.pago_informado_en) return false;
     if (q) {
-      const texto = sinTildes(`${r.nombre ?? ""} ${r.correo} ${r.referente_nombre ?? ""}`);
+      const texto = sinTildes(`${r.nombre ?? ""} ${r.correo} ${r.referente_nombre ?? ""} ${r.plan_nombre ?? ""}`);
       if (!texto.includes(q) && !(digitos.length >= 4 && r.telefono.includes(digitos))) return false;
     }
-    switch (f.vista) {
-      case "sin_asignar":
-        return r.responsable_id === null && pestanaDe(r) === "pendientes";
-      case "vencidos":
-        return semaforo(r.plazo_vence_en, ahora) === "rojo";
-      case "vencen_hoy":
-        return venceHoy(r, ahora);
-      case "pago_informado":
-        return r.pago_informado_en !== null;
-      case "citas_hoy":
-        return tieneCitaHoy(r, ahora);
-      case "citas_semana":
-        return r.citas.some((c) => {
-          const d = diaColombia(c.inicio);
-          return d >= lunes && d <= domingo;
-        });
-      default:
-        return true;
-    }
+    return true;
   });
 }
 
-/** Los referidos de una pestaña del panel del comercial. */
-export function filasDePestana(filas: FilaComercial[], pestana: Pestana) {
-  return filas.filter((r) => pestanaDe(r) === pestana);
-}
-
-/** Contadores de arriba del panel: vencidos, vencen hoy y citas de hoy (solo pendientes). */
+/** Contadores de arriba: vencidos, vencen hoy y citas de hoy (solo lo que está en gestión). */
 export function contadores(filas: FilaComercial[], ahora = Date.now()) {
-  const pendientes = filasDePestana(filas, "pendientes");
+  const enGestion = filas.filter((r) => {
+    const g = grupoEtapa(r.etapa);
+    return g === "proceso" || g === "activado";
+  });
   return {
-    vencidos: pendientes.filter((r) => semaforo(r.plazo_vence_en, ahora) === "rojo").length,
-    vencenHoy: pendientes.filter((r) => venceHoy(r, ahora)).length,
-    citasHoy: pendientes.filter((r) => tieneCitaHoy(r, ahora)).length,
+    vencidos: enGestion.filter((r) => semaforo(r.plazo_vence_en, ahora) === "rojo").length,
+    vencenHoy: enGestion.filter((r) => venceHoy(r, ahora)).length,
+    citasHoy: enGestion.filter((r) => tieneCitaHoy(r, ahora)).length,
   };
 }
 
 const ORDEN_SEMAFORO = { rojo: 0, amarillo: 1, verde: 2 } as const;
 
 /**
- * Orden de trabajo: primero los vencidos (rojo), luego los que vencen en
- * menos de 24 h (amarillo), y dentro de cada grupo el plazo más próximo.
- * Sin plazo: al final, primero la cita más próxima y luego los más antiguos.
+ * Orden de trabajo dentro de cada columna: primero los vencidos (rojo),
+ * luego los que vencen en menos de 24 h (amarillo), y dentro de cada
+ * grupo el plazo más próximo. Sin plazo: la cita más próxima y luego los
+ * que llevan más tiempo en la etapa.
  */
 export function ordenarParaTrabajar(filas: FilaComercial[], ahora = Date.now()) {
   const grupo = (r: FilaComercial) => {
@@ -192,6 +168,25 @@ export function ordenarParaTrabajar(filas: FilaComercial[], ahora = Date.now()) 
     const fa = fecha(a);
     const fb = fecha(b);
     if (fa !== fb) return fa - fb;
-    return new Date(a.registrado_en).getTime() - new Date(b.registrado_en).getTime();
+    return new Date(a.etapa_desde).getTime() - new Date(b.etapa_desde).getTime();
   });
+}
+
+export type Columna = { etapa: Etapa; filas: FilaComercial[]; bonos: number };
+
+/** Las filas agrupadas por columna (en el orden pedido), ordenadas para trabajar y con la suma de bonos. */
+export function agruparPorColumna(filas: FilaComercial[], columnas: Etapa[], ahora = Date.now()): Columna[] {
+  return columnas.map((etapa) => {
+    const deEsta = ordenarParaTrabajar(filas.filter((r) => r.etapa === etapa), ahora);
+    return { etapa, filas: deEsta, bonos: deEsta.reduce((s, r) => s + (Number(r.bono_estimado) || 0), 0) };
+  });
+}
+
+/** "Ana María Pérez" → "AP"; "ana.perez@atom.co" → "AP" */
+export function iniciales(texto: string | null | undefined) {
+  const base = (texto ?? "").split("@")[0].replace(/[._-]+/g, " ").trim();
+  const partes = base.split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return "?";
+  const letras = partes.length === 1 ? partes[0].slice(0, 2) : partes[0][0] + partes[partes.length - 1][0];
+  return letras.toUpperCase();
 }

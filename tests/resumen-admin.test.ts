@@ -211,7 +211,14 @@ test("gestión comercial: vencidos primero y aviso de «sin asignar» (sin nombr
           { nombre: "Laura Marcela Ríos", etapa: "contactado", venceEn: "2026-11-29T15:00:00Z", responsable: "consultor@atomsolutionsdata.com" },
           { nombre: "Pedro Gil", etapa: "nuevo", venceEn: "2026-11-27T15:00:00Z", responsable: null },
         ],
+        vencidosPorComercial: [
+          { responsable: null, n: 1 },
+          { responsable: "consultor@atomsolutionsdata.com", n: 1 },
+        ],
         sinAsignar: 3,
+        citasHoy: [
+          { nombre: "Sofía Lara Mejía", tipo: "capacitacion", inicio: "2026-11-30T20:00:00Z", responsable: "consultor@atomsolutionsdata.com" },
+        ],
         porDefecto: "consultor@atomsolutionsdata.com",
         porDefectoActivo: false,
       },
@@ -228,9 +235,13 @@ test("gestión comercial: vencidos primero y aviso de «sin asignar» (sin nombr
   assert.match(html, /3 referidos sin asignar/);
   assert.match(html, /no tiene el rol comercial activo/);
   assert.match(html, /vista=vencidos/);
-  assert.match(texto, /- Pedro G\. · Nuevo \(contactar\) · venció el 27 de noviembre · sin asignar/);
+  assert.match(texto, /- Pedro G\. · Nuevo \(escribirle\) · venció el 27 de noviembre · sin asignar/);
   assert.match(texto, /Laura R\. .* · consultor$/m);
-  assert.doesNotMatch(html, /Marcela|Ríos|atomsolutionsdata\.com/, "ni nombres completos ni correos");
+  assert.match(texto, /Vencidos por comercial: sin asignar 1 · consultor 1/);
+  assert.match(texto, /- 3:00 p\. m\. · Sofía M. · Capacitación · consultor/);
+  assert.match(html, /1 cita hoy/);
+  assert.equal(cifrasResumen(r).comercialCitasHoy, 1);
+  assert.doesNotMatch(html, /Marcela|Ríos|Mejía|atomsolutionsdata\.com/, "ni nombres completos ni correos");
   // Sin nada comercial, la sección no aparece
   assert.doesNotMatch(correoResumenAdmin(armarResumen(entrada({ bonos: [bono({})] }), AHORA)).html, /Gestión comercial/);
 });

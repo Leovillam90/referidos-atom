@@ -3,7 +3,7 @@
  * validar todo en sus funciones; esto da mensajes claros por campo.
  */
 import { z } from "zod";
-import { ETAPAS, MOTIVOS_PERDIDA, RESULTADOS_WHATSAPP } from "./etapas";
+import { MOTIVOS_NO_INTERESADO, NO_EFECTIVOS, RESULTADOS_WHATSAPP } from "./etapas";
 import { CLAVES_PLANTILLA } from "./plantillas";
 import { localColombiaAIso } from "./fechas";
 
@@ -36,24 +36,46 @@ const usuarioOpcional = z
   .transform((v) => v || null)
   .pipe(z.uuid({ error: "Responsable no válido" }).nullable());
 
-export const esquemaEtapa = z
+/** Cambio de etapa del embudo (los botones del siguiente paso y el arrastre). */
+export const esquemaEtapa = z.object({
+  id: z.uuid(),
+  etapa: z.enum(["contactado", "presentacion_hecha", "en_activacion", "capacitado", "no_requiere_capacitacion"], {
+    error: "Etapa no válida",
+  }),
+  nota: textoOpcional(500),
+});
+
+/** Pasar a un estado no efectivo, con sus datos obligatorios. */
+export const esquemaNoEfectivo = z
   .object({
     id: z.uuid(),
-    etapa: z.enum(ids(ETAPAS), { error: "Elige la etapa" }),
+    estado: z.enum(NO_EFECTIVOS as [string, ...string[]], { error: "Elige el estado" }),
     motivo: z
       .string()
       .trim()
       .transform((v) => v || null)
-      .pipe(z.enum(ids(MOTIVOS_PERDIDA)).nullable()),
-    detalle: textoOpcional(300),
+      .pipe(z.enum(ids(MOTIVOS_NO_INTERESADO)).nullable()),
     nota: textoOpcional(500),
   })
   .superRefine((d, ctx) => {
-    if (d.etapa !== "perdido") return;
-    if (!d.motivo) ctx.addIssue({ code: "custom", path: ["motivo"], message: "Elige el motivo por el que se perdió" });
-    if (d.motivo === "otro" && (d.detalle ?? "").length < 3)
-      ctx.addIssue({ code: "custom", path: ["detalle"], message: "Escribe cuál es el otro motivo" });
+    if (d.estado === "no_interesado") {
+      if (!d.motivo) ctx.addIssue({ code: "custom", path: ["motivo"], message: "Elige el motivo" });
+      if (d.motivo === "otro" && (d.nota ?? "").length < 3)
+        ctx.addIssue({ code: "custom", path: ["nota"], message: "Escribe cuál es el otro motivo" });
+    }
+    if (["no_asistio", "no_se_activo", "datos_invalidos"].includes(d.estado) && (d.nota ?? "").length < 3)
+      ctx.addIssue({ code: "custom", path: ["nota"], message: "Este dato es obligatorio" });
   });
+
+/** «Reactivar» (nota obligatoria). */
+export const esquemaReactivar = z.object({
+  id: z.uuid(),
+  nota: z
+    .string({ error: "Escribe la nota" })
+    .trim()
+    .min(5, { error: "Escribe la nota (mínimo 5 caracteres)" })
+    .max(500, { error: "Máximo 500 caracteres" }),
+});
 
 /** Nota interna (menú ⋯): solo texto. */
 export const esquemaNota = z.object({
@@ -83,9 +105,10 @@ export const esquemaResponsable = z.object({
     .max(500, { error: "Máximo 500 caracteres" }),
 });
 
-/** Agendar la cita de presentación: fecha y hora (Colombia) y enlace. */
+/** Agendar una cita (presentación o capacitación): fecha y hora (Colombia) y enlace. */
 export const esquemaCita = z.object({
   id: z.uuid(),
+  tipo: z.enum(["presentacion", "capacitacion"], { error: "Tipo de cita no válido" }),
   inicio: fechaHora.pipe(z.string({ error: "Indica la fecha y hora" })),
   enlace: z
     .string()
@@ -95,21 +118,11 @@ export const esquemaCita = z.object({
     .pipe(z.string().regex(/^https:\/\/\S+$/, { error: "El enlace debe empezar por https://" }).nullable()),
 });
 
-/** La cita no se hizo (cancelada o no asistió): vuelve a «Contactado». */
+/** La cita no se hizo (cancelada o no asistió): vuelve a la etapa anterior para agendar otra. */
 export const esquemaCambioCita = z.object({
   cita: z.uuid(),
   estado: z.enum(["cancelada", "no_asistio"], { error: "Estado no válido" }),
   nota: textoOpcional(500),
-});
-
-export const esquemaNoContactar = z.object({
-  id: z.uuid(),
-  activo: z.enum(["si", "no"]).transform((v) => v === "si"),
-  motivo: z
-    .string({ error: "Escribe el motivo" })
-    .trim()
-    .min(5, { error: "Escribe el motivo (mínimo 5 caracteres)" })
-    .max(500, { error: "Máximo 500 caracteres" }),
 });
 
 /** «Informar pago para activación» (nota opcional). */
@@ -153,4 +166,10 @@ export const esquemaReglasComercial = z.object({
     .int()
     .min(1, { error: "Mínimo 1" })
     .max(240, { error: "Máximo 240" }),
+  dias_activacion: z.coerce.number({ error: "Escribe un número" }).int().min(1, { error: "Mínimo 1" }).max(90, { error: "Máximo 90" }),
+  intentos_no_contesta: z.coerce
+    .number({ error: "Escribe un número" })
+    .int()
+    .min(1, { error: "Mínimo 1" })
+    .max(10, { error: "Máximo 10" }),
 });

@@ -40,6 +40,8 @@ const NOMBRES: Record<string, string> = {
   comercial_horas_contactar: "Horas para contactar",
   comercial_dias_agendar: "Días para agendar",
   comercial_horas_presentacion: "Horas para marcar la presentación",
+  comercial_dias_activacion: "Días en activación",
+  comercial_intentos_no_contesta: "Intentos para «No contesta»",
 };
 
 function legible(v: unknown) {

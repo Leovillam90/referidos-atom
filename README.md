@@ -364,28 +364,29 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 
 ### Gestión comercial (`/admin/comercial`)
 
-La ven el super_admin y el **equipo comercial** (los referentes no ven nada: la base de datos lo impide con RLS). El equipo de ATOM escribe a cada referido **solo por WhatsApp**, agenda la presentación y lo acompaña hasta que queda **activado**; ahí termina la gestión. Todo queda registrado.
+La ven el super_admin y el **equipo comercial** (los referentes no ven nada: la base de datos lo impide con RLS). El equipo de ATOM escribe a cada referido **solo por WhatsApp**, agenda la presentación y lo acompaña hasta que queda **activado** y, si quiere, **capacitado**. Todo queda registrado.
 
 - **Rol comercial:** el super_admin lo da en `/admin` → *Equipo comercial* (por correo; si la persona nunca ha entrado, se le crea el usuario y entra en `/ingresar` con el código del correo). El comercial **solo** entra a `/admin/comercial` y, por defecto, **solo ve sus referidos asignados**; el super_admin puede dejarle ver todos. **Nunca** ve a los que ya eran clientes, ni bonos, montos, pagos, activaciones, bitácora o configuración; no exporta, no edita plantillas y no cambia el responsable. Todo lo filtra la base (`comercial_lista`, `comercial_ficha`, RLS y cada función `comercial_*`).
 - **Asignación automática:** todo referido nuevo se asigna solo al **comercial por defecto** (`/admin/reglas` → *Gestión comercial*; al instalar queda `consultor@atomsolutionsdata.com`). Debe tener el rol comercial activo; si no, el referido queda **Sin asignar** y el resumen diario lo avisa. Cuando ese correo recibe el rol (o se elige otro comercial por defecto), recibe los que estaban sin asignar. Solo el **super_admin** cambia el responsable, desde la ficha y **con motivo** (queda en el historial). Los que ya eran clientes no se asignan.
-- **Etapas (en este orden; el servidor rechaza cualquier otro salto):**
-  - *Nuevo* → *Contactado*: al marcar «Respondió» o «Interesado» después de escribirle. Plazo: **72 h** desde la asignación.
-  - *Contactado* → *Agendado*: al agendar la cita de presentación. Plazo: **5 días**.
-  - *Agendado* → *Presentación hecha*: solo después de la hora de la cita. Plazo: **24 h** después de la cita. Si la cita no se hizo, vuelve a *Contactado*.
-  - *Presentación hecha* → *En activación*.
-  - *En activación* → *Activado*: **solo automático**, cuando el super_admin registra la activación en el módulo de Activaciones. El comercial nunca lo marca.
-  - *Perdido* (motivo obligatorio) y *No contactar*: en cualquier etapa. Un perdido solo lo reabre el super_admin (vuelve a *Nuevo*).
-  - Los plazos se cambian en `/admin/reglas` → *Gestión comercial*. **Vencer un plazo solo alerta**: no reasigna ni cambia nada.
-- **Semáforo** en cada referido: verde (a tiempo), amarillo (vence en menos de 24 h), rojo (vencido). Los vencidos salen primero en la lista y en el correo de las 9:00 a. m.
-- **Solo WhatsApp:** no hay botón de llamar. «Escribir por WhatsApp» abre `wa.me` con el celular normalizado y el mensaje sugerido para la etapa (editable antes de abrir). Al volver pregunta **«¿Qué pasó?»**: respondió / no respondió / interesado / no interesado. *No contactar* bloquea el WhatsApp y las citas.
-- **Fin de la gestión:** con *Activado* la ficha queda en solo consulta para el comercial y pasa a la pestaña *Activados*. Si la activación se anula, vuelve a la etapa en que estaba.
-- **Ya era cliente** (cliente previo en Activaciones): fuera del embudo, sin responsable, sin WhatsApp ni citas, y el comercial no lo ve.
+- **Embudo** (columnas con color, cantidad y, para el super_admin, la suma de bonos estimados). El servidor rechaza cualquier otro salto:
+  - *Nuevo* → *Contactado*: la primera respuesta por WhatsApp («Respondió», «Interesado» o «No interesado») lo mueve sola. Plazo: **72 h**.
+  - *Contactado* → *Agendado*: al agendar la presentación (fecha y hora obligatorias). Plazo: **5 días**.
+  - *Agendado* → *Presentación hecha*: solo después de la hora de la cita. Si la cita no se hizo, vuelve a *Contactado*.
+  - *Presentación hecha* → *En activación*. Plazo: **15 días**.
+  - *En activación* → *Activado* 🔒: **solo automático**, cuando el super_admin registra la activación en Activaciones. Nadie lo arrastra ni lo marca.
+  - *Activado* → *Capacitación agendada* (opcional) → *Capacitado*, o *Activado* → *No requiere capacitación* (cierre exitoso, nota opcional). Después de *Activado* solo se gestiona la capacitación; no se retrocede. *Capacitado* y *No requiere capacitación* quedan en solo consulta.
+  - Los plazos (72 h, 5 días, 15 días) y los intentos para sugerir *No contesta* (3) se cambian en `/admin/reglas` → *Gestión comercial*. **Vencer un plazo solo alerta** (semáforo rojo y resumen diario): no mueve ni reasigna nada.
+- **No efectivos** (desde cualquier etapa antes de *Activado*; se guarda la etapa en que estaba): *No contesta* (el sistema lo sugiere tras 3 WhatsApp sin respuesta en días distintos; el comercial confirma), *No interesado* (motivo: precio / otra herramienta / no vende en Dropi / otro con texto), *No asistió* (nota), *No se activó* (nota, solo desde *En activación*), *Datos inválidos* (nota) y *No contactar* (bloquea WhatsApp y citas). **Reactivar** pide nota y lo devuelve a su etapa anterior; *No contactar* solo lo reactiva el super_admin. Si un no efectivo aparece activado en Activaciones, pasa solo a *Activado*.
+- **Ya cliente** (cliente previo en Activaciones): automático, solo consulta, sin responsable y nunca se reactiva.
+- **Tablero:** buscador, responsable (solo super_admin), *Solo vencidos*, *Citas hoy* y contadores *Vencidos* / *Vencen hoy* / *Citas hoy*. Las tarjetas (nombre, proveedor/marca, plan, responsable, tiempo en la etapa, semáforo, próxima acción y botón de WhatsApp) se **arrastran** a la columna siguiente con mouse, toque o teclado (Espacio toma, flechas cambian de columna, Espacio/Enter suelta, Escape cancela; Enter abre la ficha). Si el paso pide datos (cita, motivo, nota), se abre un formulario. En el celular hay pestañas por etapa y un botón *Siguiente paso* en lugar de arrastrar.
+- **Ficha** (`/admin/comercial/ficha/[id]`; desde el tablero se abre al lado, en el celular en pantalla completa): barra de etapas (✓ con fecha, la actual con su plazo, *Activado* con candado, la capacitación como opcional), **SIGUIENTE PASO** con una frase y un botón, menú **⋯** (nota, pasar a no efectivo, la cita no se hizo, cambiar responsable) y pestañas *Actividad*, *Datos del referido* y *Tareas y citas* (con el .ics).
+- **Solo WhatsApp:** no hay llamadas. El botón abre `wa.me` con el mensaje sugerido para la etapa (editable antes de abrir) y al volver pregunta **«¿Qué pasó?»**: respondió / no respondió / interesado / no interesado. Cada «No respondió» en un día distinto cuenta como intento.
 - **La etapa comercial no toca el bono:** ninguna acción de este módulo cambia el estado ni el valor del bono.
-- **Panel del comercial «Mis referidos»** (pensado para celular): contadores *Vencidos*, *Vencen hoy* y *Citas hoy*; pestañas *Pendientes* / *Activados* / *Perdidos* (No contactar va con los perdidos). Cada tarjeta muestra nombre, plan, etapa, semáforo y **un botón principal**: Nuevo → *Escribir por WhatsApp* · Contactado → *Agendar cita* · Agendado → *Marcar presentación hecha* · Presentación hecha → *Pasar a En activación* · En activación → *Esperando activación* (con «Ya pagó: informar para activación»). El menú **⋯** tiene nota, perdido y no contactar (y «La cita no se hizo» cuando está agendado).
-- **Vista del super_admin:** la tabla con filtros (etapa, responsable, sin asignar, vencidos, vencen hoy, citas, pago informado, referente, plan, búsqueda), exportación a Excel y los pagos informados por registrar. También puede abrir el *Panel del comercial*.
 - **Informar pago / registrar activación:** el comercial informa el pago de un referido *en activación*; el super_admin abre `/admin/activaciones/nueva` con los datos llenos y, al guardar, el aviso queda **atendido** solo (o lo **descarta** con motivo).
+- **Métricas** (`/admin/comercial/metricas`, solo super_admin): conversión entre etapas, tiempo promedio por etapa, no efectivos por estado, motivo y etapa donde se cayeron, y activados frente a capacitados.
+- **Resumen de las 9 a. m.:** vencidos por comercial, sin asignar y citas del día.
 - **Plantillas de WhatsApp:** se editan en `/admin/comercial/plantillas` (solo super_admin).
-- **Migración de esta versión:** ejecuta `supabase/migracion-comercial-whatsapp.sql` en el SQL Editor (se puede ejecutar varias veces). Se genera desde `schema.sql` con `npm run migracion-comercial` y `npm test` revisa que estén iguales.
+- **Migración de esta versión:** ejecuta `supabase/migracion-comercial-embudo.sql` en el SQL Editor **antes** de publicar (se puede ejecutar varias veces; incluye la migración anterior de WhatsApp). Se genera desde `schema.sql` con `npm run migracion-comercial` y `npm test` revisa que estén iguales.
 
 ### Tareas diarias
 

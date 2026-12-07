@@ -1,12 +1,14 @@
 /**
- * npm test — supabase/migracion-comercial-whatsapp.sql
+ * npm test — supabase/migracion-comercial-embudo.sql
  *   • Es exactamente lo que marca schema.sql (no se desfasan).
  *   • Sobre la base de producción ANTERIOR (main antes de este cambio) con
- *     datos: asigna al comercial por defecto, los plazos corren desde hoy
- *     (nada vencido), los que ya eran clientes quedan sin responsable.
- *   • Se puede ejecutar varias veces: no repite la asignación inicial.
+ *     datos: «Perdido» y «No contactar» pasan a sus estados no efectivos,
+ *     el plazo de «En activación» corre desde hoy y todo queda en el
+ *     historial.
+ *   • Se puede ejecutar varias veces: no repite la conversión.
  *   • Deja las funciones, columnas, políticas y disparadores IGUAL que
- *     una base nueva con schema.sql.
+ *     una base nueva con schema.sql (también desde la versión anterior a
+ *     la migración de WhatsApp).
  *   • No toca el bono.
  */
 import { test } from "node:test";
@@ -14,24 +16,28 @@ import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { armarMigracionComercial } from "../scripts/migracion-comercial";
-import { crearBasePrueba, crearReferente, crearReferido, leerEsquema, retroceder, type BasePrueba } from "./apoyo/base-prueba";
+import { ARCHIVO_MIGRACION_COMERCIAL, armarMigracionComercial } from "../scripts/migracion-comercial";
+import { crearBasePrueba, crearReferente, crearReferido, leerEsquema, type BasePrueba } from "./apoyo/base-prueba";
 
-/** La versión de schema.sql que está en producción antes de esta migración. */
-const VERSION_ANTERIOR = "2069e7c";
-const MIGRACION = join(__dirname, "..", "supabase", "migracion-comercial-whatsapp.sql");
+/** La versión de schema.sql que está en producción antes de esta migración (gestión por WhatsApp). */
+const VERSION_ANTERIOR = "b759b39";
+/** Una versión más vieja: antes de la gestión por WhatsApp. */
+const VERSION_ANTES_WHATSAPP = "2069e7c";
+const MIGRACION = join(__dirname, "..", "supabase", ARCHIVO_MIGRACION_COMERCIAL);
 
-function esquemaAnterior(): string | null {
+function esquemaDe(version: string): string | null {
   try {
-    return execSync(`git show ${VERSION_ANTERIOR}:supabase/schema.sql`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execSync(`git show ${version}:supabase/schema.sql`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return null;
   }
 }
 
+const leerMigracion = () => readFileSync(MIGRACION, "utf8").replace(/\r\n/g, "\n");
+
 test("la migración es exactamente lo que marca schema.sql (npm run migracion-comercial)", () => {
-  assert.equal(readFileSync(MIGRACION, "utf8"), armarMigracionComercial(leerEsquema()),
-    "supabase/migracion-comercial-whatsapp.sql está desactualizado: corre npm run migracion-comercial");
+  assert.equal(leerMigracion(), armarMigracionComercial(leerEsquema()),
+    `supabase/${ARCHIVO_MIGRACION_COMERCIAL} está desactualizado: corre npm run migracion-comercial`);
 });
 
 /** Funciones, columnas, restricciones, políticas, disparadores y permisos de public. */
@@ -58,8 +64,24 @@ async function catalogo(b: BasePrueba) {
   return r;
 }
 
-test("sobre la base anterior: asigna al comercial por defecto, plazos desde hoy, re-ejecutable e igual a schema.sql", async (t) => {
-  const anterior = esquemaAnterior();
+/** La base migrada tiene lo mismo que una base nueva (y nada de más en las tablas comerciales). */
+async function igualQueNueva(b: BasePrueba) {
+  const nueva = await crearBasePrueba();
+  const [cMigrada, cNueva] = [await catalogo(b), await catalogo(nueva)];
+  assert.ok(Object.keys(cNueva.funciones).length > 100 && Object.keys(cNueva.politicas).length > 20, "catálogo vacío");
+  for (const parte of Object.keys(cNueva)) {
+    for (const [k, v] of Object.entries(cNueva[parte])) {
+      assert.equal(cMigrada[parte][k], v, `${parte}: ${k} quedó distinto después de la migración`);
+    }
+    for (const k of Object.keys(cMigrada[parte])) {
+      if (k.includes("comercial")) assert.ok(k in cNueva[parte], `${parte}: ${k} sobra después de la migración`);
+    }
+  }
+  await nueva.cerrar();
+}
+
+test("sobre la base anterior: convierte «Perdido» y «No contactar», plazo de activación desde hoy, re-ejecutable", async (t) => {
+  const anterior = esquemaDe(VERSION_ANTERIOR);
   if (!anterior) {
     t.skip(`no está la versión ${VERSION_ANTERIOR} en Git`);
     return;
@@ -68,82 +90,103 @@ test("sobre la base anterior: asigna al comercial por defecto, plazos desde hoy,
   const como = (uid: string, email: string, q: string, p?: unknown[]) =>
     b.como({ rol: "authenticated", uid, email }, q, p);
 
-  // Datos como los de producción: un super_admin, el consultor con rol comercial,
-  // otro comercial, y referidos registrados hace 10 días
   const [admin] = await b.sql<{ id: string }>(`insert into auth.users (email) values ('admin@empresa-prueba.co') returning id`);
   await b.sql(`insert into public.super_admins (user_id) values ($1)`, [admin.id]);
-  const [consultor] = await b.sql<{ id: string }>(
-    `insert into auth.users (email) values ('consultor@atomsolutionsdata.com') returning id`);
-  const [otro] = await b.sql<{ id: string }>(`insert into auth.users (email) values ('otro@empresa-prueba.co') returning id`);
-  await como(admin.id, "admin@empresa-prueba.co", `select public.asignar_comercial('consultor@atomsolutionsdata.com', false)`);
-  await como(admin.id, "admin@empresa-prueba.co", `select public.asignar_comercial('otro@empresa-prueba.co', false)`);
+  await b.sql(`insert into auth.users (email) values ('consultor@atomsolutionsdata.com')`);
+  const comoAdmin = (q: string, p?: unknown[]) => como(admin.id, "admin@empresa-prueba.co", q, p);
+  await comoAdmin(`select public.asignar_comercial('consultor@atomsolutionsdata.com', false)`);
 
-  const ref = await crearReferente(b, { correo: "ref.migracion@empresa-prueba.co" });
-  const nuevo = await crearReferido(b, ref.id, { correo: "nuevo.migracion@correo-prueba.co" });
-  const asignado = await crearReferido(b, ref.id, { correo: "asignado.migracion@correo-prueba.co" });
-  const contactado = await crearReferido(b, ref.id, { correo: "contactado.migracion@correo-prueba.co" });
-  for (const r of [nuevo, asignado, contactado]) await retroceder(b, r.id, 10);
-  await b.sql(`update public.comercial_referidos set etapa_desde = etapa_desde - interval '10 days',
-                 creado_en = creado_en - interval '10 days'`);
-  await como(admin.id, "admin@empresa-prueba.co", `select public.comercial_fijar_seguimiento($1, $2, null, null)`, [asignado.id, otro.id]);
-  await como(admin.id, "admin@empresa-prueba.co",
-    `select public.comercial_cambiar_etapa($1, 'contactado', null, null, null)`, [contactado.id]);
-  // Un «ya era cliente» que tenía responsable en la versión anterior
-  const yaCliente = await crearReferido(b, ref.id, { correo: "yacliente.migracion@correo-prueba.co" });
-  await b.sql(`update public.comercial_referidos set etapa = 'ya_cliente', responsable_id = $2 where referido_id = $1`,
-    [yaCliente.id, otro.id]);
+  const ref = await crearReferente(b, { correo: "ref.embudo@empresa-prueba.co" });
+  const nuevo = (n: string) => crearReferido(b, ref.id, { correo: `${n}.embudo@correo-prueba.co` });
+  const sinResp = await nuevo("sinresp");
+  const precio = await nuevo("precio");
+  const noLe = await nuevo("nole");
+  const otro = await nuevo("otro");
+  const noCont = await nuevo("nocont");
+  const enAct = await nuevo("enact");
+  const activado = await nuevo("activado");
+
+  // Con las funciones de la versión anterior
+  const perder = (id: string, motivo: string, detalle: string | null) =>
+    comoAdmin(`select public.comercial_cambiar_etapa($1, 'perdido', $2, $3, null)`, [id, motivo, detalle]);
+  await perder(sinResp.id, "no_contesta", null);
+  await perder(precio.id, "precio", "Le parece caro");
+  await perder(noLe.id, "no_le_interesa", null);
+  await perder(otro.id, "otro", "Cerró la tienda");
+  await comoAdmin(`select public.comercial_cambiar_etapa($1, 'contactado', null, null, null)`, [noCont.id]);
+  await comoAdmin(`select public.comercial_no_contactar($1, true, 'Pidió que no le escriban')`, [noCont.id]);
+  await b.sql(`update public.comercial_referidos set etapa = 'en_activacion', plazo_desde = now() - interval '20 days'
+                where referido_id = $1`, [enAct.id]);
+  await b.sql(`update public.comercial_referidos set etapa = 'activado', etapa_antes_activacion = 'perdido',
+                      motivo_perdida = 'precio' where referido_id = $1`, [activado.id]);
   const bonosAntes = await b.sql(`select id, estado_bono, bono from public.referidos order by id`);
 
   // Primera vez
-  const migracion = readFileSync(MIGRACION, "utf8");
+  const migracion = leerMigracion();
   await b.db.exec(migracion);
   const ficha = async (id: string) =>
-    (await b.sql<{ responsable_id: string | null; etapa: string; plazo_desde: string; vence: string | null }>(
-      `select c.responsable_id, c.etapa, c.plazo_desde, public.comercial_vence_en(c) as vence
-         from public.comercial_referidos c where c.referido_id = $1`, [id]))[0];
+    (await b.sql<{
+      etapa: string; etapa_previa: string | null; no_efectivo_motivo: string | null; no_efectivo_nota: string | null;
+      etapa_antes_activacion: string | null; plazo_desde: string; vence: string | null;
+    }>(`select c.*, public.comercial_vence_en(c) as vence from public.comercial_referidos c where c.referido_id = $1`, [id]))[0];
 
-  const [reglas] = await b.sql<{ comercial_por_defecto: string; comercial_horas_contactar: number; comercial_dias_agendar: number }>(
+  const [reglas] = await b.sql<{ comercial_dias_activacion: number; comercial_intentos_no_contesta: number }>(
     `select * from public.reglas_programa`);
-  assert.equal(reglas.comercial_por_defecto, "consultor@atomsolutionsdata.com");
-  assert.equal(reglas.comercial_horas_contactar, 72);
-  assert.equal(reglas.comercial_dias_agendar, 5);
+  assert.equal(reglas.comercial_dias_activacion, 15);
+  assert.equal(reglas.comercial_intentos_no_contesta, 3);
 
-  const fNuevo = await ficha(nuevo.id);
-  assert.equal(fNuevo.responsable_id, consultor.id, "sin responsable → comercial por defecto");
-  assert.ok(Date.now() - new Date(fNuevo.plazo_desde).getTime() < 60_000, "el plazo corre desde la migración");
-  assert.ok(new Date(fNuevo.vence!).getTime() > Date.now() + 71 * 3_600_000, "no aparece vencido");
-  assert.equal((await ficha(asignado.id)).responsable_id, otro.id, "el que ya tenía responsable lo conserva");
-  const fContactado = await ficha(contactado.id);
-  assert.equal(fContactado.responsable_id, consultor.id);
-  assert.ok(new Date(fContactado.vence!).getTime() > Date.now() + 4 * 86_400_000, "contactado: 5 días desde hoy");
-  const fYa = await ficha(yaCliente.id);
-  assert.equal(fYa.responsable_id, null, "ya era cliente: sin responsable");
-  assert.equal(fYa.vence, null);
-  const historial = await b.sql<{ accion: string; usuario_correo: string | null }>(
-    `select accion, usuario_correo from public.comercial_historial where referido_id = $1 order by orden`, [nuevo.id]);
-  assert.deepEqual(historial.at(-1), { accion: "Asignación automática", usuario_correo: null });
+  assert.equal((await ficha(sinResp.id)).etapa, "no_contesta");
+  const fPrecio = await ficha(precio.id);
+  assert.deepEqual([fPrecio.etapa, fPrecio.no_efectivo_motivo, fPrecio.no_efectivo_nota], ["no_interesado", "precio", "Le parece caro"]);
+  const fNoLe = await ficha(noLe.id);
+  assert.deepEqual([fNoLe.etapa, fNoLe.no_efectivo_motivo, fNoLe.no_efectivo_nota], ["no_interesado", "otro", "No le interesa"]);
+  const fOtro = await ficha(otro.id);
+  assert.deepEqual([fOtro.etapa, fOtro.no_efectivo_motivo, fOtro.no_efectivo_nota], ["no_interesado", "otro", "Cerró la tienda"]);
+  const fNoCont = await ficha(noCont.id);
+  assert.deepEqual([fNoCont.etapa, fNoCont.etapa_previa, fNoCont.no_efectivo_nota],
+    ["no_contactar", "contactado", "Pidió que no le escriban"]);
+  const fAct = await ficha(enAct.id);
+  assert.ok(new Date(fAct.vence!).getTime() > Date.now() + 14 * 86_400_000, "En activación: 15 días desde la migración");
+  assert.equal((await ficha(activado.id)).etapa_antes_activacion, "nuevo", "activado que venía de perdido");
 
-  // Segunda vez: no cambia nada (ni repite la asignación)
-  await b.sql(`update public.comercial_referidos set responsable_id = null where referido_id = $1`, [nuevo.id]);
+  const historial = await b.sql<{ accion: string; detalle: Record<string, string> }>(
+    `select accion, detalle from public.comercial_historial where referido_id = $1 order by orden`, [precio.id]);
+  assert.deepEqual(historial.at(-1)?.accion, "Migración al embudo");
+  assert.equal(historial.at(-1)?.detalle.antes, "perdido");
+  assert.equal(historial.at(-1)?.detalle.despues, "no_interesado");
+
+  const columnas = await b.sql<{ column_name: string }>(
+    `select column_name from information_schema.columns where table_name = 'comercial_referidos'
+        and column_name in ('motivo_perdida', 'no_contactar')`);
+  assert.deepEqual(columnas, [], "las columnas de la versión anterior se quitaron");
+
+  // Segunda vez: no cambia nada
   const [{ n: antes }] = await b.sql<{ n: number }>(`select count(*)::int as n from public.comercial_historial`);
   await b.db.exec(migracion);
   const [{ n: despues }] = await b.sql<{ n: number }>(`select count(*)::int as n from public.comercial_historial`);
   assert.equal(despues, antes, "re-ejecutar no escribe historial");
-  assert.equal((await ficha(nuevo.id)).responsable_id, null, "re-ejecutar no reasigna a quien el super_admin dejó sin asignar");
-  assert.equal(new Date((await ficha(contactado.id)).plazo_desde).getTime(), new Date(fContactado.plazo_desde).getTime());
+  assert.equal(new Date((await ficha(enAct.id)).plazo_desde).getTime(), new Date(fAct.plazo_desde).getTime(),
+    "re-ejecutar no reinicia el plazo");
 
   // El bono no cambió
   assert.deepEqual(await b.sql(`select id, estado_bono, bono from public.referidos order by id`), bonosAntes);
 
-  // Queda igual que una base nueva con schema.sql
-  const nueva = await crearBasePrueba();
-  const [cMigrada, cNueva] = [await catalogo(b), await catalogo(nueva)];
-  assert.ok(Object.keys(cNueva.funciones).length > 100 && Object.keys(cNueva.politicas).length > 20, "catálogo vacío");
-  for (const parte of Object.keys(cNueva)) {
-    for (const [k, v] of Object.entries(cNueva[parte])) {
-      assert.equal(cMigrada[parte][k], v, `${parte}: ${k} quedó distinto después de la migración`);
-    }
+  await igualQueNueva(b);
+  await b.cerrar();
+});
+
+test("también sirve sobre una base sin la migración de WhatsApp", async (t) => {
+  const anterior = esquemaDe(VERSION_ANTES_WHATSAPP);
+  if (!anterior) {
+    t.skip(`no está la versión ${VERSION_ANTES_WHATSAPP} en Git`);
+    return;
   }
-  await nueva.cerrar();
+  const b = await crearBasePrueba(anterior);
+  const ref = await crearReferente(b, { correo: "ref.viejo@empresa-prueba.co" });
+  const r = await crearReferido(b, ref.id, { correo: "viejo.embudo@correo-prueba.co" });
+  await b.db.exec(leerMigracion());
+  const [f] = await b.sql<{ etapa: string }>(`select etapa from public.comercial_referidos where referido_id = $1`, [r.id]);
+  assert.equal(f.etapa, "nuevo");
+  await igualQueNueva(b);
   await b.cerrar();
 });

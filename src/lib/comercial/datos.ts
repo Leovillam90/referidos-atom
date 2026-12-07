@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { traerTodo } from "@/lib/datos-admin";
 import type { EstadoBono } from "@/lib/estados";
-import type { EstadoCita, Etapa, EtapaAutomatica, MotivoPerdida, ResultadoNota, TipoCita, TipoNota } from "./etapas";
+import type { EstadoCita, Etapa, EtapaAutomatica, ResultadoNota, TipoCita, TipoNota } from "./etapas";
 import type { CitaResumen, FilaComercial } from "./filtros";
 import type { Plantilla } from "./plantillas";
 
@@ -59,19 +59,22 @@ export type FichaComercial = {
   etapa: Etapa;
   etapa_desde: string;
   etapa_antes_activacion: Etapa | null;
-  motivo_perdida: MotivoPerdida | null;
-  motivo_perdida_detalle: string | null;
+  /** Etapa en que estaba al pasar a un no efectivo */
+  etapa_previa: Etapa | null;
+  /** Motivo de «No interesado» */
+  no_efectivo_motivo: string | null;
+  /** Nota del no efectivo (o del cierre sin capacitación) */
+  no_efectivo_nota: string | null;
   responsable_id: string | null;
-  proxima_accion: string | null;
-  proxima_accion_en: string | null;
-  no_contactar: boolean;
-  no_contactar_desde: string | null;
-  no_contactar_motivo: string | null;
   ultimo_contacto_en: string | null;
   ultima_gestion_en: string | null;
   plazo_desde: string;
   /** Hasta cuándo hay plazo en la etapa actual (lo calcula la base; null = sin plazo) */
   plazo_vence_en: string | null;
+  intentos_sin_respuesta: number;
+  /** Intentos para sugerir «No contesta» (reglas) */
+  intentos_limite: number;
+  sugerir_no_contesta: boolean;
   creado_en: string;
 };
 
@@ -88,6 +91,8 @@ export type ReferidoComercial = {
   referente_nombre: string | null;
   autorizado_en: string | null;
   version_politica: string | null;
+  /** Solo para el super_admin (al comercial no le llega) */
+  bono_estimado?: number | null;
 };
 
 export type NotaComercial = {
@@ -174,4 +179,27 @@ export async function traerCita(supabase: SupabaseClient, id: string): Promise<C
   const { data, error } = await supabase.rpc("comercial_cita_ics", { p_cita: id });
   if (error) throw new Error(error.message);
   return (data as CitaIcs | null) ?? null;
+}
+
+export type MetricasComercial = {
+  total: number;
+  por_etapa: Record<string, number>;
+  alcanzaron: Record<string, number>;
+  horas_promedio: Record<string, number>;
+  no_efectivos: { estado: string; etapa_previa: string | null; motivo: string | null; n: number }[];
+  activados: number;
+  capacitados: number;
+  sin_capacitacion: number;
+};
+
+/** Métricas del embudo (solo super_admin; la base lo verifica). */
+export async function traerMetricas(
+  supabase: SupabaseClient,
+  desde: string,
+  hasta: string,
+  responsable: string | null,
+): Promise<MetricasComercial> {
+  const { data, error } = await supabase.rpc("comercial_metricas", { p_desde: desde, p_hasta: hasta, p_responsable: responsable });
+  if (error) throw new Error(error.message);
+  return data as MetricasComercial;
 }

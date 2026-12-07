@@ -1,32 +1,38 @@
 /**
- * Arma supabase/migracion-comercial-whatsapp.sql con los bloques de
+ * Arma supabase/migracion-comercial-embudo.sql con los bloques de
  * supabase/schema.sql marcados con
- *   -- [migracion-comercial-whatsapp] inicio: <nombre>
- *   -- [migracion-comercial-whatsapp] fin: <nombre>
+ *   -- [migracion-comercial-embudo] inicio: <nombre>
+ *   -- [migracion-comercial-embudo] fin: <nombre>
  * Así la migración y schema.sql nunca quedan distintas (npm test lo revisa).
  * Sin dependencias: lo usan el script y las pruebas.
  */
-const MARCA = "-- [migracion-comercial-whatsapp]";
+const MARCA = "-- [migracion-comercial-embudo]";
+
+export const ARCHIVO_MIGRACION_COMERCIAL = "migracion-comercial-embudo.sql";
 
 const ENCABEZADO = `-- =====================================================================
---  MIGRACIÓN: gestión comercial simple (solo WhatsApp, plazos por etapa
---  y asignación automática al comercial por defecto)
+--  MIGRACIÓN: gestión comercial como embudo (estados no efectivos,
+--  capacitación opcional, intentos de WhatsApp y métricas)
 -- ---------------------------------------------------------------------
---  Ejecútala UNA vez en Supabase → SQL Editor (pega todo y presiona Run)
---  ANTES de publicar esta versión de la app. Se puede ejecutar varias
---  veces sin problema: no borra datos ni repite la asignación inicial.
+--  Ejecútala en Supabase → SQL Editor (pega todo y presiona Run) ANTES de
+--  publicar esta versión de la app. Se puede ejecutar varias veces sin
+--  problema: no borra datos ni repite la conversión inicial. Sirve también
+--  sobre una base que no tenga la migración anterior
+--  (migracion-comercial-whatsapp.sql): la incluye.
 --
 --  Qué hace:
---    • reglas_programa: comercial por defecto (consultor@atomsolutionsdata.com
---      la primera vez) y plazos: 72 h para contactar, 5 días para agendar,
---      24 h después de la cita para marcar la presentación.
---    • Etapas validadas en el servidor (solo el orden permitido; «Activado»
---      solo desde el módulo de Activaciones; perdido con motivo).
---    • Solo WhatsApp: ya no se registran llamadas.
---    • Referidos que ya existen: los plazos corren desde HOY; los que no
---      tienen responsable pasan al comercial por defecto (si ya tiene el rol
---      comercial y está activo); los que ya eran clientes quedan sin
---      responsable.
+--    • reglas_programa: 15 días para activarse («En activación») y 3
+--      intentos de WhatsApp sin respuesta para sugerir «No contesta».
+--    • Etapas nuevas: «Capacitación agendada» y «No requiere capacitación»
+--      (la capacitación es opcional después de «Activado»).
+--    • Estados no efectivos: No contesta, No interesado (con motivo), No
+--      asistió, No se activó, Datos inválidos y No contactar, con
+--      «Reactivar» (nota obligatoria) a la etapa en que estaba.
+--    • Referidos que ya existen: «Perdido» pasa a «No contesta» (si el
+--      motivo era «No responde») o a «No interesado»; «No contactar» pasa a
+--      su propio estado; el plazo de «En activación» corre desde HOY. Todo
+--      queda en el historial comercial.
+--    • Resumen diario: vencidos por comercial y citas del día. Métricas.
 --    • NO toca bonos ni estados del bono.
 --
 --  Este archivo se genera desde supabase/schema.sql (npm run

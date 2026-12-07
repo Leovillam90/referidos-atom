@@ -155,17 +155,21 @@ async function pagosInformadosPendientes(): Promise<PagoInformadoResumen[]> {
 async function alertasComerciales(): Promise<ComercialResumenEntrada> {
   const { data, error } = await crearClienteAdmin().rpc("comercial_alertas_resumen");
   if (error) {
-    throw new Error(`No se pudieron leer las alertas comerciales: ${error.message}. ¿Ejecutaste supabase/migracion-comercial-whatsapp.sql?`);
+    throw new Error(`No se pudieron leer las alertas comerciales: ${error.message}. ¿Ejecutaste supabase/migracion-comercial-embudo.sql?`);
   }
   const d = data as {
     vencidos: { nombre: string | null; etapa: string; vence_en: string; responsable: string | null }[];
+    vencidos_por_comercial?: { responsable: string | null; n: number }[];
     sin_asignar: number;
+    citas_hoy?: { nombre: string | null; tipo: string; inicio: string; responsable: string | null }[];
     por_defecto: string | null;
     por_defecto_activo: boolean;
   };
   return {
     vencidos: (d.vencidos ?? []).map((v) => ({ nombre: v.nombre, etapa: v.etapa, venceEn: v.vence_en, responsable: v.responsable })),
+    vencidosPorComercial: (d.vencidos_por_comercial ?? []).map((v) => ({ responsable: v.responsable, n: Number(v.n) || 0 })),
     sinAsignar: Number(d.sin_asignar) || 0,
+    citasHoy: (d.citas_hoy ?? []).map((c) => ({ nombre: c.nombre, tipo: c.tipo, inicio: c.inicio, responsable: c.responsable })),
     porDefecto: d.por_defecto,
     porDefectoActivo: d.por_defecto_activo,
   };

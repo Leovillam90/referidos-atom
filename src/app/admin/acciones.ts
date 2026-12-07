@@ -223,6 +223,8 @@ export async function guardarReglasComercial(_anterior: EstadoEdicion, formData:
     horas_contactar: leer(formData, "comercial_horas_contactar"),
     dias_agendar: leer(formData, "comercial_dias_agendar"),
     horas_presentacion: leer(formData, "comercial_horas_presentacion"),
+    dias_activacion: leer(formData, "comercial_dias_activacion"),
+    intentos_no_contesta: leer(formData, "comercial_intentos_no_contesta"),
   });
   if (!r.success) {
     const e = erroresPorCampo(r.error);
@@ -231,6 +233,7 @@ export async function guardarReglasComercial(_anterior: EstadoEdicion, formData:
       errores: {
         comercial_por_defecto: e.por_defecto, comercial_horas_contactar: e.horas_contactar,
         comercial_dias_agendar: e.dias_agendar, comercial_horas_presentacion: e.horas_presentacion,
+        comercial_dias_activacion: e.dias_activacion, comercial_intentos_no_contesta: e.intentos_no_contesta,
       },
     };
   }
@@ -239,6 +242,8 @@ export async function guardarReglasComercial(_anterior: EstadoEdicion, formData:
     p_horas_contactar: r.data.horas_contactar,
     p_dias_agendar: r.data.dias_agendar,
     p_horas_presentacion: r.data.horas_presentacion,
+    p_dias_activacion: r.data.dias_activacion,
+    p_intentos_no_contesta: r.data.intentos_no_contesta,
   });
   if (error) {
     logError("[admin] reglas comerciales:", error.code, error.message);
