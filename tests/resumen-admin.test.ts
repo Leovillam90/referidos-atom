@@ -202,3 +202,35 @@ test("pagos informados por el equipo comercial: se envía aunque no haya pagos, 
   // Sin pagos informados, la sección no aparece
   assert.doesNotMatch(correoResumenAdmin(armarResumen(entrada({ bonos: [bono({})] }), AHORA)).html, /Pagos informados/);
 });
+
+test("gestión comercial: vencidos primero y aviso de «sin asignar» (sin nombres completos ni correos)", () => {
+  const r = armarResumen(
+    entrada({
+      comercial: {
+        vencidos: [
+          { nombre: "Laura Marcela Ríos", etapa: "contactado", venceEn: "2026-11-29T15:00:00Z", responsable: "consultor@atomsolutionsdata.com" },
+          { nombre: "Pedro Gil", etapa: "nuevo", venceEn: "2026-11-27T15:00:00Z", responsable: null },
+        ],
+        sinAsignar: 3,
+        porDefecto: "consultor@atomsolutionsdata.com",
+        porDefectoActivo: false,
+      },
+    }),
+    AHORA,
+  );
+  assert.equal(hayPendientes(r), true, "se envía aunque no haya pagos");
+  assert.deepEqual(r.comercial.vencidos.map((v) => v.referido), ["Pedro G.", "Laura R."], "el más vencido primero");
+  assert.equal(cifrasResumen(r).comercialVencidos, 2);
+  assert.equal(cifrasResumen(r).comercialSinAsignar, 3);
+  const { asunto, html, texto } = correoResumenAdmin(r);
+  assert.match(asunto, /2 plazos comerciales vencidos/);
+  assert.match(html, /Gestión comercial/);
+  assert.match(html, /3 referidos sin asignar/);
+  assert.match(html, /no tiene el rol comercial activo/);
+  assert.match(html, /vista=vencidos/);
+  assert.match(texto, /- Pedro G\. · Nuevo \(contactar\) · venció el 27 de noviembre · sin asignar/);
+  assert.match(texto, /Laura R\. .* · consultor$/m);
+  assert.doesNotMatch(html, /Marcela|Ríos|atomsolutionsdata\.com/, "ni nombres completos ni correos");
+  // Sin nada comercial, la sección no aparece
+  assert.doesNotMatch(correoResumenAdmin(armarResumen(entrada({ bonos: [bono({})] }), AHORA)).html, /Gestión comercial/);
+});

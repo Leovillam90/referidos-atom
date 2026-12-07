@@ -46,9 +46,20 @@ export const SIN_ACTIVIDAD: ActividadActivaciones = { cargadosAyer: 0, lotesAyer
 /** El equipo comercial informó que el referido pagó: falta registrar su activación. */
 export type PagoInformadoResumen = { referidoNombre: string | null; informadoEn: string };
 
+/** Gestión comercial: plazos vencidos y referidos sin asignar. */
+export type ComercialResumenEntrada = {
+  vencidos: { nombre: string | null; etapa: string; venceEn: string; responsable: string | null }[];
+  sinAsignar: number;
+  porDefecto: string | null;
+  porDefectoActivo: boolean;
+};
+
+export const SIN_COMERCIAL: ComercialResumenEntrada = { vencidos: [], sinAsignar: 0, porDefecto: null, porDefectoActivo: true };
+
 export type EntradaResumen = {
   activaciones?: ActividadActivaciones;
   pagosInformados?: PagoInformadoResumen[];
+  comercial?: ComercialResumenEntrada;
   bonos: BonoPendiente[];
   /** Pagos ya hechos este mes por referente (para el tope de 1 SMMLV) */
   pagadoEsteMes: Record<string, number>;
@@ -94,6 +105,13 @@ export type Resumen = {
   activaciones: ActividadActivaciones;
   /** Pagos informados por el equipo comercial, del más antiguo al más reciente (nombres parciales) */
   pagosInformados: { referido: string; informadoEn: string }[];
+  /** Gestión comercial: vencidos (los más antiguos primero, nombres parciales) y sin asignar */
+  comercial: {
+    vencidos: { referido: string; etapa: string; venceEn: string; responsable: string | null }[];
+    sinAsignar: number;
+    porDefecto: string | null;
+    porDefectoActivo: boolean;
+  };
 };
 
 /** "Juan Carlos Pérez" → "Juan P." · "ana" → "Ana" · vacío → "Sin nombre" */
@@ -163,7 +181,29 @@ export function armarResumen(e: EntradaResumen, ahora = new Date()): Resumen {
     pagosInformados: (e.pagosInformados ?? [])
       .map((p) => ({ referido: nombreParcial(p.referidoNombre), informadoEn: p.informadoEn }))
       .sort((a, b) => a.informadoEn.localeCompare(b.informadoEn)),
+    comercial: (() => {
+      const c = e.comercial ?? SIN_COMERCIAL;
+      return {
+        vencidos: c.vencidos
+          .map((v) => ({
+            referido: nombreParcial(v.nombre),
+            etapa: v.etapa,
+            venceEn: v.venceEn,
+            // Solo la parte antes de la @ (el correo completo no sale en el resumen)
+            responsable: v.responsable ? v.responsable.split("@")[0] : null,
+          }))
+          .sort((a, b) => a.venceEn.localeCompare(b.venceEn)),
+        sinAsignar: c.sinAsignar,
+        porDefecto: c.porDefecto,
+        porDefectoActivo: c.porDefectoActivo,
+      };
+    })(),
   };
+}
+
+/** ¿Hay algo de la gestión comercial que avisar? */
+export function hayAlertasComerciales(r: Resumen) {
+  return r.comercial.vencidos.length > 0 || r.comercial.sinAsignar > 0;
 }
 
 /** ¿Hubo movimiento en el módulo de activaciones o hay algo por resolver ahí? */
@@ -173,7 +213,13 @@ export function hayActividadActivaciones(a: ActividadActivaciones) {
 
 /** ¿Hay algo que avisar? (si no, el correo no se envía) */
 export function hayPendientes(r: Resumen) {
-  return r.bonos > 0 || r.totalAlertas > 0 || hayActividadActivaciones(r.activaciones) || r.pagosInformados.length > 0;
+  return (
+    r.bonos > 0 ||
+    r.totalAlertas > 0 ||
+    hayActividadActivaciones(r.activaciones) ||
+    r.pagosInformados.length > 0 ||
+    hayAlertasComerciales(r)
+  );
 }
 
 /** Cifras para el registro de envíos (sin nombres ni datos personales). */
@@ -194,6 +240,8 @@ export function cifrasResumen(r: Resumen) {
       revisionManual: r.activaciones.revisionManual,
     },
     pagosInformados: r.pagosInformados.length,
+    comercialVencidos: r.comercial.vencidos.length,
+    comercialSinAsignar: r.comercial.sinAsignar,
   };
 }
 
@@ -202,7 +250,10 @@ export function asuntoResumen(r: Resumen) {
   const activar = r.pagosInformados.length
     ? ` · ${plural(r.pagosInformados.length, "activación por registrar", "activaciones por registrar")}`
     : "";
-  return `💰 ${pagos} · ${pesosCOP(r.total)}${activar} · Programa de Referidos ATOM`;
+  const vencidos = r.comercial.vencidos.length
+    ? ` · ${plural(r.comercial.vencidos.length, "plazo comercial vencido", "plazos comerciales vencidos")}`
+    : "";
+  return `💰 ${pagos} · ${pesosCOP(r.total)}${activar}${vencidos} · Programa de Referidos ATOM`;
 }
 
 const fechaLarga = (dia: string) =>
@@ -261,6 +312,41 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
         .map((l) => `<li style="margin:0 0 6px">${l}</li>`)
         .join("")}</ul>` +
       `<p ${P}><a href="${urlPagos}" style="color:#1d2935">Ver los pagos informados</a></p>`
+    : "";
+
+  // ----- Gestión comercial: vencidos primero y referidos sin asignar
+  const ETAPA: Record<string, string> = {
+    nuevo: "Nuevo (contactar)", contactado: "Contactado (agendar)", agendado: "Agendado (marcar presentación)",
+  };
+  const urlComercial = `${urlSitio()}/admin/comercial?vista=vencidos`;
+  const com = r.comercial;
+  const avisoSinAsignar = com.sinAsignar
+    ? `<p ${P}><strong style="color:#b4233a">${plural(com.sinAsignar, "referido sin asignar", "referidos sin asignar")}.</strong> ${
+        com.porDefectoActivo
+          ? "Asígnalos desde su ficha."
+          : com.porDefecto
+            ? `El comercial por defecto (${escapar(com.porDefecto.split("@")[0])}) no tiene el rol comercial activo: dáselo en /admin o cambia el comercial por defecto en Reglas.`
+            : "No hay comercial por defecto: configúralo en Reglas → Gestión comercial."
+      }</p>`
+    : "";
+  const comercial = hayAlertasComerciales(r)
+    ? `<h2 ${H2}>📞 Gestión comercial</h2>` +
+      (com.vencidos.length
+        ? `<p ${P}>${plural(com.vencidos.length, "plazo vencido", "plazos vencidos")} (vencer no cambia nada: solo es un aviso).</p>` +
+          tabla(
+            ["Referido", "Etapa", "Venció", "Responsable"],
+            com.vencidos.slice(0, 30).map((v) => [
+              escapar(v.referido),
+              ETAPA[v.etapa] ?? escapar(v.etapa),
+              fechaCorta(v.venceEn),
+              v.responsable ? escapar(v.responsable) : `<strong style="color:#b4233a">Sin asignar</strong>`,
+            ]),
+            [],
+          ) +
+          (com.vencidos.length > 30 ? `<p ${P}>Y ${com.vencidos.length - 30} más.</p>` : "")
+        : "") +
+      avisoSinAsignar +
+      `<p ${P}><a href="${urlComercial}" style="color:#1d2935">Ir a la gestión comercial</a></p>`
     : "";
 
   // ----- b) Urgentes
@@ -349,7 +435,7 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
       resumen,
     ],
     { texto: "Ir a pagos pendientes", url },
-    pagosInformados + urgentes + porReferente + alertas + activaciones,
+    pagosInformados + comercial + urgentes + porReferente + alertas + activaciones,
     "Recibes este resumen porque eres super_admin del programa de referidos de ATOM. Puedes desactivarlo en /admin.",
   );
 
@@ -365,6 +451,17 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
           "PAGOS INFORMADOS (registra la activación desde su ficha):",
           ...r.pagosInformados.map((p) => `- ${p.referido} · informado el ${fechaCorta(p.informadoEn)}`),
           `Ver: ${urlPagos}`,
+        ]
+      : []),
+    ...(hayAlertasComerciales(r)
+      ? [
+          "",
+          "GESTIÓN COMERCIAL:",
+          ...com.vencidos
+            .slice(0, 30)
+            .map((v) => `- ${v.referido} · ${ETAPA[v.etapa] ?? v.etapa} · venció el ${fechaCorta(v.venceEn)} · ${v.responsable ?? "sin asignar"}`),
+          ...(avisoSinAsignar ? [avisoSinAsignar.replace(/<[^>]+>/g, "")] : []),
+          `Ver: ${urlComercial}`,
         ]
       : []),
     ...(r.urgentes.length

@@ -6,6 +6,7 @@ import { formatoFechaHoraIso } from "@/lib/formato";
 import { leerReglas } from "@/lib/reglas";
 import { EncabezadoAdmin } from "../encabezado";
 import { FormularioReglas } from "./formulario-reglas";
+import { FormularioReglasComercial } from "./formulario-reglas-comercial";
 import { DominiosTemporales, type DominioTemporal } from "./dominios-temporales";
 import { TelefonosBloqueados, type TelefonoBloqueado } from "./telefonos-bloqueados";
 
@@ -35,6 +36,10 @@ const NOMBRES: Record<string, string> = {
   dominios_excluidos: "Dominios excluidos",
   max_registros_por_link_por_hora: "Máximo por hora",
   valor_smmlv: "Valor del SMMLV",
+  comercial_por_defecto: "Comercial por defecto",
+  comercial_horas_contactar: "Horas para contactar",
+  comercial_dias_agendar: "Días para agendar",
+  comercial_horas_presentacion: "Horas para marcar la presentación",
 };
 
 function legible(v: unknown) {
@@ -85,6 +90,19 @@ async function Contenido() {
         </CardHeader>
         <CardContent>
           <FormularioReglas valores={reglas} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Gestión comercial</CardTitle>
+          <CardDescription>
+            A quién se asigna cada referido nuevo y cuánto tiempo hay en cada etapa. Vencer un plazo solo alerta (semáforo
+            y resumen diario): no reasigna ni cambia nada. No afecta ningún bono.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <FormularioReglasComercial valores={reglas} />
         </CardContent>
       </Card>
 

@@ -29,8 +29,8 @@ export async function EquipoComercial({ supabase }: { supabase: SupabaseClient }
         <CardTitle>Equipo comercial</CardTitle>
         <CardDescription>
           Solo entran a la gestión comercial y ven lo necesario para contactar (nombre, correo, celular, plan, etapa, notas,
-          historial y nombre del referente). No ven bonos, montos, pagos, activaciones, bitácora ni configuración. Por defecto
-          solo ven los referidos que tienen asignados: asígnalos desde la ficha de cada referido (Seguimiento → Responsable).
+          historial y nombre del referente; nunca los que ya eran clientes). No ven bonos, montos, pagos, activaciones, bitácora ni configuración. Por defecto
+          solo ven los referidos que tienen asignados. Los nuevos se asignan solos al comercial por defecto (/admin/reglas → Gestión comercial); para cambiar uno, usa «Responsable» en su ficha (con motivo).
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
@@ -67,7 +67,7 @@ export async function EquipoComercial({ supabase }: { supabase: SupabaseClient }
                         usuario={c.user_id}
                         accion="quitar"
                         texto="Quitar acceso"
-                        confirmar={`¿Quitarle el acceso a ${c.correo}? Sus ${c.asignados} referidos quedarán sin responsable.`}
+                        confirmar={`¿Quitarle el acceso a ${c.correo}? Sus ${c.asignados} referidos pasarán al comercial por defecto (o quedarán sin asignar).`}
                       />
                     </>
                   ) : (

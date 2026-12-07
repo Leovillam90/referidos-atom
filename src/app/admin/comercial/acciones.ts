@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { verificarAccesoComercial } from "@/lib/comercial/acceso";
 import { logError } from "@/lib/registro";
 import { erroresPorCampo } from "@/lib/validaciones";
-import { RESULTADOS_NOTA, TIPOS_NOTA } from "@/lib/comercial/etapas";
+import type { ResultadoWhatsApp } from "@/lib/comercial/etapas";
 import {
   esquemaCambioCita,
   esquemaCita,
@@ -16,7 +16,8 @@ import {
   esquemaNoContactar,
   esquemaNota,
   esquemaPlantilla,
-  esquemaSeguimiento,
+  esquemaResponsable,
+  esquemaWhatsApp,
 } from "@/lib/comercial/validaciones";
 
 // Gestión comercial: super_admin o rol comercial (las plantillas, solo el
@@ -78,58 +79,61 @@ export async function cambiarEtapa(_a: EstadoComercial, fd: FormData): Promise<E
   );
 }
 
+/** Botón principal (Presentación hecha, Pasar a En activación) o reabrir un perdido: sin formulario. */
+export async function avanzarEtapa(id: string, etapa: "presentacion_hecha" | "en_activacion" | "nuevo"): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaEtapa,
+    { id, etapa, motivo: "", detalle: "", nota: "" },
+    (d, s) => s.rpc("comercial_cambiar_etapa", { p_referido: d.id, p_etapa: d.etapa, p_motivo: null, p_detalle: null, p_nota: null }),
+    etapa === "nuevo" ? "Reabierto: vuelve a «Nuevo»." : "Etapa actualizada.",
+    "avanzar etapa",
+  );
+}
+
+/** Nota interna (menú ⋯). */
 export async function registrarNota(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
   return ejecutar(
     esquemaNota,
-    { id: leer(fd, "id"), tipo: leer(fd, "tipo"), resultado: leer(fd, "resultado"), texto: leer(fd, "texto") },
-    (d, s) =>
-      s.rpc("comercial_registrar_nota", { p_referido: d.id, p_tipo: d.tipo, p_resultado: d.resultado, p_texto: d.texto }),
+    { id: leer(fd, "id"), texto: leer(fd, "texto") },
+    (d, s) => s.rpc("comercial_registrar_nota", { p_referido: d.id, p_tipo: "nota", p_resultado: "otro", p_texto: d.texto }),
     "Nota guardada.",
     "registrar nota",
   );
 }
 
-/** Registro rápido después de tocar «Llamar» o «WhatsApp» (un botón, sin formulario). */
-export async function registrarContactoRapido(
-  id: string,
-  tipo: (typeof TIPOS_NOTA)[number]["id"],
-  resultado: (typeof RESULTADOS_NOTA)[number]["id"],
-  texto: string | null,
-): Promise<EstadoComercial> {
+/** «¿Qué pasó?» después de abrir WhatsApp (un toque). Si respondió por primera vez, la base lo pasa a «Contactado». */
+export async function registrarWhatsApp(id: string, resultado: ResultadoWhatsApp, texto: string | null): Promise<EstadoComercial> {
   return ejecutar(
-    esquemaNota,
-    { id, tipo, resultado, texto: texto ?? "" },
+    esquemaWhatsApp,
+    { id, resultado, texto: texto ?? "" },
     (d, s) =>
-      s.rpc("comercial_registrar_nota", { p_referido: d.id, p_tipo: d.tipo, p_resultado: d.resultado, p_texto: d.texto }),
-    "Registrado en las notas.",
-    "contacto rápido",
+      s.rpc("comercial_registrar_nota", { p_referido: d.id, p_tipo: "whatsapp", p_resultado: d.resultado, p_texto: d.texto }),
+    "Registrado.",
+    "whatsapp",
   );
 }
 
-export async function guardarSeguimiento(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+/** Solo el super_admin: cambiar el responsable, con motivo. */
+export async function cambiarResponsable(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
   return ejecutar(
-    esquemaSeguimiento,
-    { id: leer(fd, "id"), responsable: leer(fd, "responsable"), accion: leer(fd, "accion"), accion_en: leer(fd, "accion_en") },
-    (d, s) =>
-      s.rpc("comercial_fijar_seguimiento", {
-        p_referido: d.id, p_responsable: d.responsable, p_accion: d.accion, p_accion_en: d.accion_en,
-      }),
-    "Seguimiento guardado.",
-    "seguimiento",
+    esquemaResponsable,
+    { id: leer(fd, "id"), responsable: leer(fd, "responsable"), motivo: leer(fd, "motivo") },
+    (d, s) => s.rpc("comercial_cambiar_responsable", { p_referido: d.id, p_responsable: d.responsable, p_motivo: d.motivo }),
+    "Responsable cambiado.",
+    "cambiar responsable",
+    true,
   );
 }
 
+/** Agendar la cita de presentación (pasa a «Agendado»). */
 export async function agendarCita(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
   return ejecutar(
     esquemaCita,
-    {
-      id: leer(fd, "id"), tipo: leer(fd, "tipo"), inicio: leer(fd, "inicio"), duracion: leer(fd, "duracion"),
-      responsable: leer(fd, "responsable"), enlace: leer(fd, "enlace"), notas: leer(fd, "notas"), avanzar: leer(fd, "avanzar"),
-    },
+    { id: leer(fd, "id"), inicio: leer(fd, "inicio"), enlace: leer(fd, "enlace") },
     (d, s) =>
       s.rpc("comercial_agendar_cita", {
-        p_referido: d.id, p_tipo: d.tipo, p_inicio: d.inicio, p_duracion: d.duracion, p_responsable: d.responsable,
-        p_enlace: d.enlace, p_notas: d.notas, p_avanzar_etapa: d.avanzar,
+        p_referido: d.id, p_tipo: "presentacion", p_inicio: d.inicio, p_duracion: 30, p_responsable: null,
+        p_enlace: d.enlace, p_notas: null, p_avanzar_etapa: true,
       }),
     "Cita agendada. Puedes descargarla para tu calendario.",
     "agendar cita",
@@ -141,7 +145,7 @@ export async function cambiarCita(_a: EstadoComercial, fd: FormData): Promise<Es
     esquemaCambioCita,
     { cita: leer(fd, "cita"), estado: leer(fd, "estado"), nota: leer(fd, "nota") },
     (d, s) => s.rpc("comercial_cambiar_cita", { p_cita: d.cita, p_estado: d.estado, p_nota: d.nota }),
-    "Cita actualizada.",
+    "Listo: vuelve a «Contactado» para agendar otra cita.",
     "cambiar cita",
   );
 }

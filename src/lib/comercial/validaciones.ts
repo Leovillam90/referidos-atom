@@ -3,7 +3,7 @@
  * validar todo en sus funciones; esto da mensajes claros por campo.
  */
 import { z } from "zod";
-import { ETAPAS, MOTIVOS_PERDIDA, RESULTADOS_NOTA, TIPOS_CITA, TIPOS_NOTA, ESTADOS_CITA } from "./etapas";
+import { ETAPAS, MOTIVOS_PERDIDA, RESULTADOS_WHATSAPP } from "./etapas";
 import { CLAVES_PLANTILLA } from "./plantillas";
 import { localColombiaAIso } from "./fechas";
 
@@ -55,48 +55,50 @@ export const esquemaEtapa = z
       ctx.addIssue({ code: "custom", path: ["detalle"], message: "Escribe cuál es el otro motivo" });
   });
 
+/** Nota interna (menú ⋯): solo texto. */
 export const esquemaNota = z.object({
   id: z.uuid(),
-  tipo: z.enum(ids(TIPOS_NOTA), { error: "Elige el tipo" }),
-  resultado: z.enum(ids(RESULTADOS_NOTA), { error: "Elige el resultado" }),
+  texto: z
+    .string({ error: "Escribe la nota" })
+    .trim()
+    .min(1, { error: "Escribe la nota" })
+    .max(2000, { error: "Máximo 2000 caracteres" }),
+});
+
+/** «¿Qué pasó?» después de escribir por WhatsApp. */
+export const esquemaWhatsApp = z.object({
+  id: z.uuid(),
+  resultado: z.enum(ids(RESULTADOS_WHATSAPP), { error: "Elige qué pasó" }),
   texto: textoOpcional(2000),
 });
 
-export const esquemaSeguimiento = z
-  .object({
-    id: z.uuid(),
-    responsable: usuarioOpcional,
-    accion: textoOpcional(300),
-    accion_en: fechaHora,
-  })
-  .superRefine((d, ctx) => {
-    if (d.accion && !d.accion_en) ctx.addIssue({ code: "custom", path: ["accion_en"], message: "Indica la fecha y hora" });
-    if (!d.accion && d.accion_en) ctx.addIssue({ code: "custom", path: ["accion"], message: "Escribe qué hay que hacer" });
-  });
+/** Cambiar el responsable (solo super_admin): vacío = sin asignar; motivo obligatorio. */
+export const esquemaResponsable = z.object({
+  id: z.uuid(),
+  responsable: usuarioOpcional,
+  motivo: z
+    .string({ error: "Escribe el motivo" })
+    .trim()
+    .min(5, { error: "Escribe el motivo (mínimo 5 caracteres)" })
+    .max(500, { error: "Máximo 500 caracteres" }),
+});
 
+/** Agendar la cita de presentación: fecha y hora (Colombia) y enlace. */
 export const esquemaCita = z.object({
   id: z.uuid(),
-  tipo: z.enum(ids(TIPOS_CITA), { error: "Elige el tipo de cita" }),
   inicio: fechaHora.pipe(z.string({ error: "Indica la fecha y hora" })),
-  duracion: z.coerce
-    .number({ error: "Indica la duración" })
-    .int()
-    .min(5, { error: "Mínimo 5 minutos" })
-    .max(480, { error: "Máximo 8 horas" }),
-  responsable: z.uuid({ error: "Elige el responsable" }),
   enlace: z
     .string()
     .trim()
     .max(500, { error: "Máximo 500 caracteres" })
     .transform((v) => v || null)
     .pipe(z.string().regex(/^https:\/\/\S+$/, { error: "El enlace debe empezar por https://" }).nullable()),
-  notas: textoOpcional(1000),
-  avanzar: z.string().optional().transform((v) => v === "si"),
 });
 
+/** La cita no se hizo (cancelada o no asistió): vuelve a «Contactado». */
 export const esquemaCambioCita = z.object({
   cita: z.uuid(),
-  estado: z.enum(ids(ESTADOS_CITA), { error: "Estado no válido" }),
+  estado: z.enum(["cancelada", "no_asistio"], { error: "Estado no válido" }),
   nota: textoOpcional(500),
 });
 
@@ -133,4 +135,22 @@ export const esquemaPlantilla = z.object({
     .trim()
     .min(5, { error: "Mínimo 5 caracteres" })
     .max(1000, { error: "Máximo 1000 caracteres" }),
+});
+
+/** Ajustes de la gestión comercial (/admin/reglas). */
+export const esquemaReglasComercial = z.object({
+  por_defecto: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(254, { error: "Máximo 254 caracteres" })
+    .transform((v) => v || null)
+    .pipe(z.email({ error: "Escribe un correo válido" }).nullable()),
+  horas_contactar: z.coerce.number({ error: "Escribe un número" }).int().min(1, { error: "Mínimo 1" }).max(720, { error: "Máximo 720" }),
+  dias_agendar: z.coerce.number({ error: "Escribe un número" }).int().min(1, { error: "Mínimo 1" }).max(60, { error: "Máximo 60" }),
+  horas_presentacion: z.coerce
+    .number({ error: "Escribe un número" })
+    .int()
+    .min(1, { error: "Mínimo 1" })
+    .max(240, { error: "Máximo 240" }),
 });

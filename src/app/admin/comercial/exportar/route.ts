@@ -4,7 +4,7 @@ import { tituloEstado } from "@/lib/estados";
 import { formatoFechaHoraIso } from "@/lib/formato";
 import { formatoTelefono } from "@/lib/telefono";
 import { libroExcel, respuestaExcel } from "@/lib/activaciones/excel";
-import { alertaFicha, titulo, TIPOS_CITA, tituloEtapa, tituloMotivo } from "@/lib/comercial/etapas";
+import { semaforo, tituloEtapa, tituloMotivo } from "@/lib/comercial/etapas";
 import { aplicarFiltros, leerFiltros, ordenarParaTrabajar } from "@/lib/comercial/filtros";
 import { traerEquipo, traerFilasComerciales } from "@/lib/comercial/datos";
 
@@ -26,11 +26,11 @@ export async function GET(request: NextRequest) {
     "Gestión comercial",
     [
       "Referido", "Celular", "Correo", "Referente", "Plan de interés", "Etapa", "En la etapa desde", "Motivo de pérdida",
-      "Responsable", "Próxima acción", "Próxima acción (fecha)", "Próxima cita", "Tipo de cita", "Último contacto",
-      "Última gestión", "Alerta", "No contactar", "Estado del bono", "Registrado el",
+      "Responsable", "Plazo vence", "Semáforo", "Cita de presentación", "Último WhatsApp", "Última gestión",
+      "No contactar", "Estado del bono", "Registrado el",
     ],
     visibles.map((r) => {
-      const a = alertaFicha(r, ahora);
+      const s = semaforo(r.plazo_vence_en, ahora);
       return [
         r.nombre ?? "",
         formatoTelefono(r.telefono),
@@ -40,20 +40,18 @@ export async function GET(request: NextRequest) {
         tituloEtapa(r.etapa),
         formatoFechaHoraIso(r.etapa_desde),
         r.etapa === "perdido" ? tituloMotivo(r.motivo_perdida) : "",
-        r.responsable_id ? (correo.get(r.responsable_id) ?? "") : "",
-        r.proxima_accion ?? "",
-        formatoFechaHoraIso(r.proxima_accion_en),
-        formatoFechaHoraIso(r.citas[0]?.inicio),
-        r.citas[0] ? titulo(TIPOS_CITA, r.citas[0].tipo) : "",
+        r.responsable_id ? (correo.get(r.responsable_id) ?? "") : r.etapa === "ya_cliente" ? "" : "Sin asignar",
+        formatoFechaHoraIso(r.plazo_vence_en),
+        s === "rojo" ? "Vencido" : s === "amarillo" ? "Vence en menos de 24 h" : s === "verde" ? "A tiempo" : "Sin plazo",
+        formatoFechaHoraIso(r.cita_inicio),
         formatoFechaHoraIso(r.ultimo_contacto_en),
         formatoFechaHoraIso(r.ultima_gestion_en),
-        a.vencida ? "Acción vencida" : a.sinGestion ? "Más de 3 días sin gestión" : "",
         r.no_contactar ? "Sí" : "No",
         r.estado_bono ? tituloEstado(r.estado_bono) : "",
         formatoFechaHoraIso(r.registrado_en),
       ];
     }),
-    [26, 18, 30, 24, 16, 18, 18, 20, 28, 34, 18, 18, 14, 18, 18, 24, 12, 18, 18],
+    [26, 18, 30, 24, 16, 18, 18, 20, 28, 18, 22, 18, 18, 18, 12, 18, 18],
   );
   return respuestaExcel(bytes, `gestion-comercial-${formatoFechaHoraIso(new Date().toISOString()).slice(0, 10)}`);
 }

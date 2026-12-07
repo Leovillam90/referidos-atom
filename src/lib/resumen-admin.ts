@@ -11,6 +11,7 @@ import {
   correoResumenAdmin,
   hayPendientes,
   type BonoPendiente,
+  type ComercialResumenEntrada,
   type PagoInformadoResumen,
   type Resumen,
 } from "@/lib/resumen-admin-correo";
@@ -18,7 +19,8 @@ import {
 /**
  * Correo diario de pagos pendientes para los super_admin (9:00 a. m. hora
  * Colombia, ver vercel.json → /api/resumen-admin).
- *   • Solo se envía si hay bonos «por pagar» o alertas.
+ *   • Solo se envía si hay bonos «por pagar», alertas, o plazos comerciales
+ *     vencidos / referidos sin asignar.
  *   • A cada super_admin que lo tenga activado (/admin).
  *   • Cada envío queda en la tabla resumenes_admin; la base impide dos
  *     envíos el mismo día.
@@ -121,6 +123,7 @@ export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen>
     {
       activaciones: await actividadActivaciones(ahora),
       pagosInformados: await pagosInformadosPendientes(),
+      comercial: await alertasComerciales(),
       bonos,
       pagadoEsteMes,
       smmlv: reglas.valor_smmlv,
@@ -146,6 +149,26 @@ async function pagosInformadosPendientes(): Promise<PagoInformadoResumen[]> {
     .returns<{ informado_en: string; referido: { nombre: string | null } | null }[]>();
   if (error) throw new Error(`No se pudieron leer los pagos informados: ${error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
   return (data ?? []).map((p) => ({ referidoNombre: p.referido?.nombre ?? null, informadoEn: p.informado_en }));
+}
+
+/** Gestión comercial: plazos vencidos y referidos sin asignar (comercial_alertas_resumen, solo el servidor). */
+async function alertasComerciales(): Promise<ComercialResumenEntrada> {
+  const { data, error } = await crearClienteAdmin().rpc("comercial_alertas_resumen");
+  if (error) {
+    throw new Error(`No se pudieron leer las alertas comerciales: ${error.message}. ¿Ejecutaste supabase/migracion-comercial-whatsapp.sql?`);
+  }
+  const d = data as {
+    vencidos: { nombre: string | null; etapa: string; vence_en: string; responsable: string | null }[];
+    sin_asignar: number;
+    por_defecto: string | null;
+    por_defecto_activo: boolean;
+  };
+  return {
+    vencidos: (d.vencidos ?? []).map((v) => ({ nombre: v.nombre, etapa: v.etapa, venceEn: v.vence_en, responsable: v.responsable })),
+    sinAsignar: Number(d.sin_asignar) || 0,
+    porDefecto: d.por_defecto,
+    porDefectoActivo: d.por_defecto_activo,
+  };
 }
 
 /** Cifras del módulo de activaciones para el resumen (ayer = el día anterior en Colombia). */

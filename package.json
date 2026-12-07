@@ -13,6 +13,7 @@
     "reporte-telefonos": "tsx scripts/reporte-telefonos.ts",
     "generar-sql-telefono": "tsx scripts/generar-sql-telefono.ts",
     "generar-sql-correo": "tsx scripts/generar-sql-correo.ts",
+    "migracion-comercial": "tsx scripts/generar-migracion-comercial.ts",
     "imagen-compartir": "tsx scripts/imagen-compartir.ts",
     "test:e2e": "playwright test",
     "test:e2e:informe": "playwright show-report"

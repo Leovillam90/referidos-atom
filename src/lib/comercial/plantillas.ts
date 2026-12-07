@@ -6,12 +6,18 @@
  */
 import type { Etapa } from "./etapas";
 
-export type ClavePlantilla = "primer_contacto" | "recordatorio_cita" | "enviar_videos" | "despues_capacitacion";
+export type ClavePlantilla =
+  | "primer_contacto"
+  | "agendar_cita"
+  | "recordatorio_cita"
+  | "enviar_videos"
+  | "despues_capacitacion";
 
 export type Plantilla = { clave: ClavePlantilla; titulo: string; texto: string };
 
 export const CLAVES_PLANTILLA: ClavePlantilla[] = [
   "primer_contacto",
+  "agendar_cita",
   "recordatorio_cita",
   "enviar_videos",
   "despues_capacitacion",
@@ -20,11 +26,11 @@ export const CLAVES_PLANTILLA: ClavePlantilla[] = [
 /** La plantilla que se sugiere según la etapa (se puede cambiar antes de enviar). */
 export const PLANTILLA_POR_ETAPA: Record<Etapa, ClavePlantilla> = {
   nuevo: "primer_contacto",
-  contactado: "primer_contacto",
+  contactado: "agendar_cita",
   agendado: "recordatorio_cita",
   presentacion_hecha: "enviar_videos",
   en_activacion: "enviar_videos",
-  activado: "recordatorio_cita",
+  activado: "despues_capacitacion",
   capacitado: "despues_capacitacion",
   perdido: "primer_contacto",
   ya_cliente: "despues_capacitacion",
