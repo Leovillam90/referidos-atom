@@ -100,7 +100,7 @@ async function Contenido({ referidoId }: { referidoId: string | null }) {
     <>
       <div className="grid gap-1">
         {referidoId && x ? (
-          <Volver href={`/admin/comercial/${x.id}`}>Ficha comercial</Volver>
+          <Volver href={`/admin/comercial/ficha/${x.id}`}>Ficha comercial</Volver>
         ) : (
           <Volver href="/admin/activaciones">Activaciones</Volver>
         )}

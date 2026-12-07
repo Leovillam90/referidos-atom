@@ -13,9 +13,10 @@ import {
   esquemaDescartarPago,
   esquemaInformarPago,
   esquemaEtapa,
-  esquemaNoContactar,
+  esquemaNoEfectivo,
   esquemaNota,
   esquemaPlantilla,
+  esquemaReactivar,
   esquemaResponsable,
   esquemaWhatsApp,
 } from "@/lib/comercial/validaciones";
@@ -66,27 +67,52 @@ async function ejecutar<T>(
   return { ok: true, mensaje: exito };
 }
 
-export async function cambiarEtapa(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+const EXITO_ETAPA: Record<string, string> = {
+  contactado: "Pasó a «Contactado».",
+  presentacion_hecha: "Presentación hecha.",
+  en_activacion: "Pasó a «En activación».",
+  capacitado: "Capacitación realizada: terminó la gestión.",
+  no_requiere_capacitacion: "Cerrado sin capacitación.",
+};
+
+/**
+ * Botón del siguiente paso o arrastre a la columna siguiente: Contactado,
+ * Presentación hecha, En activación, Capacitado o No requiere capacitación
+ * (nota opcional). La base valida el orden, la hora de la cita y el rol.
+ */
+export async function avanzarEtapa(
+  id: string,
+  etapa: "contactado" | "presentacion_hecha" | "en_activacion" | "capacitado" | "no_requiere_capacitacion",
+  nota: string | null = null,
+): Promise<EstadoComercial> {
   return ejecutar(
     esquemaEtapa,
-    { id: leer(fd, "id"), etapa: leer(fd, "etapa"), motivo: leer(fd, "motivo"), detalle: leer(fd, "detalle"), nota: leer(fd, "nota") },
-    (d, s) =>
-      s.rpc("comercial_cambiar_etapa", {
-        p_referido: d.id, p_etapa: d.etapa, p_motivo: d.motivo, p_detalle: d.detalle, p_nota: d.nota,
-      }),
-    "Etapa actualizada.",
-    "cambiar etapa",
+    { id, etapa, nota: nota ?? "" },
+    (d, s) => s.rpc("comercial_cambiar_etapa", { p_referido: d.id, p_etapa: d.etapa, p_motivo: null, p_detalle: null, p_nota: d.nota }),
+    EXITO_ETAPA[etapa] ?? "Etapa actualizada.",
+    "avanzar etapa",
   );
 }
 
-/** Botón principal (Presentación hecha, Pasar a En activación) o reabrir un perdido: sin formulario. */
-export async function avanzarEtapa(id: string, etapa: "presentacion_hecha" | "en_activacion" | "nuevo"): Promise<EstadoComercial> {
+/** Pasar a un estado no efectivo (motivo o nota según el estado). */
+export async function pasarNoEfectivo(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
   return ejecutar(
-    esquemaEtapa,
-    { id, etapa, motivo: "", detalle: "", nota: "" },
-    (d, s) => s.rpc("comercial_cambiar_etapa", { p_referido: d.id, p_etapa: d.etapa, p_motivo: null, p_detalle: null, p_nota: null }),
-    etapa === "nuevo" ? "Reabierto: vuelve a «Nuevo»." : "Etapa actualizada.",
-    "avanzar etapa",
+    esquemaNoEfectivo,
+    { id: leer(fd, "id"), estado: leer(fd, "estado"), motivo: leer(fd, "motivo"), nota: leer(fd, "nota") },
+    (d, s) => s.rpc("comercial_pasar_no_efectivo", { p_referido: d.id, p_estado: d.estado, p_motivo: d.motivo, p_nota: d.nota }),
+    "Guardado como no efectivo.",
+    "no efectivo",
+  );
+}
+
+/** «Reactivar» (nota obligatoria): vuelve a la etapa en que estaba. */
+export async function reactivar(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
+  return ejecutar(
+    esquemaReactivar,
+    { id: leer(fd, "id"), nota: leer(fd, "nota") },
+    (d, s) => s.rpc("comercial_reactivar", { p_referido: d.id, p_nota: d.nota }),
+    "Reactivado: volvió al embudo.",
+    "reactivar",
   );
 }
 
@@ -125,14 +151,14 @@ export async function cambiarResponsable(_a: EstadoComercial, fd: FormData): Pro
   );
 }
 
-/** Agendar la cita de presentación (pasa a «Agendado»). */
+/** Agendar la presentación (pasa a «Agendado») o la capacitación (pasa a «Capacitación agendada»). */
 export async function agendarCita(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
   return ejecutar(
     esquemaCita,
-    { id: leer(fd, "id"), inicio: leer(fd, "inicio"), enlace: leer(fd, "enlace") },
+    { id: leer(fd, "id"), tipo: leer(fd, "tipo"), inicio: leer(fd, "inicio"), enlace: leer(fd, "enlace") },
     (d, s) =>
       s.rpc("comercial_agendar_cita", {
-        p_referido: d.id, p_tipo: "presentacion", p_inicio: d.inicio, p_duracion: 30, p_responsable: null,
+        p_referido: d.id, p_tipo: d.tipo, p_inicio: d.inicio, p_duracion: 30, p_responsable: null,
         p_enlace: d.enlace, p_notas: null, p_avanzar_etapa: true,
       }),
     "Cita agendada. Puedes descargarla para tu calendario.",
@@ -140,23 +166,14 @@ export async function agendarCita(_a: EstadoComercial, fd: FormData): Promise<Es
   );
 }
 
+/** La cita no se hizo: vuelve a la etapa anterior (Contactado o Activado) para agendar otra. */
 export async function cambiarCita(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
   return ejecutar(
     esquemaCambioCita,
     { cita: leer(fd, "cita"), estado: leer(fd, "estado"), nota: leer(fd, "nota") },
     (d, s) => s.rpc("comercial_cambiar_cita", { p_cita: d.cita, p_estado: d.estado, p_nota: d.nota }),
-    "Listo: vuelve a «Contactado» para agendar otra cita.",
+    "Listo: ya puedes agendar otra cita.",
     "cambiar cita",
-  );
-}
-
-export async function cambiarNoContactar(_a: EstadoComercial, fd: FormData): Promise<EstadoComercial> {
-  return ejecutar(
-    esquemaNoContactar,
-    { id: leer(fd, "id"), activo: leer(fd, "activo"), motivo: leer(fd, "motivo") },
-    (d, s) => s.rpc("comercial_no_contactar", { p_referido: d.id, p_activo: d.activo, p_motivo: d.motivo }),
-    "Guardado.",
-    "no contactar",
   );
 }
 

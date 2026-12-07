@@ -3,8 +3,8 @@
 import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { cambiarResponsable, descartarPagoInformado, type EstadoComercial } from "../acciones";
-import { selectClase, textareaClase } from "../componentes";
+import { cambiarResponsable, descartarPagoInformado, type EstadoComercial } from "./acciones";
+import { selectClase, textareaClase } from "./componentes";
 
 const inicial: EstadoComercial = { ok: false };
 

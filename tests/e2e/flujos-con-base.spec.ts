@@ -156,6 +156,10 @@ test.describe("flujos con base de pruebas", () => {
     await expect(page).toHaveURL(/\/panel/);
     await page.goto(`/admin/comercial/${referidoId || "00000000-0000-0000-0000-000000000000"}`);
     await expect(page).toHaveURL(/\/panel/);
+    await page.goto(`/admin/comercial/ficha/${referidoId || "00000000-0000-0000-0000-000000000000"}`);
+    await expect(page).toHaveURL(/\/panel/);
+    await page.goto("/admin/comercial/metricas");
+    await expect(page).toHaveURL(/\/panel/);
     expect((await page.request.get("/admin/comercial/exportar")).status()).toBe(403);
     expect((await page.request.get("/admin/comercial/citas/00000000-0000-0000-0000-000000000000/ics")).status()).toBe(403);
   });

@@ -2,12 +2,17 @@
  * npm test — GESTIÓN COMERCIAL en la base de datos (supabase/schema.sql),
  * en una base de PRUEBA en memoria (no toca Supabase).
  *   • Etapas en orden: solo las transiciones permitidas (validadas en el servidor).
- *   • «Activado» solo desde el módulo de activaciones; con él la gestión termina.
- *   • Solo WhatsApp: «¿Qué pasó?» y paso automático a «contactado».
+ *   • «Activado» solo desde el módulo de activaciones; después, solo la
+ *     capacitación (opcional); las fichas finales quedan en solo consulta.
+ *   • No efectivos (desde antes de «Activado») con sus datos obligatorios y
+ *     «Reactivar» a la etapa en que estaba; «No contactar» bloquea WhatsApp
+ *     y citas y solo el super_admin lo reactiva.
+ *   • Solo WhatsApp: «¿Qué pasó?», paso automático a «contactado» e
+ *     intentos en días distintos (sugiere «No contesta»).
  *   • Plazos por etapa (configurables) y alertas; vencer no cambia nada.
  *   • Asignación automática al comercial por defecto; solo el super_admin
  *     cambia el responsable, con motivo.
- *   • "No contactar" bloquea WhatsApp y citas.
+ *   • Resumen diario y métricas del embudo.
  *   • La etapa comercial no toca el bono.
  *   • Permisos: super_admin todo; el rol comercial solo lo suyo y sin bonos
  *     ni «ya era cliente»; un referente no ve ni hace nada.
@@ -77,6 +82,26 @@ const etapa = (id: string, e: string, motivo: string | null = null, detalle: str
 
 const whatsapp = (id: string, resultado: string, quien = admin, texto: string | null = null) =>
   como(quien, `select public.comercial_registrar_nota($1, 'whatsapp', $2, $3)`, [id, resultado, texto]);
+
+/** Pasa a un estado no efectivo (con motivo y nota). */
+const noEfectivo = (id: string, estado: string, motivo: string | null = null, notaNe: string | null = null, quien = admin) =>
+  como(quien, `select public.comercial_pasar_no_efectivo($1, $2, $3, $4)`, [id, estado, motivo, notaNe]);
+
+const reactivar = (id: string, notaR: string | null, quien = admin) =>
+  como(quien, `select public.comercial_reactivar($1, $2)`, [id, notaR]);
+
+/** Agenda la capacitación (por defecto mañana; `enHoras` negativo = ya empezó). */
+const agendarCapacitacion = (id: string, quien = admin, enHoras = 24) =>
+  como<{ c: string }>(quien,
+    `select public.comercial_agendar_cita($1, 'capacitacion', now() + make_interval(mins => $2), 30, null,
+                                          'https://meet.example.com/c', null, true) as c`,
+    [id, Math.round(enHoras * 60)]);
+
+/** Reglas comerciales (por defecto, las de fábrica). */
+const reglasComercial = (porDefecto: string | null = null, horas = 72, dias = 5, horasPres = 24, diasAct = 15, intentos = 3,
+  quien = admin) =>
+  como<{ r: { asignados: number } }>(quien, `select public.actualizar_reglas_comercial($1, $2, $3, $4, $5, $6) as r`,
+    [porDefecto, horas, dias, horasPres, diasAct, intentos]);
 
 const nota = (id: string, texto: string, quien = admin) =>
   como(quien, `select public.comercial_registrar_nota($1, 'nota', 'otro', $2)`, [id, texto]);
@@ -153,7 +178,7 @@ test("todo referido nuevo entra en «nuevo»; sin comercial por defecto activo q
   const { id } = await nuevoReferido("entra");
   const c = await ficha(id);
   assert.equal(c.etapa, "nuevo");
-  assert.equal(c.no_contactar, false);
+  assert.equal(c.intentos_sin_respuesta, 0);
   assert.equal(c.responsable_id, null, "consultor@ no tiene el rol comercial en esta base");
   assert.ok(Date.now() - new Date(c.plazo_desde as string).getTime() < 60_000);
 });
@@ -194,8 +219,12 @@ test("transiciones no permitidas: el servidor las rechaza", async () => {
   await assert.rejects(etapa(id, "agendado"), /al agendar la cita/);
   await assert.rejects(etapa(id, "presentacion_hecha"), /no está permitido/);
   await assert.rejects(etapa(id, "en_activacion"), /no está permitido/);
-  await assert.rejects(etapa(id, "activado"), /solo cuando el super_admin registra su activación/);
-  await assert.rejects(etapa(id, "capacitado"), /solo cuando el super_admin registra su activación/);
+  await assert.rejects(etapa(id, "activado"), /La activación la confirma el super_admin en Activaciones/);
+  await assert.rejects(etapa(id, "capacitado"), /no está permitido/);
+  await assert.rejects(etapa(id, "capacitacion_agendada"), /al agendar la capacitación/);
+  await assert.rejects(etapa(id, "no_requiere_capacitacion"), /no está permitido/);
+  await assert.rejects(etapa(id, "no_contesta"), /Pasar a no efectivo/);
+  await assert.rejects(etapa(id, "perdido"), /Etapa no válida/);
   await assert.rejects(etapa(id, "nuevo"), /ya está en esa etapa/);
   await assert.rejects(etapa(id, "inventada"), /Etapa no válida/);
   await assert.rejects(agendar(id), /Primero escríbele por WhatsApp/);
@@ -208,33 +237,77 @@ test("transiciones no permitidas: el servidor las rechaza", async () => {
   assert.equal((await ficha(id)).etapa, "agendado");
 });
 
-test("«perdido» desde cualquier etapa, con motivo; cancela las citas; solo el super_admin lo reabre (a «nuevo»)", async () => {
-  const com = await crearComercial(`perd${n}@empresa-prueba.co`);
-  const { id } = await nuevoReferido("perdido");
+test("no efectivos: desde antes de «Activado», con sus datos; cancela las citas; sin plazo ni WhatsApp", async () => {
+  const com = await crearComercial(`noef${n}@empresa-prueba.co`);
+  const { id } = await nuevoReferido("noef");
   await asignar(id, com.uid);
   await llevarA(id, "agendado", com);
-  await assert.rejects(etapa(id, "perdido", null, null, null, com), /motivo/);
-  await assert.rejects(etapa(id, "perdido", "cualquiera", null, null, com), /motivo/);
-  await assert.rejects(etapa(id, "perdido", "otro", "  ", null, com), /otro motivo/);
-  await etapa(id, "perdido", "precio", null, null, com);
-  let c = await ficha(id);
-  assert.equal(c.etapa, "perdido");
-  assert.equal(c.motivo_perdida, "precio");
+  await assert.rejects(noEfectivo(id, "perdido", null, null, com), /no efectivo no válido/);
+  await assert.rejects(noEfectivo(id, "ya_cliente", null, null, com), /no efectivo no válido/);
+  await assert.rejects(noEfectivo(id, "no_interesado", null, null, com), /motivo/);
+  await assert.rejects(noEfectivo(id, "no_interesado", "cualquiera", null, com), /motivo/);
+  await assert.rejects(noEfectivo(id, "no_interesado", "otro", "  ", com), /otro motivo/);
+  await assert.rejects(noEfectivo(id, "datos_invalidos", null, null, com), /nota/);
+  await assert.rejects(noEfectivo(id, "no_asistio", null, "", com), /nota/);
+  await assert.rejects(noEfectivo(id, "no_se_activo", null, "No pagó", com), /«En activación»/);
+  await noEfectivo(id, "no_interesado", "no_vende_dropi", "Vende solo en su tienda", com);
+  const c = await ficha(id);
+  assert.deepEqual([c.etapa, c.etapa_previa, c.no_efectivo_motivo, c.no_efectivo_nota],
+    ["no_interesado", "agendado", "no_vende_dropi", "Vende solo en su tienda"]);
   const citas = await b.sql<{ estado: string }>(`select estado from public.comercial_citas where referido_id = $1`, [id]);
   assert.deepEqual(citas.map((x) => x.estado), ["cancelada"]);
-  assert.equal(await venceEn(id), null, "perdido: sin plazo");
-  await assert.rejects(whatsapp(id, "respondio", com), /reabrirlo/);
-  await assert.rejects(etapa(id, "nuevo", null, null, null, com), /solo lo reabre el super_admin/);
-  await assert.rejects(etapa(id, "contactado"), /solo lo reabre el super_admin/);
+  assert.equal(await venceEn(id), null, "no efectivo: sin plazo");
+  assert.deepEqual((await historial(id)).at(-1)!.detalle, {
+    antes: "agendado", despues: "no_interesado", motivo_no_efectivo: "no_vende_dropi", nota: "Vende solo en su tienda",
+    citas_cerradas: 1 });
+  await assert.rejects(whatsapp(id, "respondio", com), /primero «Reactivar»/);
+  await assert.rejects(agendar(id, com), /primero «Reactivar»/);
+  await assert.rejects(etapa(id, "contactado", null, null, null, com), /usa «Reactivar»/);
+  await assert.rejects(noEfectivo(id, "no_contesta", null, null, com), /Ya está en un estado no efectivo/);
+  // Una nota interna sí se puede
+  await nota(id, "Dijo que lo pensará", com);
 
-  await etapa(id, "nuevo", null, null, "Volvió a escribir");
+  // Desde «En activación»: «No se activó» con su motivo
+  const otro = await nuevoReferido("noactivo");
+  await llevarA(otro.id, "en_activacion");
+  await noEfectivo(otro.id, "no_se_activo", null, "No consiguió el dinero");
+  assert.equal((await ficha(otro.id)).etapa_previa, "en_activacion");
+  // «No asistió»: la presentación que ya pasó queda «no asistió»
+  const falto = await nuevoReferido("falto");
+  await llevarA(falto.id, "contactado");
+  await assert.rejects(noEfectivo(falto.id, "no_asistio", null, "No llegó"), /tuvo una cita/);
+  await agendar(falto.id, admin, -0.5);
+  await noEfectivo(falto.id, "no_asistio", null, "No se conectó y no contesta");
+  const [cf] = await b.sql<{ estado: string }>(`select estado from public.comercial_citas where referido_id = $1`, [falto.id]);
+  assert.equal(cf.estado, "no_asistio");
+});
+
+test("Reactivar: nota obligatoria, vuelve a su etapa (Agendado → Contactado), reinicia plazo e intentos", async () => {
+  const com = await crearComercial(`react${n}@empresa-prueba.co`);
+  const { id } = await nuevoReferido("react");
+  await asignar(id, com.uid);
+  await llevarA(id, "agendado", com);
+  await noEfectivo(id, "datos_invalidos", null, "El celular no existe", com);
+  await assert.rejects(reactivar(id, "  ", com), /mínimo 5/);
+  await reactivar(id, "Nos escribió desde otro número", com);
+  let c = await ficha(id);
+  assert.deepEqual([c.etapa, c.etapa_previa, c.no_efectivo_nota], ["contactado", null, null],
+    "estaba agendado, pero su cita se canceló: vuelve a contactado");
+  assert.ok((await venceEn(id))! > Date.now() + 4 * 86_400_000, "el plazo corre desde que se reactivó");
+  const h = (await historial(id)).at(-1)!;
+  assert.equal(h.accion, "Reactivado");
+  assert.equal(h.detalle.nota_anterior, "El celular no existe");
+  await assert.rejects(reactivar(id, "Otra vez", com), /no efectivo/);
+
+  // «No contactar»: bloquea WhatsApp y citas; solo el super_admin lo reactiva
+  await noEfectivo(id, "no_contactar", null, null, com);
   c = await ficha(id);
-  assert.equal(c.etapa, "nuevo");
-  assert.equal(c.motivo_perdida, null);
-  assert.equal((await historial(id)).at(-1)!.accion, "Reabierto");
-  // Perdido desde «nuevo», con «otro» y detalle
-  await etapa(id, "perdido", "otro", "Se fue del país");
-  assert.equal((await ficha(id)).motivo_perdida_detalle, "Se fue del país");
+  assert.equal(c.etapa, "no_contactar");
+  await assert.rejects(whatsapp(id, "respondio"), /no ser contactado/);
+  await assert.rejects(agendar(id), /no ser contactado/);
+  await assert.rejects(reactivar(id, "Ya quiere que le escribamos", com), /Solo el super_admin/);
+  await reactivar(id, "Volvió a autorizar el contacto");
+  assert.equal((await ficha(id)).etapa, "contactado");
 });
 
 // ---------------------------------------------------------------------
@@ -261,30 +334,59 @@ test("al registrar su activación pasa SOLO a «activado»; al anularla vuelve a
   assert.equal(h.at(-1)!.accion, "Etapa automática: activación revertida");
 });
 
-test("con «activado» la ficha queda en solo consulta para el comercial; nadie le cambia la etapa", async () => {
+test("después de «Activado» solo la capacitación (opcional); las fichas finales quedan en solo consulta", async () => {
   const com = await crearComercial(`fin${n}@empresa-prueba.co`);
   const { id, correo } = await nuevoReferido("fin");
   await asignar(id, com.uid);
   await llevarA(id, "en_activacion", com);
   await activar(correo);
   assert.equal((await ficha(id)).etapa, "activado");
+  assert.equal(await venceEn(id), null, "activado: sin plazo");
 
+  await assert.rejects(noEfectivo(id, "no_contesta", null, null, com), /antes de «Activado»/);
+  await assert.rejects(etapa(id, "en_activacion", null, null, null, com), /solo se gestiona la capacitación/);
+  await assert.rejects(etapa(id, "capacitado", null, null, null, com), /solo se gestiona la capacitación/);
+  await assert.rejects(agendar(id, com), /«Contactado»/);
+  // Se le escribe para ofrecer la capacitación
+  await whatsapp(id, "respondio", com);
+  await nota(id, "Quiere capacitación el jueves", com);
+  const [{ c: cita }] = await agendarCapacitacion(id, com, 2);
+  assert.equal((await ficha(id)).etapa, "capacitacion_agendada");
+  await assert.rejects(agendarCapacitacion(id, com), /Ya tiene una capacitación agendada/);
+  await assert.rejects(etapa(id, "capacitado", null, null, null, com), /después de la hora/);
+  // No se hizo: vuelve a «activado»
+  await como(com, `select public.comercial_cambiar_cita($1, 'cancelada', 'Se le cruzó otra reunión')`, [cita]);
+  assert.equal((await ficha(id)).etapa, "activado");
+  await agendarCapacitacion(id, com, -0.5);
+  await etapa(id, "capacitado", null, null, null, com);
+  assert.equal((await ficha(id)).etapa, "capacitado");
+
+  // Final: solo consulta para el comercial
   for (const [consulta, params] of [
     [`select public.comercial_registrar_nota($1, 'nota', 'otro', 'Algo')`, [id]],
-    [`select public.comercial_cambiar_etapa($1, 'perdido', 'precio', null, null)`, [id]],
-    [`select public.comercial_no_contactar($1, true, 'Lo pidió ayer')`, [id]],
-    [`select public.comercial_agendar_cita($1, 'presentacion', now() + interval '1 day', 30, null, null, null, true)`, [id]],
+    [`select public.comercial_registrar_nota($1, 'whatsapp', 'respondio', null)`, [id]],
+    [`select public.comercial_agendar_cita($1, 'capacitacion', now() + interval '1 day', 30, null, null, null, true)`, [id]],
+    [`select public.comercial_cambiar_etapa($1, 'no_requiere_capacitacion', null, null, null)`, [id]],
   ] as const) {
     await assert.rejects(como(com, consulta, [...params]), /gestión comercial terminó/, consulta);
   }
-  await assert.rejects(etapa(id, "perdido", "precio"), /gestión comercial terminó/);
-  await assert.rejects(etapa(id, "capacitado"), /solo cuando el super_admin registra/);
+  await assert.rejects(reactivar(id, "Quiero reabrirlo", com), /no efectivo/);
   // El super_admin sí puede dejar una nota
-  await nota(id, "Quedó activado con el plan Experto");
-  // El comercial lo sigue viendo (pestaña «Activados»)
+  await nota(id, "Quedó capacitado con el plan Experto");
   const lista = await como<{ referido_id: string; etapa: string; plazo_vence_en: string | null }>(
     com, `select referido_id, etapa, plazo_vence_en from public.comercial_lista()`);
-  assert.deepEqual(lista.map((x) => [x.referido_id, x.etapa, x.plazo_vence_en]), [[id, "activado", null]]);
+  assert.deepEqual(lista.map((x) => [x.referido_id, x.etapa, x.plazo_vence_en]), [[id, "capacitado", null]]);
+});
+
+test("«No requiere capacitación»: cierre exitoso desde «Activado», con nota opcional", async () => {
+  const { id, correo } = await nuevoReferido("sincap");
+  await llevarA(id, "en_activacion");
+  await assert.rejects(etapa(id, "no_requiere_capacitacion"), /no está permitido/);
+  await activar(correo);
+  await etapa(id, "no_requiere_capacitacion", null, null, "Ya conoce la herramienta");
+  const c = await ficha(id);
+  assert.deepEqual([c.etapa, c.no_efectivo_nota], ["no_requiere_capacitacion", "Ya conoce la herramienta"]);
+  await assert.rejects(agendarCapacitacion(id), /gestión comercial terminó/);
 });
 
 test("editar una activación (suelta y vuelve a asociar) no deja cambios de etapa de ida y vuelta", async () => {
@@ -297,15 +399,19 @@ test("editar una activación (suelta y vuelve a asociar) no deja cambios de etap
   assert.equal((await historial(id)).length, antes);
 });
 
-test("un perdido que se activa pasa a «activado» y, si se revierte, vuelve a perdido con su motivo", async () => {
-  const { id, correo } = await nuevoReferido("perdact");
-  await etapa(id, "perdido", "no_contesta");
+test("un no efectivo que se activa pasa a «activado» (queda en el historial) y, si se revierte, vuelve con su motivo", async () => {
+  const { id, correo } = await nuevoReferido("noefact");
+  await llevarA(id, "contactado");
+  await noEfectivo(id, "no_interesado", "precio");
   const a = await activar(correo);
-  assert.equal((await ficha(id)).etapa, "activado");
+  let c = await ficha(id);
+  assert.deepEqual([c.etapa, c.etapa_antes_activacion], ["activado", "no_interesado"]);
+  const h = (await historial(id)).at(-1)!;
+  assert.equal(h.accion, "Etapa automática: activado");
+  assert.equal(h.detalle.antes, "no_interesado");
   await anular(a.id as string);
-  const c = await ficha(id);
-  assert.equal(c.etapa, "perdido");
-  assert.equal(c.motivo_perdida, "no_contesta");
+  c = await ficha(id);
+  assert.deepEqual([c.etapa, c.no_efectivo_motivo, c.etapa_previa], ["no_interesado", "precio", "contactado"]);
 });
 
 // ---------------------------------------------------------------------
@@ -348,9 +454,11 @@ test("«ya_cliente»: fuera del embudo, sin cambios de etapa, sin WhatsApp ni ci
   const c = await ficha(id);
   assert.equal(c.responsable_id, null, "sale de la lista del comercial");
   assert.equal((await historial(id)).at(-1)!.accion, "Responsable quitado");
-  for (const e of ["contactado", "activado", "perdido"]) {
+  for (const e of ["contactado", "activado", "no_contesta"]) {
     await assert.rejects(etapa(id, e, "precio"), /fuera del embudo/, e);
   }
+  await assert.rejects(noEfectivo(id, "no_contesta"), /fuera del embudo/);
+  await assert.rejects(reactivar(id, "Quiero gestionarlo"), /no se reactiva/);
   await assert.rejects(whatsapp(id, "respondio"), /no le escribe/);
   await assert.rejects(agendar(id), /no le agenda citas/);
   await assert.rejects(asignar(id, com.uid), /no se asigna al equipo comercial/);
@@ -374,13 +482,16 @@ test("la etapa comercial no cambia nada del referido ni de su bono", async () =>
   const { id, correo } = await nuevoReferido("bono");
   const antes0 = await leerReferido(b, id);
   await llevarA(id, "en_activacion");
-  await etapa(id, "perdido", "precio");
-  await comoAdmin(`select public.comercial_no_contactar($1, true, 'Lo pidió por WhatsApp')`, [id]);
+  await noEfectivo(id, "no_se_activo", null, "No pagó a tiempo");
+  await reactivar(id, "Volvió a intentarlo");
+  await noEfectivo(id, "no_contactar", null, "Lo pidió por WhatsApp");
   assert.deepEqual(await leerReferido(b, id), antes0);
-  await etapa(id, "nuevo");
+  await reactivar(id, "Volvió a autorizar");
   await activar(correo);
   const antes = await leerReferido(b, id);
   await nota(id, "Todo bien");
+  await agendarCapacitacion(id, admin, -0.5);
+  await etapa(id, "capacitado");
   assert.deepEqual(await leerReferido(b, id), antes);
 });
 
@@ -404,15 +515,18 @@ test("notas: ya no se registran llamadas; WhatsApp con «¿Qué pasó?»; la not
   assert.equal(n1.texto, null);
   assert.equal(n1.creado_por_correo, admin.email);
   assert.ok((await ficha(id)).ultimo_contacto_en);
-  assert.equal((await ficha(id)).etapa, "nuevo", "«no interesado» no cambia la etapa (se marca perdido aparte)");
+  assert.equal((await ficha(id)).etapa, "contactado", "«no interesado» es una respuesta: pasa a contactado (el motivo se marca aparte)");
 });
 
-test("citas: solo presentación y con https; si no se hizo, vuelve a «contactado» para agendar otra", async () => {
+test("citas: presentación en «contactado» y con https; si no se hizo, vuelve a «contactado» para agendar otra", async () => {
   const { id } = await nuevoReferido("cita");
   await llevarA(id, "contactado");
   await assert.rejects(comoAdmin(
     `select public.comercial_agendar_cita($1, 'capacitacion', now() + interval '1 day', 60, null, null, null, true)`,
-    [id]), /Solo se agendan citas de presentación/);
+    [id]), /La capacitación se agenda cuando el referido está «Activado»/);
+  await assert.rejects(comoAdmin(
+    `select public.comercial_agendar_cita($1, 'llamada', now() + interval '1 day', 60, null, null, null, true)`,
+    [id]), /Tipo de cita no válido/);
   await assert.rejects(comoAdmin(
     `select public.comercial_agendar_cita($1, 'presentacion', now() + interval '1 day', 30, null, 'http://inseguro.co', null, true)`,
     [id]), /https/);
@@ -420,7 +534,7 @@ test("citas: solo presentación y con https; si no se hizo, vuelve a «contactad
   const [{ c: cita }] = await agendar(id);
   const [ci] = await b.sql<{ responsable_id: string }>(`select responsable_id from public.comercial_citas where id = $1`, [cita]);
   assert.equal(ci.responsable_id, admin.uid, "sin responsable: quien agenda");
-  await assert.rejects(comoAdmin(`select public.comercial_cambiar_cita($1, 'realizada', null)`, [cita]), /Marcar presentación hecha/);
+  await assert.rejects(comoAdmin(`select public.comercial_cambiar_cita($1, 'realizada', null)`, [cita]), /siguiente paso/);
   await comoAdmin(`select public.comercial_cambiar_cita($1, 'no_asistio', 'No se conectó')`, [cita]);
   assert.equal((await ficha(id)).etapa, "contactado");
   await assert.rejects(comoAdmin(`select public.comercial_cambiar_cita($1, 'cancelada', null)`, [cita]), /ya no está agendada/);
@@ -429,28 +543,50 @@ test("citas: solo presentación y con https; si no se hizo, vuelve a «contactad
 });
 
 // ---------------------------------------------------------------------
-// No contactar
+// Intentos de WhatsApp: el sistema SUGIERE «No contesta»
 // ---------------------------------------------------------------------
-test("«No contactar» bloquea WhatsApp y citas, y no tiene plazo; al quitarlo el plazo vuelve a correr", async () => {
-  const { id } = await nuevoReferido("nocontactar");
-  await llevarA(id, "contactado");
-  await assert.rejects(comoAdmin(`select public.comercial_no_contactar($1, true, 'no')`, [id]), /motivo/);
-  await comoAdmin(`select public.comercial_no_contactar($1, true, 'Lo pidió por WhatsApp')`, [id]);
-  const c = await ficha(id);
-  assert.equal(c.no_contactar, true);
-  assert.ok(c.no_contactar_desde);
-  assert.equal(await venceEn(id), null);
-
-  await assert.rejects(whatsapp(id, "respondio"), /no ser contactado/);
-  await assert.rejects(agendar(id), /no ser contactado/);
-  await nota(id, "Escribió él para confirmar");
-  // Se puede marcar perdido igual
-  await b.sql(`update public.comercial_referidos set plazo_desde = now() - interval '30 days' where referido_id = $1`, [id]);
-  await comoAdmin(`select public.comercial_no_contactar($1, false, 'Volvió a autorizar el contacto')`, [id]);
-  assert.ok((await venceEn(id))! > Date.now() + 4 * 86_400_000, "el plazo corre desde que se quitó");
-  await agendar(id);
-  assert.deepEqual((await historial(id)).map((h) => h.accion).filter((a) => a.startsWith("No contactar")),
-    ["No contactar: activado", "No contactar: quitado"]);
+test("intentos: cada «no respondió» en un día distinto cuenta; con 3 sugiere «No contesta»; responder los reinicia", async () => {
+  const { id } = await nuevoReferido("intentos");
+  const sugerencia = async () => {
+    const [f] = await comoAdmin<{ intentos_sin_respuesta: number; sugerir_no_contesta: boolean }>(
+      `select intentos_sin_respuesta, sugerir_no_contesta from public.comercial_lista() where referido_id = $1`, [id]);
+    return [f.intentos_sin_respuesta, f.sugerir_no_contesta];
+  };
+  const ayer = () => b.sql(`update public.comercial_referidos set intento_ultimo_dia = intento_ultimo_dia - 1
+                             where referido_id = $1`, [id]);
+  await whatsapp(id, "no_respondio");
+  await whatsapp(id, "no_respondio");
+  assert.deepEqual(await sugerencia(), [1, false], "el mismo día cuenta una vez");
+  await ayer();
+  await whatsapp(id, "no_respondio");
+  await ayer();
+  await whatsapp(id, "no_respondio");
+  assert.deepEqual(await sugerencia(), [3, true]);
+  assert.equal((await ficha(id)).etapa, "nuevo", "solo sugiere: no cambia la etapa");
+  assert.equal((await historial(id)).at(-1)!.detalle.intento, 3);
+  const [{ f }] = await comoAdmin<{ f: { ficha: { sugerir_no_contesta: boolean; intentos_limite: number } } }>(
+    `select public.comercial_ficha($1) as f`, [id]);
+  assert.deepEqual([f.ficha.sugerir_no_contesta, f.ficha.intentos_limite], [true, 3]);
+  // Configurable
+  await reglasComercial(null, 72, 5, 24, 15, 4);
+  assert.deepEqual(await sugerencia(), [3, false]);
+  await reglasComercial();
+  // Respondió: se reinician
+  await whatsapp(id, "respondio");
+  assert.deepEqual(await sugerencia(), [0, false]);
+  assert.equal((await ficha(id)).etapa, "contactado");
+  // El comercial confirma «No contesta»; al reactivarlo los intentos empiezan de cero
+  await ayer();
+  for (let i = 0; i < 3; i++) {
+    await whatsapp(id, "no_respondio");
+    await ayer();
+  }
+  await noEfectivo(id, "no_contesta");
+  assert.deepEqual([(await ficha(id)).etapa, (await ficha(id)).etapa_previa], ["no_contesta", "contactado"]);
+  assert.deepEqual(await sugerencia(), [3, false], "ya no se sugiere: ya está en «No contesta»");
+  await reactivar(id, "Respondió una semana después");
+  assert.deepEqual(await sugerencia(), [0, false]);
+  assert.equal((await ficha(id)).etapa, "contactado");
 });
 
 // ---------------------------------------------------------------------
@@ -470,16 +606,17 @@ test("plazos: 72 h para contactar, 5 días para agendar, 24 h después de la cit
   assert.equal(await venceEn(id), new Date(ci.inicio).getTime() + 24 * HORA);
 
   // Configurables (solo el super_admin)
-  await comoAdmin(`select public.actualizar_reglas_comercial(null, 48, 3, 12)`);
+  await reglasComercial(null, 48, 3, 12);
   assert.equal(await venceEn(id), new Date(ci.inicio).getTime() + 12 * HORA);
-  await assert.rejects(comoAdmin(`select public.actualizar_reglas_comercial(null, 0, 3, 12)`), /entre 1 y 720/);
-  await assert.rejects(comoAdmin(`select public.actualizar_reglas_comercial('no-es-correo', 48, 3, 12)`), /correo válido/);
-  await assert.rejects(comoAdmin(`select public.actualizar_reglas_comercial('nadie@empresa-prueba.co', 48, 3, 12)`),
-    /no es del equipo comercial/);
-  await assert.rejects(comoReferente(`select public.actualizar_reglas_comercial(null, 48, 3, 12)`), /super_admin/);
+  await assert.rejects(reglasComercial(null, 0, 3, 12), /entre 1 y 720/);
+  await assert.rejects(reglasComercial(null, 48, 3, 12, 0), /entre 1 y 90/);
+  await assert.rejects(reglasComercial(null, 48, 3, 12, 15, 11), /entre 1 y 10/);
+  await assert.rejects(reglasComercial("no-es-correo", 48, 3, 12), /correo válido/);
+  await assert.rejects(reglasComercial("nadie@empresa-prueba.co", 48, 3, 12), /no es del equipo comercial/);
+  await assert.rejects(comoReferente(`select public.actualizar_reglas_comercial(null, 48, 3, 12, 15, 3)`), /super_admin/);
   // No recalcula bonos (el historial del referido no cambia)
   const [{ n: hist }] = await b.sql<{ n: number }>(`select count(*)::int as n from public.referidos_historial`);
-  await comoAdmin(`select public.actualizar_reglas_comercial(null, 72, 5, 24)`);
+  await reglasComercial();
   const [{ n: hist2 }] = await b.sql<{ n: number }>(`select count(*)::int as n from public.referidos_historial`);
   assert.equal(hist2, hist);
   const [h] = await b.sql<{ cambios: Record<string, unknown> }>(
@@ -494,11 +631,16 @@ test("plazos: 72 h para contactar, 5 días para agendar, 24 h después de la cit
   const fila = lista.find((x) => x.referido_id === id)!;
   assert.ok(new Date(fila.plazo_vence_en).getTime() < Date.now());
   assert.equal(fila.etapa, "agendado", "vencer no cambia la etapa");
-  // Presentación hecha y En activación no tienen plazo
+  // Presentación hecha no tiene plazo; En activación: 15 días (configurable)
   await etapa(id, "presentacion_hecha");
   assert.equal(await venceEn(id), null);
   await etapa(id, "en_activacion");
-  assert.equal(await venceEn(id), null);
+  const t2 = new Date((await ficha(id)).plazo_desde as string).getTime();
+  assert.equal(await venceEn(id), t2 + 15 * 24 * HORA);
+  await reglasComercial(null, 72, 5, 24, 20);
+  assert.equal(await venceEn(id), t2 + 20 * 24 * HORA);
+  await reglasComercial();
+  assert.equal((await ficha(id)).etapa, "en_activacion", "vencer no cambia la etapa ni pasa a «No se activó»");
 });
 
 // ---------------------------------------------------------------------
@@ -516,8 +658,7 @@ test("asignación automática al comercial por defecto; sin él queda sin asigna
 
   // El super_admin elige un comercial por defecto: recibe los que estaban sin asignar
   const com = await crearComercial(`pordefecto${n}@empresa-prueba.co`);
-  const [{ r }] = await comoAdmin<{ r: { asignados: number } }>(
-    `select public.actualizar_reglas_comercial($1, 72, 5, 24) as r`, [com.email.toUpperCase()]);
+  const [{ r }] = await reglasComercial(com.email.toUpperCase());
   assert.ok(r.asignados >= 1);
   assert.equal((await ficha(sinAsignar.id)).responsable_id, com.uid);
   try {
@@ -577,6 +718,73 @@ test("resumen diario: lista los vencidos (sin datos de contacto)", async () => {
   assert.deepEqual(Object.keys(v).sort(), ["etapa", "nombre", "responsable", "vence_en"]);
 });
 
+test("resumen diario: vencidos por comercial y citas de hoy", async () => {
+  const com = await crearComercial(`resumen${n}@empresa-prueba.co`);
+  const venc = await nuevoReferido("venccom");
+  await asignar(venc.id, com.uid);
+  await b.sql(`update public.comercial_referidos set plazo_desde = now() - interval '4 days' where referido_id = $1`, [venc.id]);
+  const cita = await nuevoReferido("citahoy");
+  await asignar(cita.id, com.uid);
+  await llevarA(cita.id, "agendado", com);
+  // La cita queda dentro del día de hoy en Colombia
+  await b.sql(`update public.comercial_citas
+                  set inicio = date_trunc('day', now() at time zone 'America/Bogota') at time zone 'America/Bogota'
+                               + interval '23 hours'
+                where referido_id = $1`, [cita.id]);
+  const [{ r }] = await b.como<{ r: {
+    vencidos_por_comercial: { responsable: string | null; n: number }[];
+    citas_hoy: { nombre: string; tipo: string; responsable: string }[] } }>(
+    { rol: "service_role" }, `select public.comercial_alertas_resumen() as r`);
+  assert.deepEqual(r.vencidos_por_comercial.find((x) => x.responsable === com.email), { responsable: com.email, n: 1 });
+  const c = r.citas_hoy.find((x) => x.responsable === com.email);
+  assert.deepEqual(c && Object.keys(c).sort(), ["inicio", "nombre", "responsable", "tipo"]);
+  assert.equal(c?.tipo, "presentacion");
+});
+
+// ---------------------------------------------------------------------
+// Métricas (solo super_admin)
+// ---------------------------------------------------------------------
+test("métricas: conversión entre etapas, tiempo por etapa, no efectivos por estado/motivo/etapa, activados vs. capacitados", async () => {
+  const com = await crearComercial(`metricas${n}@empresa-prueba.co`);
+  const mk = async (p: string) => {
+    const r = await nuevoReferido(p);
+    await asignar(r.id, com.uid);
+    return r;
+  };
+  const cap = await mk("metcap");
+  await llevarA(cap.id, "en_activacion", com);
+  await activar(cap.correo);
+  await agendarCapacitacion(cap.id, com, -0.5);
+  await etapa(cap.id, "capacitado", null, null, null, com);
+  const sinCap = await mk("metsincap");
+  await llevarA(sinCap.id, "en_activacion", com);
+  await activar(sinCap.correo);
+  await etapa(sinCap.id, "no_requiere_capacitacion", null, null, null, com);
+  const caido = await mk("metcaido");
+  await llevarA(caido.id, "contactado", com);
+  await noEfectivo(caido.id, "no_interesado", "precio", null, com);
+  await mk("metnuevo");
+
+  const metricas = (resp: string | null = com.uid, quien = admin) =>
+    como<{ m: {
+      total: number; alcanzaron: Record<string, number>; horas_promedio: Record<string, number>;
+      no_efectivos: { estado: string; etapa_previa: string; motivo: string | null; n: number }[];
+      activados: number; capacitados: number; sin_capacitacion: number; por_etapa: Record<string, number> } }>(
+      quien, `select public.comercial_metricas($1, $2, $3) as m`, [hace(10), hace(-1), resp]);
+  const [{ m }] = await metricas();
+  assert.equal(m.total, 4);
+  assert.deepEqual(
+    ["nuevo", "contactado", "agendado", "presentacion_hecha", "en_activacion", "activado", "capacitacion_agendada", "capacitado"]
+      .map((e) => m.alcanzaron[e]),
+    [4, 3, 2, 2, 2, 2, 1, 1]);
+  assert.deepEqual(m.no_efectivos, [{ estado: "no_interesado", etapa_previa: "contactado", motivo: "precio", n: 1 }]);
+  assert.deepEqual([m.activados, m.capacitados, m.sin_capacitacion], [2, 1, 1]);
+  assert.equal(m.por_etapa.nuevo, 1);
+  assert.ok("contactado" in m.horas_promedio && "en_activacion" in m.horas_promedio);
+  await assert.rejects(metricas(com.uid, com), /super_admin/);
+  await assert.rejects(comoAdmin(`select public.comercial_metricas($1, $2, null)`, [hace(0), hace(5)]), /Rango/);
+});
+
 // ---------------------------------------------------------------------
 // Permisos
 // ---------------------------------------------------------------------
@@ -590,9 +798,10 @@ test("un referente no ve nada de la gestión comercial ni puede ejecutar sus acc
     await assert.rejects(b.como({ rol: "anon" }, `select * from public.${tabla}`), /permission denied/, tabla);
   }
   const acciones = [
-    [`select public.comercial_cambiar_etapa($1, 'perdido', 'precio', null, null)`, [id]],
+    [`select public.comercial_cambiar_etapa($1, 'contactado', null, null, null)`, [id]],
     [`select public.comercial_registrar_nota($1, 'whatsapp', 'respondio', null)`, [id]],
-    [`select public.comercial_no_contactar($1, true, 'Me lo pidió')`, [id]],
+    [`select public.comercial_pasar_no_efectivo($1, 'no_contactar', null, 'Me lo pidió')`, [id]],
+    [`select public.comercial_reactivar($1, 'Porque sí, ya')`, [id]],
     [`select public.comercial_guardar_plantilla('primer_contacto', 'Hola {nombre}')`, []],
     [`select public.comercial_cambiar_responsable($1, null, 'Porque sí')`, [id]],
     [`select * from public.comercial_equipo()`, []],
@@ -601,7 +810,8 @@ test("un referente no ve nada de la gestión comercial ni puede ejecutar sus acc
     await assert.rejects(comoReferente(consulta, [...params]), /super_admin/, consulta);
   }
   await assert.rejects(
-    comoReferente(`update public.comercial_referidos set etapa = 'perdido' where referido_id = $1`, [id]), /permission denied/);
+    comoReferente(`update public.comercial_referidos set etapa = 'no_contesta' where referido_id = $1`, [id]), /permission denied/);
+  await assert.rejects(comoReferente(`select public.comercial_metricas(current_date, current_date, null)`), /super_admin/);
   await assert.rejects(
     comoReferente(`insert into public.comercial_notas (referido_id, tipo, resultado) values ($1, 'whatsapp', 'respondio')`, [id]),
     /permission denied/);
@@ -610,6 +820,7 @@ test("un referente no ve nada de la gestión comercial ni puede ejecutar sus acc
     `select public.comercial_sincronizar_activacion($1)`,
     `select public.comercial_asignar_pendientes('x', $1)`,
     `select public.comercial_anotar_sistema($1, 'x', '{}'::jsonb)`,
+    `select public.comercial_grupo_etapa($1::text)`,
   ]) {
     await assert.rejects(comoAdmin(interna, [id]), /permission denied/, interna);
   }
@@ -657,7 +868,7 @@ test("rol comercial: solo el super_admin lo asigna; no a referentes ni a super_a
   assert.ok(lista.some((x) => x.correo === com.email && x.activo && !x.ve_todos));
   await assert.rejects(como(com, `select * from public.listar_comerciales()`), /super_admin/);
   await assert.rejects(como(com, `select public.asignar_comercial('otro@correo-prueba.co', true)`), /super_admin/);
-  await assert.rejects(como(com, `select public.actualizar_reglas_comercial(null, 72, 5, 24)`), /super_admin/);
+  await assert.rejects(reglasComercial(null, 72, 5, 24, 15, 3, com), /super_admin/);
 });
 
 test("rol comercial: por defecto ve SOLO sus referidos asignados, y nunca el estado del bono", async () => {
@@ -726,7 +937,7 @@ test("rol comercial: NO ve bonos, montos, pagos, activaciones, bitácora ni conf
   }
   await assert.rejects(como(com, `select public.comercial_alertas_resumen()`), /permission denied/);
   const plantillas = await como(com, `select clave from public.comercial_plantillas`);
-  assert.equal(plantillas.length, 5);
+  assert.equal(plantillas.length, 8);
 });
 
 test("rol comercial: gestiona lo suyo (WhatsApp, cita, etapas) pero no reasigna ni toca lo ajeno", async () => {
@@ -744,9 +955,9 @@ test("rol comercial: gestiona lo suyo (WhatsApp, cita, etapas) pero no reasigna 
   assert.equal(cita.responsable_id, com.uid);
 
   await assert.rejects(whatsapp(ajeno.id, "respondio", com), /no está asignado/);
-  await assert.rejects(etapa(ajeno.id, "perdido", "precio", null, null, com), /no está asignado/);
+  await assert.rejects(noEfectivo(ajeno.id, "no_interesado", "precio", null, com), /no está asignado/);
   await assert.rejects(
-    como(com, `update public.comercial_referidos set etapa = 'perdido' where referido_id = $1`, [mio.id]), /permission denied/);
+    como(com, `update public.comercial_referidos set etapa = 'no_contesta' where referido_id = $1`, [mio.id]), /permission denied/);
 });
 
 test("rol comercial: con «ve todos» ve todos; al quitarle el rol deja de ver y sus referidos quedan sin responsable", async () => {

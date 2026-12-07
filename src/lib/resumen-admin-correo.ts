@@ -8,6 +8,7 @@
  * nombres parciales ("Ana P.") y cifras. El detalle está en /admin.
  */
 import { diaColombia, diasHabilesEntre } from "./dias-habiles";
+import { horaCita } from "./comercial/fechas";
 import { pesosCOP } from "./formato";
 import { escapar, FUENTE, plantilla } from "./plantilla-correo";
 import { urlSitio } from "./sitio";
@@ -46,10 +47,12 @@ export const SIN_ACTIVIDAD: ActividadActivaciones = { cargadosAyer: 0, lotesAyer
 /** El equipo comercial informó que el referido pagó: falta registrar su activación. */
 export type PagoInformadoResumen = { referidoNombre: string | null; informadoEn: string };
 
-/** Gestión comercial: plazos vencidos y referidos sin asignar. */
+/** Gestión comercial: plazos vencidos (por comercial), referidos sin asignar y citas del día. */
 export type ComercialResumenEntrada = {
   vencidos: { nombre: string | null; etapa: string; venceEn: string; responsable: string | null }[];
+  vencidosPorComercial?: { responsable: string | null; n: number }[];
   sinAsignar: number;
+  citasHoy?: { nombre: string | null; tipo: string; inicio: string; responsable: string | null }[];
   porDefecto: string | null;
   porDefectoActivo: boolean;
 };
@@ -108,7 +111,11 @@ export type Resumen = {
   /** Gestión comercial: vencidos (los más antiguos primero, nombres parciales) y sin asignar */
   comercial: {
     vencidos: { referido: string; etapa: string; venceEn: string; responsable: string | null }[];
+    /** Vencidos por comercial (null = sin asignar), de más a menos */
+    vencidosPorComercial: { responsable: string | null; n: number }[];
     sinAsignar: number;
+    /** Citas de hoy (presentación o capacitación), por hora */
+    citasHoy: { referido: string; tipo: string; inicio: string; responsable: string | null }[];
     porDefecto: string | null;
     porDefectoActivo: boolean;
   };
@@ -193,7 +200,18 @@ export function armarResumen(e: EntradaResumen, ahora = new Date()): Resumen {
             responsable: v.responsable ? v.responsable.split("@")[0] : null,
           }))
           .sort((a, b) => a.venceEn.localeCompare(b.venceEn)),
+        vencidosPorComercial: (c.vencidosPorComercial ?? [])
+          .map((v) => ({ responsable: v.responsable ? v.responsable.split("@")[0] : null, n: v.n }))
+          .sort((a, b) => b.n - a.n),
         sinAsignar: c.sinAsignar,
+        citasHoy: (c.citasHoy ?? [])
+          .map((x) => ({
+            referido: nombreParcial(x.nombre),
+            tipo: x.tipo,
+            inicio: x.inicio,
+            responsable: x.responsable ? x.responsable.split("@")[0] : null,
+          }))
+          .sort((a, b) => a.inicio.localeCompare(b.inicio)),
         porDefecto: c.porDefecto,
         porDefectoActivo: c.porDefectoActivo,
       };
@@ -203,7 +221,7 @@ export function armarResumen(e: EntradaResumen, ahora = new Date()): Resumen {
 
 /** ¿Hay algo de la gestión comercial que avisar? */
 export function hayAlertasComerciales(r: Resumen) {
-  return r.comercial.vencidos.length > 0 || r.comercial.sinAsignar > 0;
+  return r.comercial.vencidos.length > 0 || r.comercial.sinAsignar > 0 || r.comercial.citasHoy.length > 0;
 }
 
 /** ¿Hubo movimiento en el módulo de activaciones o hay algo por resolver ahí? */
@@ -242,6 +260,7 @@ export function cifrasResumen(r: Resumen) {
     pagosInformados: r.pagosInformados.length,
     comercialVencidos: r.comercial.vencidos.length,
     comercialSinAsignar: r.comercial.sinAsignar,
+    comercialCitasHoy: r.comercial.citasHoy.length,
   };
 }
 
@@ -316,7 +335,8 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
 
   // ----- Gestión comercial: vencidos primero y referidos sin asignar
   const ETAPA: Record<string, string> = {
-    nuevo: "Nuevo (contactar)", contactado: "Contactado (agendar)", agendado: "Agendado (marcar presentación)",
+    nuevo: "Nuevo (escribirle)", contactado: "Contactado (agendar)", agendado: "Agendado (marcar presentación)",
+    en_activacion: "En activación",
   };
   const urlComercial = `${urlSitio()}/admin/comercial?vista=vencidos`;
   const com = r.comercial;
@@ -330,7 +350,12 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
       }</p>`
     : "";
   const comercial = hayAlertasComerciales(r)
-    ? `<h2 ${H2}>📞 Gestión comercial</h2>` +
+    ? `<h2 ${H2}>💬 Gestión comercial</h2>` +
+      (com.vencidosPorComercial.length
+        ? `<p ${P}>Vencidos por comercial: ${com.vencidosPorComercial
+            .map((v) => `${v.responsable ? escapar(v.responsable) : `<strong style="color:#b4233a">sin asignar</strong>`} ${v.n}`)
+            .join(" · ")}</p>`
+        : "") +
       (com.vencidos.length
         ? `<p ${P}>${plural(com.vencidos.length, "plazo vencido", "plazos vencidos")} (vencer no cambia nada: solo es un aviso).</p>` +
           tabla(
@@ -346,6 +371,19 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
           (com.vencidos.length > 30 ? `<p ${P}>Y ${com.vencidos.length - 30} más.</p>` : "")
         : "") +
       avisoSinAsignar +
+      (com.citasHoy.length
+        ? `<p ${P}><strong>${plural(com.citasHoy.length, "cita hoy", "citas hoy")}</strong></p>` +
+          tabla(
+            ["Hora", "Referido", "Cita", "Responsable"],
+            com.citasHoy.map((x) => [
+              horaCita(x.inicio),
+              escapar(x.referido),
+              x.tipo === "capacitacion" ? "Capacitación" : "Presentación",
+              x.responsable ? escapar(x.responsable) : "—",
+            ]),
+            [],
+          )
+        : "") +
       `<p ${P}><a href="${urlComercial}" style="color:#1d2935">Ir a la gestión comercial</a></p>`
     : "";
 
@@ -457,10 +495,22 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
       ? [
           "",
           "GESTIÓN COMERCIAL:",
+          ...(com.vencidosPorComercial.length
+            ? [`Vencidos por comercial: ${com.vencidosPorComercial.map((v) => `${v.responsable ?? "sin asignar"} ${v.n}`).join(" · ")}`]
+            : []),
           ...com.vencidos
             .slice(0, 30)
             .map((v) => `- ${v.referido} · ${ETAPA[v.etapa] ?? v.etapa} · venció el ${fechaCorta(v.venceEn)} · ${v.responsable ?? "sin asignar"}`),
           ...(avisoSinAsignar ? [avisoSinAsignar.replace(/<[^>]+>/g, "")] : []),
+          ...(com.citasHoy.length
+            ? [
+                `Citas hoy (${com.citasHoy.length}):`,
+                ...com.citasHoy.map(
+                  (x) =>
+                    `- ${horaCita(x.inicio)} · ${x.referido} · ${x.tipo === "capacitacion" ? "Capacitación" : "Presentación"} · ${x.responsable ?? "—"}`,
+                ),
+              ]
+            : []),
           `Ver: ${urlComercial}`,
         ]
       : []),

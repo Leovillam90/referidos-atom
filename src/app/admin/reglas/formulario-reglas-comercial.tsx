@@ -13,6 +13,8 @@ type Valores = {
   comercial_horas_contactar: number;
   comercial_dias_agendar: number;
   comercial_horas_presentacion: number;
+  comercial_dias_activacion: number;
+  comercial_intentos_no_contesta: number;
 };
 
 function Campo({
@@ -83,7 +85,30 @@ export function FormularioReglasComercial({ valores }: { valores: Valores }) {
           defaultValue={valores.comercial_horas_presentacion}
           error={e.comercial_horas_presentacion}
         />
+        <Campo
+          name="comercial_dias_activacion"
+          etiqueta="Días en activación"
+          ayuda="En activación → Activado (lo confirma el super admin)."
+          type="number"
+          min={1}
+          max={90}
+          required
+          defaultValue={valores.comercial_dias_activacion}
+          error={e.comercial_dias_activacion}
+        />
+        <Campo
+          name="comercial_intentos_no_contesta"
+          etiqueta="Intentos para sugerir «No contesta»"
+          ayuda="WhatsApp sin respuesta, en días distintos. Solo sugiere: el comercial confirma."
+          type="number"
+          min={1}
+          max={10}
+          required
+          defaultValue={valores.comercial_intentos_no_contesta}
+          error={e.comercial_intentos_no_contesta}
+        />
       </div>
+      <p className="text-xs text-muted-foreground">Un plazo vencido solo alerta (semáforo rojo y resumen diario): nunca mueve ni reasigna.</p>
       {estado.mensaje && (
         <p role={estado.ok ? "status" : "alert"} className={estado.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
           {estado.mensaje}

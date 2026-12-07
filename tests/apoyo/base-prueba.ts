@@ -71,7 +71,9 @@ export type BasePrueba = {
 };
 
 export function leerEsquema() {
-  return readFileSync(join(RAIZ, "supabase", "schema.sql"), "utf8");
+  // Sin \r: en Windows Git puede dejar el archivo con CRLF, y Git (git show)
+  // lo devuelve con LF; así las funciones quedan iguales en ambos casos.
+  return readFileSync(join(RAIZ, "supabase", "schema.sql"), "utf8").replace(/\r\n/g, "\n");
 }
 
 /** Base nueva con schema.sql (o con otro esquema, ej. una versión anterior de Git). */

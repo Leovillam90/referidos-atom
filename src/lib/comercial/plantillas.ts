@@ -11,6 +11,9 @@ export type ClavePlantilla =
   | "agendar_cita"
   | "recordatorio_cita"
   | "enviar_videos"
+  | "seguimiento_activacion"
+  | "ofrecer_capacitacion"
+  | "recordatorio_capacitacion"
   | "despues_capacitacion";
 
 export type Plantilla = { clave: ClavePlantilla; titulo: string; texto: string };
@@ -20,6 +23,9 @@ export const CLAVES_PLANTILLA: ClavePlantilla[] = [
   "agendar_cita",
   "recordatorio_cita",
   "enviar_videos",
+  "seguimiento_activacion",
+  "ofrecer_capacitacion",
+  "recordatorio_capacitacion",
   "despues_capacitacion",
 ];
 
@@ -29,11 +35,30 @@ export const PLANTILLA_POR_ETAPA: Record<Etapa, ClavePlantilla> = {
   contactado: "agendar_cita",
   agendado: "recordatorio_cita",
   presentacion_hecha: "enviar_videos",
-  en_activacion: "enviar_videos",
-  activado: "despues_capacitacion",
+  en_activacion: "seguimiento_activacion",
+  activado: "ofrecer_capacitacion",
+  capacitacion_agendada: "recordatorio_capacitacion",
   capacitado: "despues_capacitacion",
-  perdido: "primer_contacto",
+  no_requiere_capacitacion: "despues_capacitacion",
+  no_contesta: "primer_contacto",
+  no_interesado: "primer_contacto",
+  no_asistio: "agendar_cita",
+  no_se_activo: "seguimiento_activacion",
+  datos_invalidos: "primer_contacto",
+  no_contactar: "primer_contacto",
   ya_cliente: "despues_capacitacion",
+};
+
+/** En qué etapas se sugiere cada plantilla (para /admin/comercial/plantillas). */
+export const SUGERIDA_EN: Record<ClavePlantilla, string> = {
+  primer_contacto: "Nuevo",
+  agendar_cita: "Contactado",
+  recordatorio_cita: "Agendado",
+  enviar_videos: "Presentación hecha",
+  seguimiento_activacion: "En activación",
+  ofrecer_capacitacion: "Activado",
+  recordatorio_capacitacion: "Capacitación agendada",
+  despues_capacitacion: "Capacitado y No requiere capacitación",
 };
 
 export const VARIABLES_PLANTILLA: { clave: string; detalle: string }[] = [
