@@ -162,6 +162,9 @@ test("funciones de super_admin y del servidor: authenticated no ejecuta las del 
     "comercial_tiene_activacion(uuid)", "comercial_anotar(uuid, text, jsonb)", "comercial_ficha_para_editar(uuid)",
     "comercial_sincronizar_activacion(uuid)", "comercial_etapa_automatica(uuid)", "comercial_exigir_equipo()",
     "comercial_es_del_equipo(uuid)",
+    // Correos del equipo comercial (solo el cron)
+    "comercial_destinatarios_resumen()", "comercial_resumen_de(uuid)",
+    "comercial_recordatorios_pendientes(timestamp with time zone)",
   ];
   for (const f of soloServidor) {
     const [r] = await b.sql<{ puede: boolean }>(
