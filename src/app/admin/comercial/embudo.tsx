@@ -19,14 +19,28 @@ import {
   type DragStartEvent,
   type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
-import { CalendarClock, ChevronRight, Lock, Search, Siren, TimerReset, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import {
+  BadgeDollarSign,
+  BarChart3,
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Lock,
+  MessageSquareText,
+  Search,
+  Siren,
+  TimerReset,
+  X,
+} from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatoPesos } from "@/lib/formato";
 import {
-  COLUMNAS_EMBUDO,
   COLUMNAS_FUERA,
+  COLUMNAS_TABLERO,
   MENSAJE_ACTIVADO,
   destinoReactivar,
   detalleEtapa,
@@ -161,9 +175,14 @@ export function Embudo({
   const visibles = useMemo(() => aplicarFiltros(optimistas, filtros, ahora), [optimistas, filtros, ahora]);
   const c = useMemo(() => contadores(aplicarFiltros(optimistas, { ...filtros, soloVencidos: false, citasHoy: false }, ahora), ahora),
     [optimistas, filtros, ahora]);
-  const fuera = COLUMNAS_FUERA.filter((e) => e !== "ya_cliente" || esAdmin);
-  const columnas = useMemo(() => agruparPorColumna(visibles, COLUMNAS_EMBUDO, ahora), [visibles, ahora]);
-  const columnasFuera = useMemo(() => agruparPorColumna(visibles, fuera, ahora), [visibles, ahora, fuera.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pagos = useMemo(() => optimistas.filter((r) => r.pago_informado_en).length, [optimistas]);
+  const columnas = useMemo(() => agruparPorColumna(visibles, COLUMNAS_TABLERO, ahora), [visibles, ahora]);
+  const columnasFuera = useMemo(() => agruparPorColumna(visibles, COLUMNAS_FUERA, ahora), [visibles, ahora]);
+  // «Ya cliente» está fuera del embudo y solo lo ve el super admin
+  const columnasCliente = useMemo(
+    () => (esAdmin ? agruparPorColumna(visibles, ["ya_cliente"], ahora) : []),
+    [visibles, ahora, esAdmin],
+  );
 
   const abrir = (id: string) => {
     if (Date.now() - ultimoArrastre.current < 250) return;
@@ -241,10 +260,64 @@ export function Embudo({
   const tarjetaProps = { c: contexto, abrir, arrastrando, desactivada: Boolean(pendiente) };
 
   return (
-    <div className="grid gap-4">
-      {/* Barra superior: buscador, responsable, filtros rápidos y contadores */}
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      {/* Título con contadores y acciones a la derecha (siempre visibles, sin desplazarse) */}
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+        <div className="grid min-w-0 gap-1">
+          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">{esAdmin ? "Embudo comercial" : "Mis referidos"}</h1>
+          <p className="text-sm text-muted-foreground">
+            Solo WhatsApp. <span className="hidden md:inline">Arrastra la tarjeta a la etapa siguiente o tócala para ver su ficha.</span>
+            <span className="md:hidden">Elige la etapa y toca la tarjeta para ver su ficha.</span>
+          </p>
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2" role="group" aria-label="Contadores (tócalos para filtrar)">
+            <Contador
+              icono={<Siren className="size-4" aria-hidden />}
+              titulo="Vencidos"
+              n={c.vencidos}
+              alerta
+              activo={filtros.soloVencidos}
+              onClick={() => cambiarFiltros({ ...filtros, soloVencidos: !filtros.soloVencidos })}
+            />
+            <Contador icono={<TimerReset className="size-4" aria-hidden />} titulo="Vencen hoy" n={c.vencenHoy} />
+            <Contador
+              icono={<CalendarClock className="size-4" aria-hidden />}
+              titulo="Citas hoy"
+              n={c.citasHoy}
+              activo={filtros.citasHoy}
+              onClick={() => cambiarFiltros({ ...filtros, citasHoy: !filtros.citasHoy })}
+            />
+            {esAdmin && (pagos > 0 || filtros.pagoInformado) && (
+              <Contador
+                icono={<BadgeDollarSign className="size-4" aria-hidden />}
+                titulo="Pagos informados"
+                n={pagos}
+                destacado
+                activo={filtros.pagoInformado}
+                onClick={() => cambiarFiltros({ ...filtros, pagoInformado: !filtros.pagoInformado })}
+              />
+            )}
+          </div>
+          {esAdmin && (
+            <div className="flex flex-wrap gap-2">
+              <Link href="/admin/comercial/metricas" className={buttonVariants({ variant: "outline", size: "sm", className: "h-10" })}>
+                <BarChart3 aria-hidden /> Métricas
+              </Link>
+              <Link href="/admin/comercial/plantillas" className={buttonVariants({ variant: "outline", size: "sm", className: "h-10" })}>
+                <MessageSquareText aria-hidden /> Plantillas
+              </Link>
+              <a href={`/admin/comercial/exportar${filtrosAUrl(filtros)}`} className={buttonVariants({ variant: "outline", size: "sm", className: "h-10" })}>
+                <Download aria-hidden /> Exportar
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Filtros: buscador y responsable */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-52 flex-1 sm:max-w-xs">
+        <div className="relative min-w-0 flex-1 basis-56 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
             type="search"
@@ -260,7 +333,7 @@ export function Embudo({
             aria-label="Responsable"
             value={filtros.responsable}
             onChange={(e) => cambiarFiltros({ ...filtros, responsable: e.target.value })}
-            className={cn(selectClase, "h-10 w-auto min-w-44")}
+            className={cn(selectClase, "h-10 w-auto max-w-full min-w-0 sm:min-w-44")}
           >
             <option value="todos">Todos los responsables</option>
             <option value="sin">Sin asignar</option>
@@ -271,22 +344,6 @@ export function Embudo({
             ))}
           </select>
         )}
-        <Interruptor activo={filtros.soloVencidos} onClick={() => cambiarFiltros({ ...filtros, soloVencidos: !filtros.soloVencidos })}>
-          Solo vencidos
-        </Interruptor>
-        <Interruptor activo={filtros.citasHoy} onClick={() => cambiarFiltros({ ...filtros, citasHoy: !filtros.citasHoy })}>
-          Citas hoy
-        </Interruptor>
-        {filtros.pagoInformado && (
-          <Interruptor activo onClick={() => cambiarFiltros({ ...filtros, pagoInformado: false })}>
-            Pago informado <X className="size-3.5" aria-hidden />
-          </Interruptor>
-        )}
-        <div className="ml-auto flex gap-2" aria-label="Contadores" role="group">
-          <Contador icono={<Siren className="size-4" aria-hidden />} titulo="Vencidos" n={c.vencidos} alerta />
-          <Contador icono={<TimerReset className="size-4" aria-hidden />} titulo="Vencen hoy" n={c.vencenHoy} />
-          <Contador icono={<CalendarClock className="size-4" aria-hidden />} titulo="Citas hoy" n={c.citasHoy} />
-        </div>
       </div>
 
       <p
@@ -301,8 +358,10 @@ export function Embudo({
       </p>
 
       {/* Escritorio: tablero con arrastrar y soltar (mouse, toque y teclado) */}
-      <div className="hidden md:block">
+      <div className="hidden min-w-0 gap-4 md:grid md:grid-cols-[minmax(0,1fr)]">
         <DndContext
+          // Id estable: sin él, dnd-kit numera sus textos de ayuda con un contador global y no coinciden servidor y navegador
+          id={`${ids}-dnd`}
           sensors={sensores}
           collisionDetection={colision}
           onDragStart={alEmpezar}
@@ -327,33 +386,49 @@ export function Embudo({
             },
           }}
         >
-          <section aria-label="Embudo" className="-mx-1 overflow-x-auto px-1 pb-3">
-            <div className="flex min-w-max gap-3">
+          <section aria-label="Embudo">
+            <Desplazable etiqueta="columnas del embudo">
               {columnas.map((col) => (
-                <ColumnaDestino key={col.etapa} etapa={col.etapa} n={col.filas.length} bonos={esAdmin ? col.bonos : null} activo={activo} esAdmin={esAdmin}>
+                <ColumnaDestino
+                  key={col.etapa}
+                  etapa={col.etapa}
+                  n={col.filas.length}
+                  bonos={esAdmin ? col.bonos : null}
+                  activo={activo}
+                  esAdmin={esAdmin}
+                  angosta={col.etapa === "no_requiere_capacitacion"}
+                  cierre={col.etapa === "no_requiere_capacitacion"}
+                >
                   {col.filas.map((r) => (
                     <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
                   ))}
                 </ColumnaDestino>
               ))}
-            </div>
+            </Desplazable>
           </section>
 
-          <section aria-labelledby={`${ids}-fuera`} className="grid gap-2">
+          <section aria-labelledby={`${ids}-fuera`} className="grid min-w-0 gap-2">
             <h2 id={`${ids}-fuera`} className="text-xs font-black tracking-[0.14em] text-muted-foreground uppercase">
-              No efectivos y cierres sin capacitación
+              No efectivos{esAdmin && " · fuera del embudo"}
             </h2>
-            <div className="-mx-1 overflow-x-auto px-1 pb-3">
-              <div className="flex min-w-max gap-3">
-                {columnasFuera.map((col) => (
-                  <ColumnaDestino key={col.etapa} etapa={col.etapa} n={col.filas.length} bonos={null} activo={activo} esAdmin={esAdmin} angosta>
+            <Desplazable etiqueta="columnas de no efectivos">
+              {columnasFuera.map((col) => (
+                <ColumnaDestino key={col.etapa} etapa={col.etapa} n={col.filas.length} bonos={null} activo={activo} esAdmin={esAdmin} angosta>
+                  {col.filas.map((r) => (
+                    <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
+                  ))}
+                </ColumnaDestino>
+              ))}
+              {columnasCliente.map((col) => (
+                <div key={col.etapa} className="flex gap-3 border-l border-dashed border-white/15 pl-3">
+                  <ColumnaDestino etapa={col.etapa} n={col.filas.length} bonos={null} activo={activo} esAdmin={esAdmin} angosta>
                     {col.filas.map((r) => (
                       <TarjetaArrastrable key={r.referido_id} r={r} {...tarjetaProps} />
                     ))}
                   </ColumnaDestino>
-                ))}
-              </div>
-            </div>
+                </div>
+              ))}
+            </Desplazable>
           </section>
 
           <DragOverlay dropAnimation={null}>{activo ? <ContenidoTarjeta r={activo} c={contexto} arrastrando /> : null}</DragOverlay>
@@ -361,11 +436,11 @@ export function Embudo({
       </div>
 
       {/* Celular: pestañas por etapa y botón «Siguiente paso» (sin arrastrar) */}
-      <div className="grid gap-3 md:hidden">
+      <div className="grid min-w-0 gap-3 md:hidden">
         <nav aria-label="Etapas" className="-mx-4 snap-x overflow-x-auto px-4 pb-1">
           <div role="tablist" className="flex w-max gap-1.5">
             {[...columnas.map((col) => ({ id: col.etapa as Etapa | "fuera", titulo: tituloCorto(col.etapa), n: col.filas.length })),
-              { id: "fuera" as const, titulo: "No efectivos", n: columnasFuera.reduce((s, col) => s + col.filas.length, 0) }].map((p) => {
+              { id: "fuera" as const, titulo: "No efectivos", n: [...columnasFuera, ...columnasCliente].reduce((s, col) => s + col.filas.length, 0) }].map((p) => {
               const sel = pestana === p.id;
               return (
                 <button
@@ -390,7 +465,7 @@ export function Embudo({
         </nav>
         <div id={`${ids}-panel`} role="tabpanel" className="grid gap-3">
           {pestana === "activado" && <p className="text-xs text-muted-foreground">{MENSAJE_ACTIVADO}.</p>}
-          {(pestana === "fuera" ? columnasFuera : columnas.filter((col) => col.etapa === pestana)).map((col) =>
+          {(pestana === "fuera" ? [...columnasFuera, ...columnasCliente] : columnas.filter((col) => col.etapa === pestana)).map((col) =>
             col.filas.length === 0 ? (
               pestana === "fuera" ? null : (
                 <p key={col.etapa} className="py-8 text-center text-sm text-muted-foreground">
@@ -423,7 +498,7 @@ export function Embudo({
               </div>
             ),
           )}
-          {pestana === "fuera" && columnasFuera.every((col) => col.filas.length === 0) && (
+          {pestana === "fuera" && [...columnasFuera, ...columnasCliente].every((col) => col.filas.length === 0) && (
             <p className="py-8 text-center text-sm text-muted-foreground">No hay referidos aquí.</p>
           )}
         </div>
@@ -461,26 +536,146 @@ export function Embudo({
   );
 }
 
-function Interruptor({ activo, onClick, children }: { activo: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Button variant={activo ? "default" : "outline"} size="sm" aria-pressed={activo} onClick={onClick} className="h-10">
-      {children}
-    </Button>
+/**
+ * Contador del encabezado. Con onClick funciona como filtro (aria-pressed):
+ * así «Vencidos» y «Citas hoy» aparecen una sola vez, con su número.
+ */
+function Contador({
+  icono,
+  titulo,
+  n,
+  alerta = false,
+  destacado = false,
+  activo = false,
+  onClick,
+}: {
+  icono: React.ReactNode;
+  titulo: string;
+  n: number;
+  alerta?: boolean;
+  destacado?: boolean;
+  activo?: boolean;
+  onClick?: () => void;
+}) {
+  const clase = cn(
+    "flex h-10 items-center gap-1.5 rounded-full border border-white/15 px-3 text-xs whitespace-nowrap transition-colors",
+    alerta && n > 0 && "border-destructive/60 bg-destructive/10 text-destructive",
+    destacado && n > 0 && "border-steel-pink/60 bg-steel-pink/10 text-[#f0a8f7]",
+    onClick && "cursor-pointer hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-sea-green focus-visible:outline-none",
+    activo && "border-sea-green bg-sea-green/15 text-foreground ring-1 ring-sea-green",
   );
-}
-
-function Contador({ icono, titulo, n, alerta = false }: { icono: React.ReactNode; titulo: string; n: number; alerta?: boolean }) {
-  return (
-    <div
-      className={cn(
-        "flex h-10 items-center gap-1.5 rounded-full border border-white/15 px-3 text-xs",
-        alerta && n > 0 && "border-destructive/60 bg-destructive/10 text-destructive",
-      )}
-    >
+  const contenido = (
+    <>
       {icono}
       <span className="text-base font-black tabular-nums">{n}</span>
       <span>{titulo}</span>
+      {activo && <X className="size-3.5" aria-hidden />}
+    </>
+  );
+  if (!onClick) return <div className={clase}>{contenido}</div>;
+  return (
+    <button
+      type="button"
+      className={clase}
+      aria-pressed={activo}
+      title={activo ? `Quitar el filtro «${titulo}»` : `Ver solo «${titulo}»`}
+      onClick={onClick}
+    >
+      {contenido}
+    </button>
+  );
+}
+
+/**
+ * Fila de columnas que se desplaza SOLA en horizontal (la página no se
+ * mueve). Flechas ‹ › y sombras en los bordes cuando hay más columnas;
+ * también con la rueda + Shift, el trackpad y el teclado.
+ */
+function Desplazable({ etiqueta, children }: { etiqueta: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [bordes, setBordes] = useState({ izq: false, der: false });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const medir = () => {
+      const izq = el.scrollLeft > 2;
+      const der = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setBordes((b) => (b.izq === izq && b.der === der ? b : { izq, der }));
+    };
+    // Rueda + Shift en navegadores que no la convierten solos en desplazamiento horizontal
+    const rueda = (e: WheelEvent) => {
+      if (!e.shiftKey || e.deltaX !== 0 || e.deltaY === 0 || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    medir();
+    el.addEventListener("scroll", medir, { passive: true });
+    el.addEventListener("wheel", rueda, { passive: false });
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    if (el.firstElementChild) observador.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener("scroll", medir);
+      el.removeEventListener("wheel", rueda);
+      observador.disconnect();
+    };
+  }, []);
+
+  const mover = (sentido: 1 | -1) => {
+    const el = ref.current;
+    if (el) el.scrollBy({ left: sentido * Math.max(300, el.clientWidth * 0.8), behavior: "smooth" });
+  };
+
+  return (
+    <div className="relative min-w-0">
+      <div
+        ref={ref}
+        tabIndex={0}
+        role="region"
+        aria-label={`${etiqueta} (desplázate a los lados para ver más)`}
+        className="overflow-x-auto overscroll-x-contain rounded-3xl pb-3 outline-none focus-visible:ring-2 focus-visible:ring-sea-green"
+      >
+        <div className="flex w-max gap-3">{children}</div>
+      </div>
+      {/* Sombras de los bordes: hay más columnas hacia ese lado */}
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 left-0 w-12 rounded-l-3xl bg-gradient-to-r from-dark-gunmetal/90 to-transparent transition-opacity",
+          bordes.izq ? "opacity-100" : "opacity-0",
+        )}
+      />
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-3xl bg-gradient-to-l from-dark-gunmetal/90 to-transparent transition-opacity",
+          bordes.der ? "opacity-100" : "opacity-0",
+        )}
+      />
+      {bordes.izq && (
+        <FlechaDesplazar lado="izq" onClick={() => mover(-1)} />
+      )}
+      {bordes.der && (
+        <FlechaDesplazar lado="der" onClick={() => mover(1)} />
+      )}
     </div>
+  );
+}
+
+function FlechaDesplazar({ lado, onClick }: { lado: "izq" | "der"; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={lado === "izq" ? "Ver columnas anteriores" : "Ver más columnas"}
+      className={cn(
+        "absolute top-6 z-10 grid size-9 place-items-center rounded-full border border-white/20 bg-[#223142]/95 shadow-lg backdrop-blur hover:bg-[#2b3d52] focus-visible:ring-2 focus-visible:ring-sea-green focus-visible:outline-none",
+        lado === "izq" ? "left-1" : "right-1",
+      )}
+    >
+      {lado === "izq" ? <ChevronLeft className="size-5" aria-hidden /> : <ChevronRight className="size-5" aria-hidden />}
+    </button>
   );
 }
 
@@ -491,6 +686,7 @@ function ColumnaDestino({
   activo,
   esAdmin,
   angosta = false,
+  cierre = false,
   children,
 }: {
   etapa: Etapa;
@@ -499,6 +695,8 @@ function ColumnaDestino({
   activo: FilaComercial | null;
   esAdmin: boolean;
   angosta?: boolean;
+  /** Cierre exitoso junto a «Capacitado» (borde punteado) */
+  cierre?: boolean;
   children: React.ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: etapa });
@@ -513,6 +711,7 @@ function ColumnaDestino({
       className={cn(
         "flex max-h-[calc(100dvh-14rem)] flex-col rounded-3xl border border-white/8 bg-white/[0.03] transition-colors",
         angosta ? "w-60" : "w-72",
+        cierre && "border-dashed border-sea-green/30",
         activo && valido && "border-sea-green/60 bg-sea-green/5",
         isOver && valido && "border-sea-green bg-sea-green/10",
         isOver && m?.tipo === "bloqueado" && "border-destructive/70 bg-destructive/10",

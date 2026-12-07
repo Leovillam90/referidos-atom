@@ -1,13 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
-import { BarChart3, Download, MessageSquareText } from "lucide-react";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
-import { buttonVariants } from "@/components/ui/button";
 import { LINK_AGENDA_CAPACITACION, LINK_VIDEOS_ACTIVACION } from "@/lib/config-programa";
 import { exigirAccesoComercial } from "@/lib/comercial/acceso";
 import { momentoConsulta } from "@/lib/comercial/fechas";
-import { filtrosAUrl, leerFiltros } from "@/lib/comercial/filtros";
+import { leerFiltros } from "@/lib/comercial/filtros";
 import { nombreCorto, traerEquipo, traerFilasComerciales, traerPlantillas } from "@/lib/comercial/datos";
 import { EncabezadoAdmin } from "../encabezado";
 import { Embudo } from "./embudo";
@@ -38,7 +35,6 @@ async function Contenido({ sp }: { sp: Parametros }) {
     traerPlantillas(supabase),
   ]);
   const filtros = leerFiltros(sp);
-  const pagos = filas.filter((r) => r.pago_informado_en).length;
 
   return (
     <>
@@ -46,32 +42,6 @@ async function Contenido({ sp }: { sp: Parametros }) {
         tablas={["referidos", "comercial_referidos", "comercial_citas", "comercial_notas", "comercial_pagos_informados"]}
         canal="comercial-embudo"
       />
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid gap-1">
-          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">{esAdmin ? "Embudo comercial" : "Mis referidos"}</h1>
-          <p className="text-sm text-muted-foreground">
-            Solo WhatsApp. Arrastra la tarjeta a la etapa siguiente o tócala para ver su ficha.
-          </p>
-        </div>
-        {esAdmin && (
-          <div className="flex flex-wrap gap-2">
-            {pagos > 0 && !filtros.pagoInformado && (
-              <Link href="/admin/comercial?vista=pago_informado" className={buttonVariants({ size: "sm" })}>
-                Pagos informados: {pagos}
-              </Link>
-            )}
-            <Link href="/admin/comercial/metricas" className={buttonVariants({ variant: "outline", size: "sm" })}>
-              <BarChart3 aria-hidden /> Métricas
-            </Link>
-            <Link href="/admin/comercial/plantillas" className={buttonVariants({ variant: "outline", size: "sm" })}>
-              <MessageSquareText aria-hidden /> Plantillas
-            </Link>
-            <a href={`/admin/comercial/exportar${filtrosAUrl(filtros)}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
-              <Download aria-hidden /> Exportar
-            </a>
-          </div>
-        )}
-      </div>
       <Embudo
         filas={filas}
         filtrosIniciales={filtros}

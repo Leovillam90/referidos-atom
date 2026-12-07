@@ -24,6 +24,7 @@ import {
   type Etapa,
 } from "@/lib/comercial/etapas";
 import { cuando, fechaCita, horaCita, momentoConsulta } from "@/lib/comercial/fechas";
+import { enEtapaDesde } from "@/lib/comercial/filtros";
 import { PLANTILLA_POR_ETAPA, primerNombre } from "@/lib/comercial/plantillas";
 import {
   nombreCorto,
@@ -195,7 +196,7 @@ export async function FichaContenido({ id }: { id: string }) {
                 <Dato titulo="Autorizó datos">
                   {r.autorizado_en ? `${formatoFechaHoraIso(r.autorizado_en)} · versión ${r.version_politica ?? "—"}` : "—"}
                 </Dato>
-                <Dato titulo="En esta etapa desde">{formatoFechaHoraIso(ficha.etapa_desde)}</Dato>
+                <Dato titulo="En esta etapa desde">{formatoFechaHoraIso(new Date(enEtapaDesde(ficha)).toISOString())}</Dato>
                 {admin && (
                   <>
                     <Dato titulo="Cuenta Dropi">{admin.cuenta_dropi}</Dato>
