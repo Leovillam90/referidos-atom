@@ -5673,7 +5673,7 @@ returns table (
   ultimo_contacto_en timestamptz, ultima_gestion_en timestamptz, creado_en timestamptz,
   estado_bono text, bono_estimado numeric, pago_informado_en timestamptz, plazo_desde timestamptz,
   plazo_vence_en timestamptz, cita_inicio timestamptz, cita_tipo text, intentos_sin_respuesta int,
-  sugerir_no_contesta boolean)
+  sugerir_no_contesta boolean, activado_en timestamptz)
 language plpgsql
 stable
 security definer
@@ -5701,7 +5701,12 @@ begin
            public.comercial_vence_en(c),
            ci.inicio, ci.tipo,
            c.intentos_sin_respuesta,
-           c.intentos_sin_respuesta >= v_intentos and public.comercial_grupo_etapa(c.etapa) = 'proceso'
+           c.intentos_sin_respuesta >= v_intentos and public.comercial_grupo_etapa(c.etapa) = 'proceso',
+           -- Cuándo quedó activado (asociado a una activación nueva no anulada): «activados este mes»
+           case when public.comercial_grupo_etapa(c.etapa) in ('activado', 'final') then
+             (select max(l.creado_en) from public.activaciones_vinculos l
+                join public.activaciones a on a.id = l.activacion_id
+               where l.referido_id = c.referido_id and a.estado <> 'anulado' and a.tipo = 'activacion_nueva') end
       from public.comercial_referidos c
       join public.referidos x on x.id = c.referido_id
       left join public.referentes f on f.id = x.referente_id

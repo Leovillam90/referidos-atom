@@ -47,6 +47,8 @@ export type FilaComercial = {
   intentos_sin_respuesta: number;
   /** El sistema sugiere «No contesta» (el comercial confirma) */
   sugerir_no_contesta: boolean;
+  /** Cuándo quedó activado (activación nueva no anulada); null si no lo está */
+  activado_en?: string | null;
   /** Citas agendadas, de la más próxima a la más lejana */
   citas: CitaResumen[];
 };
@@ -192,6 +194,35 @@ export function agruparPorColumna(filas: FilaComercial[], columnas: Etapa[], aho
     const deEsta = ordenarParaTrabajar(filas.filter((r) => r.etapa === etapa), ahora);
     return { etapa, filas: deEsta, bonos: deEsta.reduce((s, r) => s + (Number(r.bono_estimado) || 0), 0) };
   });
+}
+
+/**
+ * Tarjeta de resumen del tablero (con las filas filtradas por buscador y
+ * responsable): activados este mes (Colombia), capacitados y conversión
+ * Nuevo → Activado (los que llegaron a «Activado» sobre todos los del
+ * embudo, sin «Ya cliente»). bonosMes = bonos estimados de los activados
+ * este mes (solo el super_admin los recibe; el comercial tiene null).
+ */
+export function resumenTablero(filas: FilaComercial[], ahora = Date.now()) {
+  const mes = diaColombia(ahora).slice(0, 7);
+  const embudo = filas.filter((r) => r.etapa !== "ya_cliente");
+  const activados = embudo.filter((r) => {
+    const g = grupoEtapa(r.etapa);
+    return g === "activado" || g === "final";
+  });
+  // Sin fecha de activación (base sin actualizar): cuenta el cambio a «Activado»
+  const delMes = activados.filter((r) => {
+    const f = r.activado_en ?? (r.etapa === "activado" ? r.etapa_desde : null);
+    return f ? diaColombia(f).slice(0, 7) === mes : false;
+  });
+  return {
+    activadosMes: delMes.length,
+    bonosMes: delMes.reduce((s, r) => s + (Number(r.bono_estimado) || 0), 0),
+    capacitados: embudo.filter((r) => r.etapa === "capacitado").length,
+    activados: activados.length,
+    total: embudo.length,
+    conversion: embudo.length ? Math.round((activados.length / embudo.length) * 100) : null,
+  };
 }
 
 /** "Ana María Pérez" → "AP"; "ana.perez@atom.co" → "AP" */
