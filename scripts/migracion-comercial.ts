@@ -33,6 +33,9 @@ const ENCABEZADO = `-- =========================================================
 --      su propio estado; el plazo de «En activación» corre desde HOY. Todo
 --      queda en el historial comercial.
 --    • Resumen diario: vencidos por comercial y citas del día. Métricas.
+--    • Correos para cada comercial: resumen diario de SUS pendientes (9:00
+--      a. m.) y recordatorio 1 hora antes de cada cita (opcional), con su
+--      registro (correos_comerciales). Se activan por comercial en /admin.
 --    • NO toca bonos ni estados del bono.
 --
 --  Este archivo se genera desde supabase/schema.sql (npm run

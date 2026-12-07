@@ -498,7 +498,10 @@ export async function asignarComercial(_a: EstadoEdicion, formData: FormData): P
   };
 }
 
-/** Cambia «ve todos» o quita/reactiva el rol comercial. */
+/**
+ * Cambia «ve todos», quita/reactiva el rol comercial o activa/desactiva
+ * sus correos (resumen diario y recordatorio 1 hora antes de cada cita).
+ */
 export async function cambiarComercial(_a: EstadoAccion, formData: FormData): Promise<EstadoAccion> {
   const { supabase, esSuperAdmin } = await verificarSuperAdmin();
   if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
@@ -510,8 +513,16 @@ export async function cambiarComercial(_a: EstadoAccion, formData: FormData): Pr
     ver_todos: { p_activo: null, p_ve_todos: true },
     solo_asignados: { p_activo: null, p_ve_todos: false },
   };
-  if (!usuario.success || !cambios[accion]) return { ok: false, mensaje: "Datos no válidos." };
-  const { error } = await supabase.rpc("cambiar_comercial", { p_usuario: usuario.data, ...cambios[accion] });
+  const correos: Record<string, { p_resumen: boolean | null; p_recordatorio: boolean | null }> = {
+    resumen_si: { p_resumen: true, p_recordatorio: null },
+    resumen_no: { p_resumen: false, p_recordatorio: null },
+    recordatorio_si: { p_resumen: null, p_recordatorio: true },
+    recordatorio_no: { p_resumen: null, p_recordatorio: false },
+  };
+  if (!usuario.success || !(cambios[accion] || correos[accion])) return { ok: false, mensaje: "Datos no válidos." };
+  const { error } = correos[accion]
+    ? await supabase.rpc("cambiar_correos_comercial", { p_usuario: usuario.data, ...correos[accion] })
+    : await supabase.rpc("cambiar_comercial", { p_usuario: usuario.data, ...cambios[accion] });
   if (error) {
     logError("[admin] cambiar comercial:", error.code, error.message);
     return { ok: false, mensaje: mensajeBD(error) };

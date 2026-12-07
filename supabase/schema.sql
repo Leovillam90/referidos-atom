@@ -6611,10 +6611,13 @@ begin
 end;
 $$;
 
--- Equipo comercial para /admin (solo super_admin)
-create or replace function public.listar_comerciales()
+-- Equipo comercial para /admin (solo super_admin), con sus correos
+-- (resumen diario y recordatorio de citas) y el último resumen.
+drop function if exists public.listar_comerciales();
+create function public.listar_comerciales()
 returns table (user_id uuid, correo text, activo boolean, ve_todos boolean, creado_en timestamptz,
-               actualizado_en timestamptz, asignados int)
+               actualizado_en timestamptz, asignados int, recibe_resumen boolean, recordatorio_citas boolean,
+               ultimo_resumen jsonb)
 language plpgsql
 stable
 security definer
@@ -6626,7 +6629,13 @@ begin
   end if;
   return query
     select c.user_id, u.email::text, c.activo, c.ve_todos, c.creado_en, c.actualizado_en,
-           (select count(*)::int from public.comercial_referidos r where r.responsable_id = c.user_id)
+           (select count(*)::int from public.comercial_referidos r where r.responsable_id = c.user_id),
+           c.recibe_resumen, c.recordatorio_citas,
+           (select jsonb_build_object('fecha', e.fecha, 'estado', e.estado, 'cifras', e.cifras, 'error', e.error,
+                                      'creado_en', e.created_at)
+              from public.correos_comerciales e
+             where e.user_id = c.user_id and e.tipo = 'resumen'
+             order by e.created_at desc limit 1)
       from public.usuarios_comerciales c join auth.users u on u.id = c.user_id
      order by c.activo desc, u.email;
 end;
@@ -6731,6 +6740,196 @@ begin
          and (ci.inicio at time zone 'America/Bogota')::date = (now() at time zone 'America/Bogota')::date),
     'por_defecto', (public.reglas()).comercial_por_defecto,
     'por_defecto_activo', public.comercial_por_defecto_id() is not null);
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Correos para cada comercial (los envía el servidor; ver
+-- src/lib/resumen-comercial.ts):
+--   resumen      → 9:00 a. m., en el mismo cron del resumen del super_admin:
+--                  vencidos, vencen hoy, nuevos sin contactar y citas de hoy
+--                  de SUS referidos asignados (aunque tenga «ve_todos»).
+--                  Solo si hay algo pendiente; uno por día.
+--   recordatorio → 1 hora antes de cada cita de sus referidos (opcional,
+--                  por comercial; lo llama /api/recordatorios-citas).
+-- El super_admin activa o desactiva cada uno por comercial en /admin.
+-- Sin celulares, correos, bonos ni montos: solo nombre, etapa y qué hacer.
+-- ---------------------------------------------------------------------
+alter table public.usuarios_comerciales add column if not exists recibe_resumen boolean not null default true;
+alter table public.usuarios_comerciales add column if not exists recordatorio_citas boolean not null default false;
+
+-- Cada envío (y cada falla). Sin nombres ni datos de referidos: solo cifras.
+--   enviando       = reservado, enviándose
+--   enviado        = enviado
+--   sin_pendientes = no tenía nada pendiente: no se envió
+--   error          = falló (se puede volver a intentar)
+-- Los índices únicos impiden dos resúmenes el mismo día para la misma
+-- persona y dos recordatorios para la misma cita (a la misma hora).
+create table if not exists public.correos_comerciales (
+  id           bigint generated always as identity primary key,
+  tipo         text not null check (tipo in ('resumen', 'recordatorio')),
+  user_id      uuid not null references auth.users (id) on delete cascade,
+  fecha        date not null default ((now() at time zone 'America/Bogota')::date),
+  cita_id      uuid references public.comercial_citas (id) on delete set null,
+  cita_inicio  timestamptz,
+  estado       text not null default 'enviando'
+                 check (estado in ('enviando', 'enviado', 'sin_pendientes', 'error')),
+  cifras       jsonb,
+  error        text check (error is null or length(error) <= 1000),
+  created_at   timestamptz not null default now(),
+  terminado_en timestamptz,
+  constraint correos_comerciales_cita_check check (tipo = 'resumen' or cita_inicio is not null)
+);
+
+create unique index if not exists correos_comerciales_un_resumen_por_dia
+  on public.correos_comerciales (user_id, fecha) where tipo = 'resumen' and estado <> 'error';
+create unique index if not exists correos_comerciales_un_recordatorio
+  on public.correos_comerciales (cita_id, cita_inicio) where tipo = 'recordatorio' and estado <> 'error';
+create index if not exists correos_comerciales_usuario_idx
+  on public.correos_comerciales (user_id, tipo, created_at desc);
+
+-- Comerciales activos que reciben el resumen diario (solo el servidor).
+-- Un super_admin no está aquí: recibe el suyo.
+create or replace function public.comercial_destinatarios_resumen()
+returns table (user_id uuid, correo text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select c.user_id, lower(trim(u.email))
+    from public.usuarios_comerciales c join auth.users u on u.id = c.user_id
+   where c.activo and c.recibe_resumen and coalesce(trim(u.email), '') <> ''
+     and not exists (select 1 from public.super_admins a where a.user_id = c.user_id)
+   order by 2;
+$$;
+
+-- Lo pendiente de UN comercial (solo el servidor). Solo sus referidos
+-- asignados y nunca los que ya eran clientes. Cada referido va en UNA
+-- sola lista, en este orden: vencido → vence hoy → nuevo sin contactar
+-- (en «nuevo» y sin ningún WhatsApp registrado). Sin datos de contacto.
+create or replace function public.comercial_resumen_de(p_usuario uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_hoy date := (now() at time zone 'America/Bogota')::date;
+begin
+  return (
+    with mias as (
+      select c.referido_id, x.nombre, c.etapa, c.ultimo_contacto_en, public.comercial_vence_en(c) as vence_en,
+             (select z.inicio from public.comercial_citas z
+               where z.referido_id = c.referido_id and z.estado = 'agendada'
+               order by z.inicio limit 1) as cita_inicio,
+             exists (select 1 from public.comercial_pagos_informados pi
+                      where pi.referido_id = c.referido_id and pi.estado = 'pendiente') as pago_informado
+        from public.comercial_referidos c
+        join public.referidos x on x.id = c.referido_id
+       where c.responsable_id = p_usuario and c.etapa <> 'ya_cliente'
+    ), lista as (
+      select m.*,
+             case when m.vence_en < now() then 'vencidos'
+                  when (m.vence_en at time zone 'America/Bogota')::date = v_hoy then 'vencen_hoy'
+                  when m.etapa = 'nuevo' and m.ultimo_contacto_en is null then 'nuevos'
+             end as grupo
+        from mias m
+    )
+    select jsonb_build_object(
+      'vencidos', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'referido_id', l.referido_id, 'nombre', l.nombre, 'etapa', l.etapa, 'vence_en', l.vence_en,
+                 'cita_inicio', l.cita_inicio, 'pago_informado', l.pago_informado)
+                 order by l.vence_en, l.referido_id)
+          from lista l where l.grupo = 'vencidos'), '[]'::jsonb),
+      'vencen_hoy', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'referido_id', l.referido_id, 'nombre', l.nombre, 'etapa', l.etapa, 'vence_en', l.vence_en,
+                 'cita_inicio', l.cita_inicio, 'pago_informado', l.pago_informado)
+                 order by l.vence_en, l.referido_id)
+          from lista l where l.grupo = 'vencen_hoy'), '[]'::jsonb),
+      'nuevos', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'referido_id', l.referido_id, 'nombre', l.nombre, 'etapa', l.etapa, 'vence_en', l.vence_en,
+                 'cita_inicio', l.cita_inicio, 'pago_informado', l.pago_informado)
+                 order by l.vence_en nulls last, l.referido_id)
+          from lista l where l.grupo = 'nuevos'), '[]'::jsonb),
+      'citas_hoy', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'cita_id', ci.id, 'referido_id', ci.referido_id, 'nombre', x.nombre, 'etapa', c.etapa,
+                 'tipo', ci.tipo, 'inicio', ci.inicio, 'duracion_min', ci.duracion_min)
+                 order by ci.inicio, ci.id)
+          from public.comercial_citas ci
+          join public.comercial_referidos c on c.referido_id = ci.referido_id
+          join public.referidos x on x.id = ci.referido_id
+         where ci.estado = 'agendada' and c.responsable_id = p_usuario and c.etapa <> 'ya_cliente'
+           and (ci.inicio at time zone 'America/Bogota')::date = v_hoy), '[]'::jsonb)));
+end;
+$$;
+
+-- Citas que empiezan antes de p_hasta (y todavía no) de los comerciales con
+-- el recordatorio activado, sin recordatorio enviado para esa hora (solo el
+-- servidor). Si la cita se cambia de hora, se vuelve a recordar.
+create or replace function public.comercial_recordatorios_pendientes(p_hasta timestamptz)
+returns table (cita_id uuid, inicio timestamptz, tipo text, duracion_min int, referido_id uuid, nombre text,
+               etapa text, user_id uuid, correo text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select ci.id, ci.inicio, ci.tipo, ci.duracion_min, ci.referido_id, x.nombre, c.etapa, uc.user_id, lower(trim(u.email))
+    from public.comercial_citas ci
+    join public.comercial_referidos c on c.referido_id = ci.referido_id
+    join public.referidos x on x.id = ci.referido_id
+    join public.usuarios_comerciales uc on uc.user_id = c.responsable_id
+    join auth.users u on u.id = uc.user_id
+   where ci.estado = 'agendada' and ci.inicio > now() and ci.inicio <= p_hasta
+     and c.etapa <> 'ya_cliente'
+     and uc.activo and uc.recordatorio_citas and coalesce(trim(u.email), '') <> ''
+     and not exists (select 1 from public.super_admins a where a.user_id = uc.user_id)
+     and not exists (select 1 from public.correos_comerciales e
+                      where e.tipo = 'recordatorio' and e.cita_id = ci.id and e.cita_inicio = ci.inicio
+                        and e.estado <> 'error')
+   order by ci.inicio, ci.id;
+$$;
+
+-- El super_admin activa o desactiva los correos de un comercial (null = no
+-- cambia). Queda en el historial del rol comercial.
+create or replace function public.cambiar_correos_comercial(p_usuario uuid, p_resumen boolean, p_recordatorio boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.usuarios_comerciales;
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cambiar los correos del equipo comercial' using errcode = '42501';
+  end if;
+  select * into v from public.usuarios_comerciales where user_id = p_usuario for update;
+  if not found then
+    raise exception 'Esa persona no es del equipo comercial' using errcode = 'P0002';
+  end if;
+  if v.recibe_resumen is not distinct from coalesce(p_resumen, v.recibe_resumen)
+     and v.recordatorio_citas is not distinct from coalesce(p_recordatorio, v.recordatorio_citas) then
+    raise exception 'No hay cambios para guardar' using errcode = '22023';
+  end if;
+  update public.usuarios_comerciales
+     set recibe_resumen = coalesce(p_resumen, recibe_resumen),
+         recordatorio_citas = coalesce(p_recordatorio, recordatorio_citas),
+         actualizado_por = auth.uid(), actualizado_en = now()
+   where user_id = p_usuario;
+  insert into public.usuarios_comerciales_historial (user_id, correo, usuario_id, usuario_correo, accion, detalle)
+  values (p_usuario, (select u.email from auth.users u where u.id = p_usuario), auth.uid(), auth.jwt() ->> 'email',
+          'Correos cambiados',
+          jsonb_build_object(
+            'resumen_diario', jsonb_build_object('antes', v.recibe_resumen, 'despues', coalesce(p_resumen, v.recibe_resumen)),
+            'recordatorio_citas', jsonb_build_object('antes', v.recordatorio_citas,
+                                                     'despues', coalesce(p_recordatorio, v.recordatorio_citas))));
 end;
 $$;
 
@@ -6958,6 +7157,8 @@ alter table public.comercial_plantillas enable row level security;
 alter table public.usuarios_comerciales enable row level security;
 alter table public.usuarios_comerciales_historial enable row level security;
 alter table public.comercial_pagos_informados enable row level security;
+-- Registro de correos al equipo: solo el servidor (sin políticas para nadie más)
+alter table public.correos_comerciales enable row level security;
 
 drop policy if exists "super_admin ve fichas comerciales" on public.comercial_referidos;
 drop policy if exists "super_admin ve notas comerciales"  on public.comercial_notas;
@@ -7002,6 +7203,8 @@ grant select, insert, update, delete on public.comercial_referidos, public.comer
                 public.comercial_pagos_informados to service_role;
 grant select, insert on public.comercial_historial, public.usuarios_comerciales_historial to service_role;
 revoke update, delete, truncate on public.comercial_historial from service_role;
+revoke all on public.correos_comerciales from anon, authenticated;
+grant select, insert, update, delete on public.correos_comerciales to service_role;
 revoke all on all sequences in schema public from anon, authenticated;
 
 -- Funciones internas: nadie las llama desde la app
@@ -7021,6 +7224,13 @@ revoke all on function public.comercial_grupo_etapa(text)                 from p
 -- Solo el servidor (resumen diario)
 revoke all on function public.comercial_alertas_resumen()                  from public, anon, authenticated;
 grant execute on function public.comercial_alertas_resumen()  to service_role;
+-- Solo el servidor (correos del equipo comercial)
+revoke all on function public.comercial_destinatarios_resumen()              from public, anon, authenticated;
+revoke all on function public.comercial_resumen_de(uuid)                     from public, anon, authenticated;
+revoke all on function public.comercial_recordatorios_pendientes(timestamptz) from public, anon, authenticated;
+grant execute on function public.comercial_destinatarios_resumen()           to service_role;
+grant execute on function public.comercial_resumen_de(uuid)                  to service_role;
+grant execute on function public.comercial_recordatorios_pendientes(timestamptz) to service_role;
 -- Las usan las políticas RLS (authenticated las ejecuta al leer)
 revoke all on function public.es_comercial()                               from public, anon;
 revoke all on function public.comercial_ve_todos()                         from public, anon;
@@ -7047,6 +7257,7 @@ revoke all on function public.comercial_equipo()                           from 
 revoke all on function public.asignar_comercial(text, boolean)             from public, anon;
 revoke all on function public.cambiar_comercial(uuid, boolean, boolean)    from public, anon;
 revoke all on function public.listar_comerciales()                         from public, anon;
+revoke all on function public.cambiar_correos_comercial(uuid, boolean, boolean) from public, anon;
 revoke all on function public.comercial_cambiar_responsable(uuid, uuid, text) from public, anon;
 revoke all on function public.actualizar_reglas_comercial(text, int, int, int, int, int) from public, anon;
 
@@ -7068,6 +7279,7 @@ grant execute on function public.comercial_equipo()                           to
 grant execute on function public.asignar_comercial(text, boolean)             to authenticated;
 grant execute on function public.cambiar_comercial(uuid, boolean, boolean)    to authenticated;
 grant execute on function public.listar_comerciales()                         to authenticated;
+grant execute on function public.cambiar_correos_comercial(uuid, boolean, boolean) to authenticated;
 grant execute on function public.comercial_cambiar_responsable(uuid, uuid, text) to authenticated;
 grant execute on function public.actualizar_reglas_comercial(text, int, int, int, int, int) to authenticated;
 
@@ -7121,7 +7333,8 @@ as $$
                         'lotes_activaciones','lotes_activaciones_filas','activaciones','activaciones_vinculos',
                         'notas_ajuste_pago','bitacora_activaciones','dominios_correo_temporales',
                         'comercial_referidos','comercial_notas','comercial_citas','comercial_historial','comercial_plantillas',
-                        'usuarios_comerciales','usuarios_comerciales_historial','comercial_pagos_informados'])
+                        'usuarios_comerciales','usuarios_comerciales_historial','comercial_pagos_informados',
+                        'correos_comerciales'])
            with ordinality as t(nombre, orden)
       left join pg_class c on c.relname = t.nombre and c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
     ),
@@ -7142,7 +7355,8 @@ as $$
         'referidos.nombre_parcial','reglas_programa.comercial_por_defecto','reglas_programa.comercial_horas_contactar',
         'comercial_referidos.plazo_desde','reglas_programa.comercial_dias_activacion',
         'reglas_programa.comercial_intentos_no_contesta','comercial_referidos.etapa_previa',
-        'comercial_referidos.intentos_sin_respuesta'
+        'comercial_referidos.intentos_sin_respuesta','usuarios_comerciales.recibe_resumen',
+        'usuarios_comerciales.recordatorio_citas'
       ]) as x(col)
       where not exists (
         select 1 from information_schema.columns ic
@@ -7181,7 +7395,8 @@ as $$
         'comercial_cita_ics','comercial_puede_ver','es_comercial','asignar_comercial','cambiar_comercial','listar_comerciales',
         'comercial_informar_pago','comercial_descartar_pago_informado',
         'comercial_vence_en','comercial_asignar_pendientes','comercial_cambiar_responsable',
-        'actualizar_reglas_comercial','comercial_alertas_resumen'
+        'actualizar_reglas_comercial','comercial_alertas_resumen','comercial_destinatarios_resumen','comercial_resumen_de',
+        'comercial_recordatorios_pendientes','cambiar_correos_comercial'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (

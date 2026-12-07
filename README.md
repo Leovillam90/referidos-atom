@@ -396,7 +396,7 @@ Una vez al día (6:00 a. m. hora Colombia), Vercel llama a `/api/tareas-diarias`
 2. **Correo al referente** por cada bono que pasó a *por pagar* (una sola vez por bono).
 3. **Borrado** de los archivos de carga de activaciones de más de 90 días.
 
-El **correo diario de pagos** para los super_admin es otro cron (`/api/resumen-admin`, 9:00 a. m.).
+El **correo diario de pagos** para los super_admin y **«Tu gestión de hoy»** para cada comercial salen de otro cron (`/api/resumen-admin`, 9:00 a. m.).
 
 ### Correos al referente
 
@@ -419,6 +419,38 @@ Todos los días a las **9:00 a. m. hora Colombia** (`/api/resumen-admin`, segund
 - **Registro**: cada envío queda en la tabla `resumenes_admin` (fecha, destinatarios, cifras) y la base impide enviarlo dos veces el mismo día. Si falla, se ve en /admin y se puede volver a intentar ese día.
 - **Modo prueba**: con `RESUMEN_ADMIN_MODO_PRUEBA=true` aparece en /admin el botón **Enviarme una prueba ahora**: lo envía solo al super_admin que lo presiona, aunque no haya pendientes, y no cuenta como el envío del día.
 - En el plan Hobby de Vercel los cron se ejecutan dentro de la hora indicada (entre 9:00 y 9:59 a. m.).
+
+### Correos del equipo comercial
+
+**«Tu gestión de hoy»**: en el mismo cron de las 9:00 a. m. (`/api/resumen-admin`), después del resumen de los super_admin (si uno falla, el otro sale igual):
+
+- **A cada comercial activo** que lo tenga activado (por defecto, activado). El super_admin lo activa o desactiva por comercial en /admin → *Equipo comercial*, donde también ve **Último envío: fecha — enviado / sin pendientes / FALLÓ**. Un super_admin no lo recibe (recibe el suyo).
+- **Solo sus referidos asignados**, aunque tenga «Que vea todos», y nunca los que ya eran clientes.
+- **Contenido**, cada referido en una sola sección y con enlace a su ficha: 🔴 **Vencidos** (plazo de la etapa pasado: 72 h para contactar, 5 días para agendar…), 🟡 **Vencen hoy**, 🆕 **Nuevos sin contactar** (en *Nuevo* y sin ningún WhatsApp registrado) y 📅 **Citas de hoy** (presentaciones y capacitaciones, con la hora). Cada uno con su etapa y qué hay que hacer (la misma frase del «siguiente paso» de la ficha). Máximo 25 por sección («y N más»). Botón **Abrir mi embudo**.
+- **Asunto**: `Tu gestión de hoy: [X] pendientes y [Y] citas`. **Solo si hay algo**: si no tiene pendientes ni citas, no se envía.
+- **Privacidad**: sin celulares, correos, bonos ni montos; nombre parcial ("Ana P."). Todo lo demás está en la ficha, después de iniciar sesión.
+- **Registro**: cada envío y cada falla quedan en la tabla `correos_comerciales` (solo cifras). La base impide dos resúmenes el mismo día a la misma persona; si falló, se puede volver a intentar ese día. Las fallas también quedan en *Salud del sistema* de /admin.
+
+**Recordatorio 1 hora antes de cada cita** (opcional, por comercial; por defecto, desactivado; se activa en /admin → *Equipo comercial*): un correo con la hora, el tipo de cita y el enlace a la ficha. Una vez por cita (otra vez si se cambia la hora). Lo envía `/api/recordatorios-citas`, que hay que **llamar cada 15 minutos** con `Authorization: Bearer <CRON_SECRET>`. El plan Hobby de Vercel solo permite cron diarios, así que se programa en Supabase (gratis):
+
+1. Supabase → *Database → Extensions*: activa `pg_cron` y `pg_net`.
+2. *Project Settings → Vault* (o en el SQL Editor): guarda el `CRON_SECRET` con el nombre `cron_secret`:
+   `select vault.create_secret('<el mismo CRON_SECRET de Vercel>', 'cron_secret');`
+3. En el SQL Editor:
+
+   ```sql
+   select cron.schedule('recordatorios-citas', '*/15 * * * *', $$
+     select net.http_get(
+       url := 'https://referidos.atomsolutionsdata.com/api/recordatorios-citas',
+       headers := jsonb_build_object('Authorization', 'Bearer ' ||
+         (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')),
+       timeout_milliseconds := 30000);
+   $$);
+   ```
+
+   Para quitarlo: `select cron.unschedule('recordatorios-citas');`. Si cambias el `CRON_SECRET` en Vercel, cámbialo también en el Vault.
+
+Sin ese paso, activar el recordatorio no envía nada (el resumen de las 9:00 sí funciona).
 
 > **Siempre que actualices el proyecto:** vuelve a ejecutar todo `supabase/schema.sql` en el SQL Editor. Se puede ejecutar varias veces sin problema y no borra datos.
 

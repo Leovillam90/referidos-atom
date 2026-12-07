@@ -40,7 +40,10 @@ export function FormularioAsignarComercial() {
   );
 }
 
-/** Un botón: «que vea todos», «solo sus asignados», quitar o devolver el acceso. */
+/**
+ * Un botón: «que vea todos», «solo sus asignados», quitar o devolver el
+ * acceso, o activar/desactivar sus correos.
+ */
 export function AccionComercial({
   usuario,
   accion,
@@ -48,7 +51,15 @@ export function AccionComercial({
   confirmar,
 }: {
   usuario: string;
-  accion: "quitar" | "reactivar" | "ver_todos" | "solo_asignados";
+  accion:
+    | "quitar"
+    | "reactivar"
+    | "ver_todos"
+    | "solo_asignados"
+    | "resumen_si"
+    | "resumen_no"
+    | "recordatorio_si"
+    | "recordatorio_no";
   texto: string;
   confirmar?: string;
 }) {
