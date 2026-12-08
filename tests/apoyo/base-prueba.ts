@@ -166,7 +166,12 @@ export async function crearReferido(
   return r;
 }
 
-/** Resultado del cruce para un referido, en el formato que recibe aplicar_cruce(). */
+/**
+ * Datos de activación que llegan para un referido (como llegaban de la
+ * antigua hoja de afiliados). La función aplicar_cruce() ya no existe: las
+ * pruebas de las reglas del bono escriben estos datos directo en la fila y
+ * el disparador calcular_bono_referido hace el resto, igual que antes.
+ */
 export type FilaCruce = {
   id: string;
   en_hoja: boolean;
@@ -178,11 +183,45 @@ export type FilaCruce = {
   telefono_hoja: string | null;
 };
 
+const SQL_DATOS_ACTIVACION = `
+  update public.referidos r
+     set hoja_identificadores = case
+           when r.bono_fijado_en is not null and r.hoja_identificadores is not null then r.hoja_identificadores
+           when d.en_hoja and cardinality(h.ids) > 0 then h.ids
+           else r.hoja_identificadores end,
+         en_hoja       = d.en_hoja,
+         afiliado_atom = d.activo,
+         cruce_por     = d.cruce_por,
+         plan_hoja     = d.plan_hoja,
+         fecha_activacion_hoja = d.fecha_hoja,
+         cliente_previo = coalesce(r.cliente_previo,
+           d.en_hoja and (
+             now() - r.created_at < interval '15 minutes'
+             or d.fecha_hoja is null
+             or d.fecha_hoja < (r.created_at at time zone 'America/Bogota')::date)),
+         fecha_activacion_detectada = coalesce(r.fecha_activacion_detectada, case when d.activo then now() end),
+         fecha_activacion = coalesce(r.fecha_activacion, case when d.activo then
+           coalesce(d.fecha_hoja::timestamp at time zone 'America/Bogota', now()) end),
+         fecha_activacion_origen = coalesce(r.fecha_activacion_origen, case when d.activo then
+           case when d.fecha_hoja is not null then 'hoja' else 'cruce' end end),
+         activo_desde = case when d.activo then coalesce(r.activo_desde,
+           case when r.fecha_activacion_detectada is null
+                then coalesce(d.fecha_hoja::timestamp at time zone 'America/Bogota', now())
+                else now() end) end,
+         cruce_actualizado_en = now()
+    from jsonb_to_recordset($1::jsonb) as d(
+      id uuid, en_hoja boolean, activo boolean, cruce_por public.metodo_cruce, plan_hoja text, fecha_hoja date,
+      correo_hoja text, telefono_hoja text)
+    cross join lateral (select public.identificadores_persona(d.correo_hoja, d.telefono_hoja, null) as ids) h
+   where r.id = d.id
+     and not r.editado_manual
+     and r.estado_bono not in ('pagado', 'vencido', 'ya_cliente')
+     and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = r.id)
+  returning r.id`;
+
 export async function aplicarCruce(b: BasePrueba, filas: FilaCruce[]) {
-  const [r] = await b.como<{ n: number }>({ rol: "service_role" }, `select public.aplicar_cruce($1::jsonb) as n`, [
-    JSON.stringify(filas),
-  ]);
-  return r.n;
+  const r = await b.sql(SQL_DATOS_ACTIVACION, [JSON.stringify(filas)]);
+  return r.length;
 }
 
 export async function leerReferido(b: BasePrueba, id: string) {

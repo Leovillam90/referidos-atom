@@ -1,5 +1,6 @@
 "use client";
 
+import type { MiembroEquipo } from "@/lib/comercial/datos";
 import Link from "next/link";
 import { useActionState, useEffect, useId, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { Dialog } from "@base-ui/react/dialog";
@@ -50,7 +51,7 @@ import { FormularioResponsable } from "./formularios";
 
 const inicial: EstadoComercial = { ok: false };
 
-export function Mensaje({ estado }: { estado: EstadoComercial | null }) {
+function Mensaje({ estado }: { estado: EstadoComercial | null }) {
   if (!estado?.mensaje) return null;
   return (
     <p role={estado.ok ? "status" : "alert"} className={estado.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
@@ -145,7 +146,7 @@ function suscribirPendiente(avisar: () => void) {
 }
 
 /** ¿Hay un «¿Qué pasó?» pendiente para este referido? */
-export function useWhatsAppPendiente(referidoId: string) {
+function useWhatsAppPendiente(referidoId: string) {
   // En el servidor no hay sessionStorage: false (sin desajuste al hidratar)
   return useSyncExternalStore(suscribirPendiente, () => leerPendiente(`wa-pendiente-${referidoId}`), () => false);
 }
@@ -166,7 +167,7 @@ export type DatosWhatsApp = {
  * un toque. Si responde «No interesado» en el embudo, ofrece marcarlo con
  * su motivo.
  */
-export function PanelWhatsApp({ d, alTerminar }: { d: DatosWhatsApp; alTerminar?: () => void }) {
+function PanelWhatsApp({ d, alTerminar }: { d: DatosWhatsApp; alTerminar?: () => void }) {
   const ids = useId();
   const clavePendiente = `wa-pendiente-${d.referidoId}`;
   const [clave, setClave] = useState<ClavePlantilla>(d.sugerida);
@@ -767,7 +768,7 @@ export function MenuSecundario({
 }: {
   f: DatosFicha;
   esAdmin: boolean;
-  equipo: { user_id: string; correo: string; rol: "super_admin" | "comercial" }[];
+  equipo: MiembroEquipo[];
 }) {
   const [abierto, setAbierto] = useState(false);
   const [opcion, setOpcion] = useState<Opcion | null>(null);

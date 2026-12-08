@@ -17,10 +17,9 @@ import ExcelJS from "exceljs";
 import { Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
 
 export const MAX_BYTES_ARCHIVO = 10 * 1024 * 1024;
-export const MAX_ARCHIVOS_ZIP = 20;
-export const MAX_BYTES_DESCOMPRIMIDO = 50 * 1024 * 1024;
+const MAX_ARCHIVOS_ZIP = 20;
+const MAX_BYTES_DESCOMPRIMIDO = 50 * 1024 * 1024;
 
-export const EXTENSIONES_PERMITIDAS = [".xlsx", ".csv", ".zip"] as const;
 export type TipoArchivo = "xlsx" | "csv" | "zip";
 
 /** Tipo de contenido con que se sube cada extensión al bucket (el bucket solo acepta estos). */

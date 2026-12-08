@@ -12,7 +12,7 @@ export function diaColombia(fecha: Date | string | number = new Date()) {
 }
 
 /** "HH:MM" en Colombia. */
-export function horaColombia(fecha: Date | string | number) {
+function horaColombia(fecha: Date | string | number) {
   return new Date(new Date(fecha).getTime() - DESFASE_MS).toISOString().slice(11, 16);
 }
 
@@ -35,11 +35,6 @@ export function localColombiaAIso(valor: string | null | undefined): string | nu
 export function isoALocalColombia(iso: string | null | undefined) {
   if (!iso) return "";
   return `${diaColombia(iso)}T${horaColombia(iso)}`;
-}
-
-/** Inicio (00:00 en Colombia) de un día "AAAA-MM-DD", en milisegundos. */
-export function inicioDia(dia: string) {
-  return Date.parse(`${dia}T00:00:00Z`) + DESFASE_MS;
 }
 
 /** Lunes y domingo ("AAAA-MM-DD") de la semana en curso en Colombia. */

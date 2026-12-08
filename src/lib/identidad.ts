@@ -48,7 +48,7 @@ export function normalizarDropi(valor: string | null | undefined): string | null
  * Si la cuenta Dropi parece un teléfono ("+57 310 482 7756"), también se
  * compara como teléfono, en el formato estándar ("573104827756"). Si no, null.
  */
-export function normalizarDropiTelefono(valor: string | null | undefined): string | null {
+function normalizarDropiTelefono(valor: string | null | undefined): string | null {
   const v = (valor ?? "").replace(/\s/g, "");
   if (!/^\+?[0-9().-]+$/.test(v)) return null;
   const tel = normalizarTelefono(v);

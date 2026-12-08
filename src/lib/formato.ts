@@ -31,5 +31,3 @@ export function formatoFechaHoraIso(iso: string | null | undefined) {
     .slice(0, 16);
 }
 
-/** 573104827756 → +57 310 482 7756 (la función única está en telefono.ts) */
-export { formatoTelefono } from "./telefono";

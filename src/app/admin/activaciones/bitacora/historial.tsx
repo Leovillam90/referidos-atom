@@ -40,7 +40,7 @@ const MOTIVOS: Record<string, string> = {
  * Intento rechazado: qué campos fallaron y por qué (los valores llegan
  * tapados, ej. a•••@gmial.com; en la carga masiva no se guardan).
  */
-export function detalleRechazo(e: Pick<EntradaBitacora, "accion" | "despues">): string[] {
+function detalleRechazo(e: Pick<EntradaBitacora, "accion" | "despues">): string[] {
   if (e.accion !== "intento_rechazado" || !e.despues) return [];
   const d = e.despues as {
     origen?: string;

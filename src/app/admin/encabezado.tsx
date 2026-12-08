@@ -40,10 +40,16 @@ function AccionesAdmin() {
 
 /** En la gestión comercial: el super_admin ve todo el menú; el rol comercial solo «Comercial». */
 async function AccionesSegunRol() {
-  const { rol } = await verificarAccesoComercial();
+  const { rol, usuario, nombreVisible } = await verificarAccesoComercial();
   if (rol === "super_admin") return <AccionesAdmin />;
+  const quien = nombreVisible ?? usuario?.email?.split("@")[0];
   return (
     <>
+      {quien && (
+        <span className="px-2 text-sm text-muted-foreground">
+          <span className="font-bold text-foreground">{quien}</span> · Comercial
+        </span>
+      )}
       <Link href="/admin/comercial" className={buttonVariants({ variant: "ghost", size: "sm" })}>
         Comercial
       </Link>

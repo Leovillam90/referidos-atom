@@ -28,7 +28,7 @@ import {
 /** Una reserva «enviando» más vieja que esto se dio por interrumpida (la función se cortó). */
 const RESERVA_COLGADA_MS = 15 * 60_000;
 /** Los recordatorios salen para las citas que empiezan dentro de este margen (llamando cada 15 min ≈ 1 h antes). */
-export const VENTANA_RECORDATORIO_MS = 75 * 60_000;
+const VENTANA_RECORDATORIO_MS = 75 * 60_000;
 
 type Correo = { asunto: string; texto: string; html: string };
 

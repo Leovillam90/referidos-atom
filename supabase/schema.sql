@@ -3945,94 +3945,10 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- Guardar el resultado del cruce con la Google Sheet en un solo paso.
--- Recibe una lista JSON:
---   [{id, en_hoja, activo, cruce_por, plan_hoja, fecha_hoja, correo_hoja, telefono_hoja}, ...]
---   activo     = ESTADO MANUAL es ACTIVE
---   fecha_hoja = fecha de activación de la hoja ("AAAA-MM-DD") o null
---   correo_hoja, telefono_hoja = buyer_email y TELEFONO de esa fila (la base los normaliza)
--- Si la fila de la hoja coincide con CUALQUIER identificador del
--- referente (también los que tuvo antes), el referido queda como
--- "posible_auto_referido": bono 0 y en revisión del super_admin.
--- No toca referidos editados a mano, pagados, vencidos ni ya clientes, ni
--- los que maneja el módulo de activaciones (prima el módulo).
--- Solo la puede ejecutar el servidor (clave secreta); ver permisos abajo.
+-- El cruce con la Google Sheet ya no existe: el módulo de activaciones es
+-- la única fuente. Su función se elimina (al re-ejecutar no hace nada).
 -- ---------------------------------------------------------------------
 drop function if exists public.aplicar_cruce(jsonb);
-create function public.aplicar_cruce(datos jsonb)
-returns integer
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  n integer;
-begin
-  perform set_config('app.accion', 'Cruce con la hoja', true);
-  -- Un cruce a la vez (el diario y el botón podrían coincidir)
-  perform pg_advisory_xact_lock(hashtextextended('aplicar_cruce', 0));
-  update public.referidos r
-     set -- Fila de la hoja asociada (queda fija una vez se fija el bono)
-         hoja_identificadores = case
-           when r.bono_fijado_en is not null and r.hoja_identificadores is not null then r.hoja_identificadores
-           when d.en_hoja and cardinality(h.ids) > 0 then h.ids
-           else r.hoja_identificadores end,
-         revision = coalesce(r.revision,
-           case when d.en_hoja and h.ids && f.identificadores then 'posible_auto_referido' end),
-         en_hoja       = d.en_hoja,
-         afiliado_atom = d.activo,
-         cruce_por     = d.cruce_por,
-         plan_hoja     = d.plan_hoja,
-         fecha_activacion_hoja = d.fecha_hoja,
-         -- ¿Ya era cliente? Se decide en la PRIMERA revisión: si aparece en
-         -- la hoja (con cualquier estado) justo al registrarse, o con una
-         -- fecha de activación anterior al registro.
-         cliente_previo = coalesce(r.cliente_previo,
-           d.en_hoja and (
-             now() - r.created_at < interval '15 minutes'
-             or d.fecha_hoja is null
-             or d.fecha_hoja < (r.created_at at time zone 'America/Bogota')::date)),
-         fecha_activacion_detectada = coalesce(r.fecha_activacion_detectada, case when d.activo then now() end),
-         fecha_activacion = coalesce(r.fecha_activacion, case when d.activo then
-           coalesce(d.fecha_hoja::timestamp at time zone 'America/Bogota', now()) end),
-         fecha_activacion_origen = coalesce(r.fecha_activacion_origen, case when d.activo then
-           case when d.fecha_hoja is not null then 'hoja' else 'cruce' end end),
-         -- Racha ACTIVE actual (para la permanencia). La primera empieza en
-         -- la fecha de activación; si se cae y vuelve, empieza de nuevo.
-         activo_desde = case when d.activo then coalesce(r.activo_desde,
-           case when r.fecha_activacion_detectada is null
-                then coalesce(d.fecha_hoja::timestamp at time zone 'America/Bogota', now())
-                else now() end) end,
-         cruce_actualizado_en = now()
-    from jsonb_to_recordset(datos) as d(
-      id uuid, en_hoja boolean, activo boolean, cruce_por public.metodo_cruce, plan_hoja text, fecha_hoja date,
-      correo_hoja text, telefono_hoja text)
-    cross join lateral (select public.identificadores_persona(d.correo_hoja, d.telefono_hoja, null) as ids) h
-    cross join public.referentes f
-   where r.id = d.id
-     and f.id = r.referente_id
-     and not r.editado_manual
-     and r.estado_bono not in ('pagado', 'vencido', 'ya_cliente')
-     -- Mientras conviven la hoja y el módulo de activaciones, prima el módulo
-     and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = r.id);
-  get diagnostics n = row_count;
-
-  -- Bonos YA PAGADOS en sus primeros 30 días desde la activación: si el
-  -- referido deja de estar ACTIVE (o ya no aparece en la hoja), queda la
-  -- alerta "pagado con riesgo". No cambia el estado, el bono ni el pago.
-  update public.referidos r
-     set pagado_con_riesgo_en = now()
-    from jsonb_to_recordset(datos) as d(id uuid, activo boolean)
-   where r.id = d.id
-     and r.estado_bono = 'pagado'
-     and r.pagado_con_riesgo_en is null
-     and r.afiliado_atom
-     and not coalesce(d.activo, false)
-     and now() < coalesce(r.fecha_activacion, r.bono_fijado_en) + interval '30 days'
-     and not exists (select 1 from public.activaciones_vinculos l where l.referido_id = r.id);
-  return n;
-end;
-$$;
 
 -- Revisión por tiempo (después del cruce diario y del botón "Actualizar
 -- cruce"): vencimientos, pendientes sin confirmar y permanencias cumplidas.
@@ -4865,7 +4781,6 @@ revoke all on function public.dominio_excluido(text)                            
 revoke all on function public.buscar_plan_id(text)                                   from public, anon, authenticated;
 revoke all on function public.identidad_ocupada(text[], uuid, boolean)                from public, anon, authenticated;
 revoke all on function public.bloquear_identidad(text[])                             from public, anon, authenticated;
-revoke all on function public.aplicar_cruce(jsonb)                                   from public, anon, authenticated;
 revoke all on function public.revisar_vencimientos()                                 from public, anon, authenticated;
 revoke all on function public.registrar_intento_referido(text, inet)                 from public, anon, authenticated;
 revoke all on function public.registrar_intento(text, inet, int)                     from public, anon, authenticated;
@@ -4891,7 +4806,6 @@ grant execute on function public.reglas()               to service_role;
 grant execute on function public.dominio_excluido(text) to service_role;
 grant execute on function public.buscar_plan_id(text)   to service_role;
 grant execute on function public.identidad_ocupada(text[], uuid, boolean) to service_role;
-grant execute on function public.aplicar_cruce(jsonb)   to service_role;
 grant execute on function public.revisar_vencimientos() to service_role;
 grant execute on function public.registrar_intento_referido(text, inet) to service_role;
 grant execute on function public.registrar_intento(text, inet, int) to service_role;
@@ -6520,10 +6434,11 @@ end;
 $$;
 
 -- Equipo (super_admin y comerciales activos), para elegir responsable y
--- mostrar quién hizo qué.
+-- mostrar quién hizo qué. nombre_visible = cómo se muestra el comercial
+-- («Consultor ATOM»); null = se muestra la parte del correo antes de la @.
 drop function if exists public.comercial_equipo();
 create function public.comercial_equipo()
-returns table (user_id uuid, correo text, rol text)
+returns table (user_id uuid, correo text, rol text, nombre_visible text)
 language plpgsql
 stable
 security definer
@@ -6532,10 +6447,10 @@ as $$
 begin
   perform public.comercial_exigir_equipo();
   return query
-    select a.user_id, u.email::text, 'super_admin'::text
+    select a.user_id, u.email::text, 'super_admin'::text, null::text
       from public.super_admins a join auth.users u on u.id = a.user_id
     union all
-    select c.user_id, u.email::text, 'comercial'::text
+    select c.user_id, u.email::text, 'comercial'::text, c.nombre_visible
       from public.usuarios_comerciales c join auth.users u on u.id = c.user_id
      where c.activo and not exists (select 1 from public.super_admins a where a.user_id = c.user_id)
      order by 2;
@@ -6651,7 +6566,7 @@ drop function if exists public.listar_comerciales();
 create function public.listar_comerciales()
 returns table (user_id uuid, correo text, activo boolean, ve_todos boolean, creado_en timestamptz,
                actualizado_en timestamptz, asignados int, recibe_resumen boolean, recordatorio_citas boolean,
-               ultimo_resumen jsonb)
+               ultimo_resumen jsonb, nombre_visible text)
 language plpgsql
 stable
 security definer
@@ -6669,7 +6584,8 @@ begin
                                       'creado_en', e.created_at)
               from public.correos_comerciales e
              where e.user_id = c.user_id and e.tipo = 'resumen'
-             order by e.created_at desc limit 1)
+             order by e.created_at desc limit 1),
+           c.nombre_visible
       from public.usuarios_comerciales c join auth.users u on u.id = c.user_id
      order by c.activo desc, u.email;
 end;
@@ -6791,6 +6707,23 @@ $$;
 -- ---------------------------------------------------------------------
 alter table public.usuarios_comerciales add column if not exists recibe_resumen boolean not null default true;
 alter table public.usuarios_comerciales add column if not exists recordatorio_citas boolean not null default false;
+
+-- Nombre con que se muestra el comercial en el embudo, la ficha, los
+-- filtros, el historial y el encabezado («Consultor ATOM · Comercial»).
+-- null = la parte del correo antes de la @. Lo cambia el super_admin en
+-- /admin (cambiar_nombre_comercial). La PRIMERA vez que se agrega la
+-- columna, consultor@atomsolutionsdata.com queda como «Consultor ATOM»; al
+-- re-ejecutar no se vuelve a cambiar.
+do $$ begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'usuarios_comerciales' and column_name = 'nombre_visible') then
+    alter table public.usuarios_comerciales add column nombre_visible text
+      check (nombre_visible is null or (nombre_visible = btrim(nombre_visible) and length(nombre_visible) between 2 and 60));
+    update public.usuarios_comerciales c set nombre_visible = 'Consultor ATOM'
+      from auth.users u
+     where u.id = c.user_id and lower(u.email) = 'consultor@atomsolutionsdata.com';
+  end if;
+end $$;
 
 -- Cada envío (y cada falla). Sin nombres ni datos de referidos: solo cifras.
 --   enviando       = reservado, enviándose
@@ -6964,6 +6897,41 @@ begin
             'resumen_diario', jsonb_build_object('antes', v.recibe_resumen, 'despues', coalesce(p_resumen, v.recibe_resumen)),
             'recordatorio_citas', jsonb_build_object('antes', v.recordatorio_citas,
                                                      'despues', coalesce(p_recordatorio, v.recordatorio_citas))));
+end;
+$$;
+
+-- El super_admin cambia el nombre visible de un comercial (vacío = volver
+-- a mostrar el correo). Queda en el historial del rol comercial.
+create or replace function public.cambiar_nombre_comercial(p_usuario uuid, p_nombre text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.usuarios_comerciales;
+  v_nombre text := nullif(regexp_replace(btrim(coalesce(p_nombre, '')), '\s+', ' ', 'g'), '');
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cambiar el nombre del equipo comercial' using errcode = '42501';
+  end if;
+  if v_nombre is not null and length(v_nombre) not between 2 and 60 then
+    raise exception 'El nombre visible debe tener entre 2 y 60 caracteres' using errcode = '22023';
+  end if;
+  select * into v from public.usuarios_comerciales where user_id = p_usuario for update;
+  if not found then
+    raise exception 'Esa persona no es del equipo comercial' using errcode = 'P0002';
+  end if;
+  if v.nombre_visible is not distinct from v_nombre then
+    raise exception 'No hay cambios para guardar' using errcode = '22023';
+  end if;
+  update public.usuarios_comerciales
+     set nombre_visible = v_nombre, actualizado_por = auth.uid(), actualizado_en = now()
+   where user_id = p_usuario;
+  insert into public.usuarios_comerciales_historial (user_id, correo, usuario_id, usuario_correo, accion, detalle)
+  values (p_usuario, (select u.email from auth.users u where u.id = p_usuario), auth.uid(), auth.jwt() ->> 'email',
+          'Nombre visible cambiado',
+          jsonb_build_object('nombre_visible', jsonb_build_object('antes', v.nombre_visible, 'despues', v_nombre)));
 end;
 $$;
 
@@ -7292,6 +7260,7 @@ revoke all on function public.asignar_comercial(text, boolean)             from 
 revoke all on function public.cambiar_comercial(uuid, boolean, boolean)    from public, anon;
 revoke all on function public.listar_comerciales()                         from public, anon;
 revoke all on function public.cambiar_correos_comercial(uuid, boolean, boolean) from public, anon;
+revoke all on function public.cambiar_nombre_comercial(uuid, text)         from public, anon;
 revoke all on function public.comercial_cambiar_responsable(uuid, uuid, text) from public, anon;
 revoke all on function public.actualizar_reglas_comercial(text, int, int, int, int, int) from public, anon;
 
@@ -7314,6 +7283,7 @@ grant execute on function public.asignar_comercial(text, boolean)             to
 grant execute on function public.cambiar_comercial(uuid, boolean, boolean)    to authenticated;
 grant execute on function public.listar_comerciales()                         to authenticated;
 grant execute on function public.cambiar_correos_comercial(uuid, boolean, boolean) to authenticated;
+grant execute on function public.cambiar_nombre_comercial(uuid, text)         to authenticated;
 grant execute on function public.comercial_cambiar_responsable(uuid, uuid, text) to authenticated;
 grant execute on function public.actualizar_reglas_comercial(text, int, int, int, int, int) to authenticated;
 
@@ -7337,6 +7307,316 @@ begin
 end;
 $$;
 -- [migracion-comercial-embudo] fin: comercial
+
+-- [borrado-controlado] inicio
+-- =====================================================================
+--  BORRADO CONTROLADO DE REFERENTES Y REFERIDOS SIN PAGO
+-- ---------------------------------------------------------------------
+--  Es la ÚNICA forma de borrar referentes o referidos. Se borra UNO a la
+--  vez, por id, y hay que confirmar escribiendo su correo. No hay borrados
+--  masivos: este script también ELIMINA de la base las funciones viejas
+--  reinicio_total(), reiniciar_activaciones() y borrar_referidos_prueba().
+--
+--  public.borrar_referido(id, justificación, responsable, correo del referido)
+--    • Revisa cada activación asociada al referido (por vínculo o porque
+--      es su "referido asociado"):
+--        - Si SOLO lo toca a él → se ANULA como lo hace la app (se revierte
+--          lo que cambió y se suelta el vínculo), queda sin referido
+--          asociado y se anota "anulacion" en la bitácora. Las activaciones
+--          nunca se borran: queda anulada.
+--        - Si también toca otros referidos → NO se anula: solo se le quita
+--          este referido y se anota "referido_borrado" en la bitácora.
+--    • Borra el referido (su historial y su ficha comercial van con él).
+--
+--  public.borrar_referente(id, justificación, responsable, correo del referente)
+--    • Borra al referente, TODOS sus referidos (igual que arriba) y su
+--      historial. También borra su usuario de acceso (auth.users), salvo
+--      que ese usuario sea además super_admin o comercial: en ese caso se
+--      conserva el usuario y solo se borra su ficha de referente.
+--
+--  Las dos funciones:
+--    • Se NIEGAN si hay cualquier pago: un pago registrado al referente,
+--      un referido con pago o bono "pagado", o notas de ajuste de pago.
+--    • Piden justificación (mínimo 15 caracteres) y quién lo hace.
+--    • Dejan un registro "borrado_referido" / "borrado_referente" en la
+--      bitácora con la justificación y los datos de lo que se borró.
+--    • Todo o nada: si algo falla, no se borra ni se anula nada.
+--    • Solo se ejecutan desde el SQL Editor (dueño de la base): nadie las
+--      puede llamar desde la app ni con las claves.
+-- =====================================================================
+
+-- Fuera los borrados masivos (si se habían instalado)
+drop function if exists public.reinicio_total(text);
+drop function if exists public.reiniciar_activaciones(text, text, text);
+drop function if exists public.borrar_referidos_prueba(uuid[], text, text, text);
+
+-- ---------------------------------------------------------------------
+--  Interna: anula/desvincula las activaciones de unos referidos y los
+--  borra. La llaman borrar_referido y borrar_referente (que ya validaron
+--  y bloquearon todo). No se puede llamar sola.
+-- ---------------------------------------------------------------------
+create or replace function public.borrado_controlado_referidos(
+  p_ids uuid[], p_justificacion text, p_responsable text, p_correo text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_borrados jsonb;
+  v_anuladas jsonb := '[]'::jsonb;
+  v_desvinculadas jsonb := '[]'::jsonb;
+  v_otros int;
+  v_n int;
+  a public.activaciones;
+begin
+  -- Los cambios de los referidos quedan con este motivo, sin registros
+  -- sueltos en la bitácora de activaciones
+  perform set_config('app.activaciones', 'si', true);
+  perform set_config('app.motivo', trim(p_justificacion), true);
+
+  -- 1. Activaciones asociadas a estos referidos
+  for a in
+    select * from public.activaciones c
+     where c.referido_id = any(p_ids)
+        or exists (select 1 from public.activaciones_vinculos l where l.activacion_id = c.id and l.referido_id = any(p_ids))
+     order by c.creado_en
+       for update
+  loop
+    -- ¿Toca referidos que NO se van a borrar?
+    select count(*) into v_otros from (
+      select l.referido_id from public.activaciones_vinculos l
+       where l.activacion_id = a.id and l.referido_id <> all(p_ids)
+      union
+      select a.referido_id where a.referido_id is not null and a.referido_id <> all(p_ids)
+    ) t;
+
+    if v_otros = 0 then
+      -- Solo toca lo que se borra: se anula como en la app
+      -- (aplicar_activacion revierte lo que cambió y suelta los vínculos)
+      -- y queda sin referido
+      if a.estado <> 'anulado' then
+        perform set_config('app.accion', 'Borrado controlado: anulación', true);
+        update public.activaciones set estado = 'anulado', actualizado_por = auth.uid() where id = a.id;
+        perform public.aplicar_activacion(a.id);
+      end if;
+      delete from public.activaciones_vinculos where activacion_id = a.id;
+      update public.activaciones set referido_id = null, actualizado_por = auth.uid()
+       where id = a.id and referido_id is not null;
+      insert into public.bitacora_activaciones (usuario_id, usuario_correo, accion, activacion_id, lote_id, referido_id, antes, despues, justificacion)
+      values (auth.uid(), p_correo,
+              case when a.estado <> 'anulado' then 'anulacion' else 'referido_borrado' end,
+              a.id, a.lote_id, a.referido_id, public.foto_activacion(a),
+              jsonb_build_object('estado', 'anulado', 'referido_id', null,
+                                 'motivo', 'Borrado controlado', 'responsable', trim(p_responsable)),
+              left(trim(p_justificacion), 2000));
+      v_anuladas := v_anuladas || jsonb_build_object('activacion_id', a.id, 'buyer_email', a.buyer_email,
+                                                     'ya_estaba_anulada', a.estado = 'anulado');
+    else
+      -- También toca otros referidos: no se anula, solo se le quita el
+      -- que se borra
+      delete from public.activaciones_vinculos where activacion_id = a.id and referido_id = any(p_ids);
+      get diagnostics v_n = row_count;
+      if a.referido_id = any(p_ids) then
+        update public.activaciones set referido_id = null, referido_elegido = false, actualizado_por = auth.uid()
+         where id = a.id;
+      end if;
+      insert into public.bitacora_activaciones (usuario_id, usuario_correo, accion, activacion_id, lote_id, referido_id, antes, despues, justificacion)
+      values (auth.uid(), p_correo, 'referido_borrado', a.id, a.lote_id, a.referido_id, public.foto_activacion(a),
+              jsonb_build_object('vinculos_quitados', v_n,
+                                 'referido_id', case when a.referido_id = any(p_ids) then null else a.referido_id end,
+                                 'motivo', 'Borrado controlado: la activación se conserva',
+                                 'responsable', trim(p_responsable)),
+              left(trim(p_justificacion), 2000));
+      v_desvinculadas := v_desvinculadas || jsonb_build_object('activacion_id', a.id, 'buyer_email', a.buyer_email,
+                                                               'vinculos_quitados', v_n);
+    end if;
+  end loop;
+
+  -- 2. Se borran los referidos (historial y ficha comercial van en cascada)
+  select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'nombre', x.nombre, 'correo', x.correo,
+                                               'referente_id', x.referente_id, 'estado_bono', x.estado_bono)
+                            order by x.created_at), '[]'::jsonb)
+    into v_borrados
+    from public.referidos x where x.id = any(p_ids);
+  delete from public.referidos where id = any(p_ids);
+
+  return jsonb_build_object(
+    'referidos', v_borrados,
+    'activaciones_anuladas', v_anuladas,
+    'activaciones_conservadas_sin_el_referido', v_desvinculadas
+  );
+end;
+$$;
+
+-- Validaciones comunes de los datos que escribe quien borra
+create or replace function public.borrado_controlado_validar(
+  p_justificacion text, p_responsable text, p_confirmacion text, p_correo_registro text, p_que text
+)
+returns void
+language plpgsql
+set search_path = public
+as $$
+begin
+  if lower(trim(coalesce(p_confirmacion, ''))) <> lower(trim(p_correo_registro)) then
+    raise exception 'Para confirmar, el cuarto dato debe ser exactamente el correo del % (%)', p_que, p_correo_registro
+      using errcode = '22023';
+  end if;
+  if length(trim(coalesce(p_justificacion, ''))) < 15 then
+    raise exception 'La justificación es obligatoria (mínimo 15 caracteres)' using errcode = '22023';
+  end if;
+  if length(trim(coalesce(p_responsable, ''))) < 3 then
+    raise exception 'Escribe quién hace el borrado (tu correo)' using errcode = '22023';
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+--  Borrar UN referido sin pago
+-- ---------------------------------------------------------------------
+create or replace function public.borrar_referido(
+  p_id uuid, p_justificacion text, p_responsable text, p_confirmacion text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r public.referidos;
+  v_correo text;
+  v_resultado jsonb;
+begin
+  -- Nadie crea, edita ni procesa activaciones o pagos mientras tanto
+  lock table public.activaciones, public.activaciones_vinculos, public.notas_ajuste_pago, public.pagos in exclusive mode;
+
+  select * into r from public.referidos where id = p_id for update;
+  if not found then
+    raise exception 'No se borra nada: el referido % no existe', p_id using errcode = '22023';
+  end if;
+  perform public.borrado_controlado_validar(p_justificacion, p_responsable, p_confirmacion, r.correo, 'referido');
+
+  if r.pago_id is not null or r.estado_bono = 'pagado' then
+    raise exception 'No se borra nada: el referido ya tiene un pago registrado' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.notas_ajuste_pago where referido_id = r.id) then
+    raise exception 'No se borra nada: el referido tiene notas de ajuste de pago' using errcode = '22023';
+  end if;
+
+  v_correo := coalesce(auth.jwt() ->> 'email', trim(p_responsable));
+  v_resultado := public.borrado_controlado_referidos(array[r.id], p_justificacion, p_responsable, v_correo);
+
+  insert into public.bitacora_activaciones (usuario_id, usuario_correo, accion, referido_id, antes, despues, justificacion)
+  values (auth.uid(), v_correo, 'borrado_referido', r.id,
+          jsonb_build_object('referidos', v_resultado -> 'referidos'),
+          (v_resultado - 'referidos') || jsonb_build_object('responsable', trim(p_responsable)),
+          left(trim(p_justificacion), 2000));
+
+  return jsonb_build_object('referidos_borrados', 1) || (v_resultado - 'referidos');
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+--  Borrar UN referente sin pagos (con todos sus referidos)
+-- ---------------------------------------------------------------------
+create or replace function public.borrar_referente(
+  p_id uuid, p_justificacion text, p_responsable text, p_confirmacion text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  f public.referentes;
+  v_ids uuid[];
+  v_correo text;
+  v_resultado jsonb;
+  v_otro_rol boolean;
+begin
+  lock table public.activaciones, public.activaciones_vinculos, public.notas_ajuste_pago, public.pagos in exclusive mode;
+
+  select * into f from public.referentes where id = p_id for update;
+  if not found then
+    raise exception 'No se borra nada: el referente % no existe', p_id using errcode = '22023';
+  end if;
+  perform public.borrado_controlado_validar(p_justificacion, p_responsable, p_confirmacion, f.correo, 'referente');
+
+  if exists (select 1 from public.pagos where referente_id = f.id) then
+    raise exception 'No se borra nada: el referente tiene pagos registrados' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.referidos where referente_id = f.id and (pago_id is not null or estado_bono = 'pagado')) then
+    raise exception 'No se borra nada: algún referido del referente ya tiene un pago registrado' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.notas_ajuste_pago where referente_id = f.id) then
+    raise exception 'No se borra nada: el referente tiene notas de ajuste de pago' using errcode = '22023';
+  end if;
+
+  select coalesce(array_agg(x.id), '{}'::uuid[]) into v_ids
+    from (select id from public.referidos where referente_id = f.id for update) x;
+
+  v_correo := coalesce(auth.jwt() ->> 'email', trim(p_responsable));
+  v_resultado := public.borrado_controlado_referidos(v_ids, p_justificacion, p_responsable, v_correo);
+
+  -- Si su usuario también es super_admin o comercial, se conserva el usuario
+  v_otro_rol := exists (select 1 from public.super_admins where user_id = f.id)
+             or exists (select 1 from public.usuarios_comerciales where user_id = f.id);
+  delete from public.referentes where id = f.id;  -- su historial va en cascada
+  if not v_otro_rol then
+    delete from auth.users where id = f.id;
+  end if;
+
+  insert into public.bitacora_activaciones (usuario_id, usuario_correo, accion, antes, despues, justificacion)
+  values (auth.uid(), v_correo, 'borrado_referente',
+          jsonb_build_object('referente', jsonb_build_object('id', f.id, 'nombre', f.nombre, 'correo', f.correo,
+                                                             'codigo', f.codigo, 'cuenta_dropi', f.cuenta_dropi),
+                             'referidos', v_resultado -> 'referidos'),
+          (v_resultado - 'referidos') || jsonb_build_object('referidos_borrados', cardinality(v_ids),
+                                                            'usuario_conservado', v_otro_rol,
+                                                            'responsable', trim(p_responsable)),
+          left(trim(p_justificacion), 2000));
+
+  return jsonb_build_object('referentes_borrados', 1, 'referidos_borrados', cardinality(v_ids),
+                            'usuario_conservado', v_otro_rol) || (v_resultado - 'referidos');
+end;
+$$;
+
+-- Solo el dueño de la base (SQL Editor) las puede ejecutar
+revoke all on function public.borrado_controlado_referidos(uuid[], text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.borrado_controlado_validar(text, text, text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.borrar_referido(uuid, text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.borrar_referente(uuid, text, text, text) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+--  Uso (SQL Editor). Primero MIRA qué se va a borrar:
+--
+--    select x.id, x.nombre, x.correo, x.estado_bono, x.pago_id,
+--           (select count(*) from public.activaciones_vinculos l where l.referido_id = x.id) as vinculos
+--      from public.referidos x
+--     where x.correo = 'cliente@correo.co';
+--
+--    select f.id, f.nombre, f.correo,
+--           (select count(*) from public.referidos x where x.referente_id = f.id) as referidos,
+--           (select count(*) from public.pagos p where p.referente_id = f.id) as pagos
+--      from public.referentes f
+--     where f.correo = 'referente@correo.co';
+--
+--  Luego bórralo (el último dato es su correo, para confirmar):
+--
+--    select public.borrar_referido(
+--      '13a9f41e-4993-49cc-ab06-230e1925b511',
+--      'Referido creado como prueba antes de salir a producción',
+--      'tu-correo@empresa.co',
+--      'cliente@correo.co');
+--
+--    select public.borrar_referente(
+--      '7c1d0e52-0b8a-4a57-9a43-2f3c4d5e6f70',
+--      'Referente creado como prueba antes de salir a producción',
+--      'tu-correo@empresa.co',
+--      'referente@correo.co');
+-- ---------------------------------------------------------------------
+-- [borrado-controlado] fin
 
 -- =====================================================================
 --  DIAGNÓSTICO (lo usan /admin/estado y "npm run verificar")
@@ -7390,7 +7670,7 @@ as $$
         'comercial_referidos.plazo_desde','reglas_programa.comercial_dias_activacion',
         'reglas_programa.comercial_intentos_no_contesta','comercial_referidos.etapa_previa',
         'comercial_referidos.intentos_sin_respuesta','usuarios_comerciales.recibe_resumen',
-        'usuarios_comerciales.recordatorio_citas'
+        'usuarios_comerciales.recordatorio_citas','usuarios_comerciales.nombre_visible'
       ]) as x(col)
       where not exists (
         select 1 from information_schema.columns ic
@@ -7409,7 +7689,7 @@ as $$
         'normalizar_correo_identidad','normalizar_dropi','normalizar_nombre_plan','buscar_plan_id',
         'generar_codigo_referente','crear_referente_desde_auth','identidad_ocupada','bloquear_identidad',
         'validar_nuevo_referido','calcular_bono_referido','recalcular_por_planes','recalcular_por_reglas',
-        'registrar_historial_referido','registrar_historial_reglas','aplicar_cruce','revisar_vencimientos',
+        'registrar_historial_referido','registrar_historial_reglas','revisar_vencimientos',
         'registrar_intento_referido','confirmar_referido','editar_referido','volver_a_usar_hoja',
         'suspender_referente','reactivar_referente','actualizar_reglas','registrar_pago',
         'normalizar_dropi_telefono','identificadores_persona','validar_identidad_referente','estado_identidad_referente',
@@ -7430,7 +7710,8 @@ as $$
         'comercial_informar_pago','comercial_descartar_pago_informado',
         'comercial_vence_en','comercial_asignar_pendientes','comercial_cambiar_responsable',
         'actualizar_reglas_comercial','comercial_alertas_resumen','comercial_destinatarios_resumen','comercial_resumen_de',
-        'comercial_recordatorios_pendientes','cambiar_correos_comercial'
+        'comercial_recordatorios_pendientes','cambiar_correos_comercial','cambiar_nombre_comercial',
+        'borrar_referido','borrar_referente'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (

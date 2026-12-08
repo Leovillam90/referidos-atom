@@ -21,7 +21,7 @@ type PorAvisar = {
   referente: { nombre: string; correo: string } | null;
 };
 
-export async function avisarBonosPorPagar(): Promise<{ enviados: number; fallidos: number }> {
+async function avisarBonosPorPagar(): Promise<{ enviados: number; fallidos: number }> {
   const supabase = crearClienteAdmin();
   const { data, error } = await supabase
     .from("referidos")
@@ -66,7 +66,7 @@ export async function avisarBonosPorPagar(): Promise<{ enviados: number; fallido
   return { enviados, fallidos };
 }
 
-export async function borrarArchivosViejos(): Promise<number> {
+async function borrarArchivosViejos(): Promise<number> {
   const supabase = crearClienteAdmin();
   const { data, error } = await supabase.rpc("archivos_activaciones_por_borrar");
   if (error) throw new Error(`No se pudieron leer los archivos viejos: ${error.message}`);

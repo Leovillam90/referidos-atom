@@ -32,7 +32,7 @@ function codigo(e: unknown) {
 }
 
 /** Consulta real al DNS (2,5 s por intento, 2 intentos). */
-export const consultarDns: ConsultaDominio = async (dominio) => {
+const consultarDns: ConsultaDominio = async (dominio) => {
   if (CONOCIDOS.has(dominio)) return "existe";
   const r = new Resolver({ timeout: 2500, tries: 2 });
   try {

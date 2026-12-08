@@ -27,7 +27,7 @@ import { SITIO_PRODUCCION } from "./sitio";
 import { AGENDA_CAPACITACION_POR_DEFECTO, WHATSAPP_CAPACITACION_POR_DEFECTO } from "./config-programa";
 
 export type Estado = "ok" | "error" | "aviso";
-export type Resultado = { estado: Estado; titulo: string; detalle?: string; solucion?: string };
+type Resultado = { estado: Estado; titulo: string; detalle?: string; solucion?: string };
 export type Grupo = { titulo: string; resultados: Resultado[] };
 
 const REMITENTE_ESPERADO = "notificaciones@atomapp.com.co";

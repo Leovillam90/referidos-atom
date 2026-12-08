@@ -1681,10 +1681,11 @@ end;
 $$;
 
 -- Equipo (super_admin y comerciales activos), para elegir responsable y
--- mostrar quién hizo qué.
+-- mostrar quién hizo qué. nombre_visible = cómo se muestra el comercial
+-- («Consultor ATOM»); null = se muestra la parte del correo antes de la @.
 drop function if exists public.comercial_equipo();
 create function public.comercial_equipo()
-returns table (user_id uuid, correo text, rol text)
+returns table (user_id uuid, correo text, rol text, nombre_visible text)
 language plpgsql
 stable
 security definer
@@ -1693,10 +1694,10 @@ as $$
 begin
   perform public.comercial_exigir_equipo();
   return query
-    select a.user_id, u.email::text, 'super_admin'::text
+    select a.user_id, u.email::text, 'super_admin'::text, null::text
       from public.super_admins a join auth.users u on u.id = a.user_id
     union all
-    select c.user_id, u.email::text, 'comercial'::text
+    select c.user_id, u.email::text, 'comercial'::text, c.nombre_visible
       from public.usuarios_comerciales c join auth.users u on u.id = c.user_id
      where c.activo and not exists (select 1 from public.super_admins a where a.user_id = c.user_id)
      order by 2;
@@ -1812,7 +1813,7 @@ drop function if exists public.listar_comerciales();
 create function public.listar_comerciales()
 returns table (user_id uuid, correo text, activo boolean, ve_todos boolean, creado_en timestamptz,
                actualizado_en timestamptz, asignados int, recibe_resumen boolean, recordatorio_citas boolean,
-               ultimo_resumen jsonb)
+               ultimo_resumen jsonb, nombre_visible text)
 language plpgsql
 stable
 security definer
@@ -1830,7 +1831,8 @@ begin
                                       'creado_en', e.created_at)
               from public.correos_comerciales e
              where e.user_id = c.user_id and e.tipo = 'resumen'
-             order by e.created_at desc limit 1)
+             order by e.created_at desc limit 1),
+           c.nombre_visible
       from public.usuarios_comerciales c join auth.users u on u.id = c.user_id
      order by c.activo desc, u.email;
 end;
@@ -1952,6 +1954,23 @@ $$;
 -- ---------------------------------------------------------------------
 alter table public.usuarios_comerciales add column if not exists recibe_resumen boolean not null default true;
 alter table public.usuarios_comerciales add column if not exists recordatorio_citas boolean not null default false;
+
+-- Nombre con que se muestra el comercial en el embudo, la ficha, los
+-- filtros, el historial y el encabezado («Consultor ATOM · Comercial»).
+-- null = la parte del correo antes de la @. Lo cambia el super_admin en
+-- /admin (cambiar_nombre_comercial). La PRIMERA vez que se agrega la
+-- columna, consultor@atomsolutionsdata.com queda como «Consultor ATOM»; al
+-- re-ejecutar no se vuelve a cambiar.
+do $$ begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'usuarios_comerciales' and column_name = 'nombre_visible') then
+    alter table public.usuarios_comerciales add column nombre_visible text
+      check (nombre_visible is null or (nombre_visible = btrim(nombre_visible) and length(nombre_visible) between 2 and 60));
+    update public.usuarios_comerciales c set nombre_visible = 'Consultor ATOM'
+      from auth.users u
+     where u.id = c.user_id and lower(u.email) = 'consultor@atomsolutionsdata.com';
+  end if;
+end $$;
 
 -- Cada envío (y cada falla). Sin nombres ni datos de referidos: solo cifras.
 --   enviando       = reservado, enviándose
@@ -2125,6 +2144,41 @@ begin
             'resumen_diario', jsonb_build_object('antes', v.recibe_resumen, 'despues', coalesce(p_resumen, v.recibe_resumen)),
             'recordatorio_citas', jsonb_build_object('antes', v.recordatorio_citas,
                                                      'despues', coalesce(p_recordatorio, v.recordatorio_citas))));
+end;
+$$;
+
+-- El super_admin cambia el nombre visible de un comercial (vacío = volver
+-- a mostrar el correo). Queda en el historial del rol comercial.
+create or replace function public.cambiar_nombre_comercial(p_usuario uuid, p_nombre text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.usuarios_comerciales;
+  v_nombre text := nullif(regexp_replace(btrim(coalesce(p_nombre, '')), '\s+', ' ', 'g'), '');
+begin
+  if not public.es_super_admin() then
+    raise exception 'Solo un super_admin puede cambiar el nombre del equipo comercial' using errcode = '42501';
+  end if;
+  if v_nombre is not null and length(v_nombre) not between 2 and 60 then
+    raise exception 'El nombre visible debe tener entre 2 y 60 caracteres' using errcode = '22023';
+  end if;
+  select * into v from public.usuarios_comerciales where user_id = p_usuario for update;
+  if not found then
+    raise exception 'Esa persona no es del equipo comercial' using errcode = 'P0002';
+  end if;
+  if v.nombre_visible is not distinct from v_nombre then
+    raise exception 'No hay cambios para guardar' using errcode = '22023';
+  end if;
+  update public.usuarios_comerciales
+     set nombre_visible = v_nombre, actualizado_por = auth.uid(), actualizado_en = now()
+   where user_id = p_usuario;
+  insert into public.usuarios_comerciales_historial (user_id, correo, usuario_id, usuario_correo, accion, detalle)
+  values (p_usuario, (select u.email from auth.users u where u.id = p_usuario), auth.uid(), auth.jwt() ->> 'email',
+          'Nombre visible cambiado',
+          jsonb_build_object('nombre_visible', jsonb_build_object('antes', v.nombre_visible, 'despues', v_nombre)));
 end;
 $$;
 
@@ -2453,6 +2507,7 @@ revoke all on function public.asignar_comercial(text, boolean)             from 
 revoke all on function public.cambiar_comercial(uuid, boolean, boolean)    from public, anon;
 revoke all on function public.listar_comerciales()                         from public, anon;
 revoke all on function public.cambiar_correos_comercial(uuid, boolean, boolean) from public, anon;
+revoke all on function public.cambiar_nombre_comercial(uuid, text)         from public, anon;
 revoke all on function public.comercial_cambiar_responsable(uuid, uuid, text) from public, anon;
 revoke all on function public.actualizar_reglas_comercial(text, int, int, int, int, int) from public, anon;
 
@@ -2475,6 +2530,7 @@ grant execute on function public.asignar_comercial(text, boolean)             to
 grant execute on function public.cambiar_comercial(uuid, boolean, boolean)    to authenticated;
 grant execute on function public.listar_comerciales()                         to authenticated;
 grant execute on function public.cambiar_correos_comercial(uuid, boolean, boolean) to authenticated;
+grant execute on function public.cambiar_nombre_comercial(uuid, text)         to authenticated;
 grant execute on function public.comercial_cambiar_responsable(uuid, uuid, text) to authenticated;
 grant execute on function public.actualizar_reglas_comercial(text, int, int, int, int, int) to authenticated;
 
@@ -2544,7 +2600,7 @@ as $$
         'comercial_referidos.plazo_desde','reglas_programa.comercial_dias_activacion',
         'reglas_programa.comercial_intentos_no_contesta','comercial_referidos.etapa_previa',
         'comercial_referidos.intentos_sin_respuesta','usuarios_comerciales.recibe_resumen',
-        'usuarios_comerciales.recordatorio_citas'
+        'usuarios_comerciales.recordatorio_citas','usuarios_comerciales.nombre_visible'
       ]) as x(col)
       where not exists (
         select 1 from information_schema.columns ic
@@ -2563,7 +2619,7 @@ as $$
         'normalizar_correo_identidad','normalizar_dropi','normalizar_nombre_plan','buscar_plan_id',
         'generar_codigo_referente','crear_referente_desde_auth','identidad_ocupada','bloquear_identidad',
         'validar_nuevo_referido','calcular_bono_referido','recalcular_por_planes','recalcular_por_reglas',
-        'registrar_historial_referido','registrar_historial_reglas','aplicar_cruce','revisar_vencimientos',
+        'registrar_historial_referido','registrar_historial_reglas','revisar_vencimientos',
         'registrar_intento_referido','confirmar_referido','editar_referido','volver_a_usar_hoja',
         'suspender_referente','reactivar_referente','actualizar_reglas','registrar_pago',
         'normalizar_dropi_telefono','identificadores_persona','validar_identidad_referente','estado_identidad_referente',
@@ -2584,7 +2640,8 @@ as $$
         'comercial_informar_pago','comercial_descartar_pago_informado',
         'comercial_vence_en','comercial_asignar_pendientes','comercial_cambiar_responsable',
         'actualizar_reglas_comercial','comercial_alertas_resumen','comercial_destinatarios_resumen','comercial_resumen_de',
-        'comercial_recordatorios_pendientes','cambiar_correos_comercial'
+        'comercial_recordatorios_pendientes','cambiar_correos_comercial','cambiar_nombre_comercial',
+        'borrar_referido','borrar_referente'
       ]) with ordinality as f(nombre, orden)
     ),
     'disparadores', (

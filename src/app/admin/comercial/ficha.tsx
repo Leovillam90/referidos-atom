@@ -6,7 +6,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { traerReferido, verificarSuperAdmin } from "@/lib/datos-admin";
 import { formatoFecha, formatoFechaHoraIso, formatoPesos } from "@/lib/formato";
 import { formatoTelefono } from "@/lib/telefono";
-import { exigirAccesoComercial } from "@/lib/comercial/acceso";
+import { exigirAccesoComercial, nombreAsesor } from "@/lib/comercial/acceso";
 import { cn } from "@/lib/utils";
 import { LINK_AGENDA_CAPACITACION, LINK_VIDEOS_ACTIVACION } from "@/lib/config-programa";
 import {
@@ -27,7 +27,7 @@ import { cuando, fechaCita, horaCita, momentoConsulta } from "@/lib/comercial/fe
 import { enEtapaDesde } from "@/lib/comercial/filtros";
 import { PLANTILLA_POR_ETAPA, primerNombre } from "@/lib/comercial/plantillas";
 import {
-  nombreCorto,
+  nombresEquipo,
   traerEquipo,
   traerFichaComercial,
   traerPlantillas,
@@ -45,7 +45,8 @@ import { PestanasFicha } from "./pestanas-ficha";
  * sobre el embudo y la página completa (/admin/comercial/ficha/[id]).
  */
 export async function FichaContenido({ id }: { id: string }) {
-  const { supabase, usuario, rol } = await exigirAccesoComercial();
+  const acceso = await exigirAccesoComercial();
+  const { supabase, rol } = acceso;
   const esAdmin = rol === "super_admin";
   if (!z.uuid().safeParse(id).success) return <NoEncontrado />;
 
@@ -62,7 +63,7 @@ export async function FichaContenido({ id }: { id: string }) {
 
   const { referido: r, ficha, citas, historial, etapa_automatica, pago_informado: pago } = comercial;
   const ahora = momentoConsulta();
-  const correo = new Map(equipo.map((e) => [e.user_id, e.correo]));
+  const nombres = nombresEquipo(equipo);
   const agendadas = citas.filter((c) => c.estado === "agendada").sort((a, b) => a.inicio.localeCompare(b.inicio));
   const proxima = agendadas[0] ?? null;
   const g = grupoEtapa(ficha.etapa);
@@ -77,7 +78,7 @@ export async function FichaContenido({ id }: { id: string }) {
       nombre: primerNombre(r.nombre),
       referente: r.referente_nombre ?? "",
       plan: r.plan_nombre ?? "plan de ATOM",
-      asesor: nombreCorto(usuario.email),
+      asesor: nombreAsesor(acceso),
       fecha_cita: proxima ? fechaCita(proxima.inicio) : "",
       hora_cita: proxima ? horaCita(proxima.inicio) : "",
       enlace: proxima?.enlace ?? LINK_AGENDA_CAPACITACION,
@@ -94,7 +95,7 @@ export async function FichaContenido({ id }: { id: string }) {
     pago_informado_en: pago?.informado_en ?? null,
     responsable_id: ficha.responsable_id,
   };
-  const responsable = ficha.responsable_id ? (correo.get(ficha.responsable_id) ?? "—") : null;
+  const responsable = ficha.responsable_id ? (nombres.deId(ficha.responsable_id) ?? "—") : null;
 
   return (
     <div className="grid gap-5">
@@ -112,7 +113,7 @@ export async function FichaContenido({ id }: { id: string }) {
           <EtapaEtiqueta etapa={ficha.etapa} />
           <SemaforoPlazo venceEn={ficha.plazo_vence_en} ahora={ahora} />
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Avatar correo={responsable} className="size-6" />
+            <Avatar nombre={responsable} className="size-6" />
             {responsable ?? (ficha.etapa === "ya_cliente" ? "No se asigna" : <span className="font-bold text-destructive">Sin asignar</span>)}
           </span>
         </div>
@@ -147,7 +148,7 @@ export async function FichaContenido({ id }: { id: string }) {
           </h2>
           <p className="text-sm text-muted-foreground">
             {pago
-              ? `Pago informado ${cuando(pago.informado_en, ahora)} por ${nombreCorto(pago.informado_por_correo)}.`
+              ? `Pago informado ${cuando(pago.informado_en, ahora)} por ${nombres.deCorreo(pago.informado_por_correo)}.`
               : "Cuando confirmes el pago, registra su activación con sus datos ya llenos."}
           </p>
           {pago?.nota && <p className="rounded-2xl border bg-dark-gunmetal/40 p-3 text-sm whitespace-pre-line">{pago.nota}</p>}
@@ -169,7 +170,7 @@ export async function FichaContenido({ id }: { id: string }) {
               ) : (
                 <ol className="grid gap-2">
                   {[...historial].reverse().map((h) => (
-                    <EntradaHistorial key={h.id} h={h} />
+                    <EntradaHistorial key={h.id} h={h} nombres={nombres} />
                   ))}
                 </ol>
               ),
@@ -239,7 +240,7 @@ export async function FichaContenido({ id }: { id: string }) {
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
-                          {c.responsable_id && <span>Con {nombreCorto(correo.get(c.responsable_id))}</span>}
+                          {c.responsable_id && <span>Con {nombres.deId(c.responsable_id) ?? "—"}</span>}
                           {c.enlace && (
                             <a href={c.enlace} target="_blank" rel="noopener noreferrer" className="underline">
                               Enlace de la reunión
@@ -335,8 +336,10 @@ function BarraEtapas({ ficha: c, ahora }: { ficha: FichaCompleta; ahora: number 
   );
 }
 
+type Nombres = ReturnType<typeof nombresEquipo>;
+
 /** Texto legible de cada entrada del historial comercial. */
-function describir(h: EntradaHistorialComercial): string[] {
+function describir(h: EntradaHistorialComercial, nombres: Nombres): string[] {
   const d = h.detalle as Record<string, unknown>;
   const s = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
   const lineas: string[] = [];
@@ -347,7 +350,7 @@ function describir(h: EntradaHistorialComercial): string[] {
     lineas.push(`${titulo(TIPOS_CITA, s(d.tipo))} del ${formatoFechaHoraIso(s(d.inicio))}: ${titulo(ESTADOS_CITA, s(d.antes))} → ${titulo(ESTADOS_CITA, s(d.despues))}`);
   }
   if (h.accion === "Cita agendada") {
-    lineas.push(`${titulo(TIPOS_CITA, s(d.tipo))} el ${formatoFechaHoraIso(s(d.inicio))} · con ${nombreCorto(s(d.responsable))}`);
+    lineas.push(`${titulo(TIPOS_CITA, s(d.tipo))} el ${formatoFechaHoraIso(s(d.inicio))} · con ${nombres.deCorreo(s(d.responsable))}`);
   }
   if (h.accion === "Nota" && d.tipo !== "nota") {
     lineas.push(`${titulo(TIPOS_NOTA, s(d.tipo))} · ${titulo(RESULTADOS_NOTA, s(d.resultado))}${d.intento ? ` (intento ${s(d.intento)})` : ""}`);
@@ -355,10 +358,10 @@ function describir(h: EntradaHistorialComercial): string[] {
   if (d.motivo_no_efectivo) lineas.push(`Motivo: ${tituloMotivo(s(d.motivo_no_efectivo))}`);
   if (d.responsable && typeof d.responsable === "object") {
     const r = d.responsable as { antes: unknown; despues: unknown };
-    lineas.push(`Responsable: ${r.antes ? s(r.antes) : "sin asignar"} → ${r.despues ? s(r.despues) : "sin asignar"}`);
+    lineas.push(`Responsable: ${r.antes ? nombres.deCorreo(s(r.antes)) : "sin asignar"} → ${r.despues ? nombres.deCorreo(s(r.despues)) : "sin asignar"}`);
   }
   if (h.accion.startsWith("Pago informado:") && d.informado_por) {
-    lineas.push(`Informado por ${nombreCorto(s(d.informado_por))} el ${formatoFechaHoraIso(s(d.informado_en))}`);
+    lineas.push(`Informado por ${nombres.deCorreo(s(d.informado_por))} el ${formatoFechaHoraIso(s(d.informado_en))}`);
   }
   for (const k of ["texto", "nota", "motivo"] as const) {
     if (typeof d[k] === "string" && d[k]) lineas.push(String(d[k]));
@@ -367,14 +370,14 @@ function describir(h: EntradaHistorialComercial): string[] {
   return lineas;
 }
 
-function EntradaHistorial({ h }: { h: EntradaHistorialComercial }) {
-  const lineas = describir(h);
+function EntradaHistorial({ h, nombres }: { h: EntradaHistorialComercial; nombres: Nombres }) {
+  const lineas = describir(h, nombres);
   return (
     <li className="grid gap-1 rounded-2xl border border-white/10 p-3 text-sm">
       <div className="flex flex-wrap justify-between gap-2">
         <span className="font-medium">{h.accion}</span>
         <span className="text-xs text-muted-foreground">
-          {formatoFechaHoraIso(h.creado_en)} · {h.usuario_correo ? nombreCorto(h.usuario_correo) : "Sistema"}
+          {formatoFechaHoraIso(h.creado_en)} · {h.usuario_correo ? nombres.deCorreo(h.usuario_correo) : "Sistema"}
         </span>
       </div>
       {lineas.length > 0 && (

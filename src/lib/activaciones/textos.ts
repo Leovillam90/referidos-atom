@@ -213,7 +213,3 @@ export function explicarResultado(p: Previsto, opciones: { futuro?: boolean } = 
   }
 }
 
-/** ¿Este resultado genera bono? */
-export function generaBono(p: Previsto) {
-  return (p.resultado === "en_verificacion" || p.resultado === "por_pagar") && Number(p.bono ?? 0) > 0;
-}

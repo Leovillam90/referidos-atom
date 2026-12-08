@@ -60,3 +60,6 @@ next-env.d.ts
 /tests/e2e/.auth/
 *.key
 *private-key*.json
+
+# Diagnósticos de cierre (copia aparte, no se versionan)
+docs/diagnostico-*.md

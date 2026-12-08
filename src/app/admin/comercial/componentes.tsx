@@ -87,19 +87,19 @@ export function SemaforoPlazo({
 }
 
 /** Avatar con las iniciales del responsable («Sin asignar» con un guion). */
-export function Avatar({ correo, className }: { correo: string | null | undefined; className?: string }) {
-  const sin = !correo;
+export function Avatar({ nombre, className }: { nombre: string | null | undefined; className?: string }) {
+  const sin = !nombre;
   return (
     <span
-      title={sin ? "Sin asignar" : `Responsable: ${correo}`}
+      title={sin ? "Sin asignar" : `Responsable: ${nombre}`}
       className={cn(
         "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[0.65rem] font-black tracking-wide",
         sin ? "border border-dashed border-muted-foreground/60 text-muted-foreground" : "bg-silver-lake-blue/30 text-[#d6def3]",
         className,
       )}
     >
-      <span aria-hidden>{sin ? "–" : iniciales(correo)}</span>
-      <span className="sr-only">{sin ? "Sin asignar" : `Responsable: ${correo}`}</span>
+      <span aria-hidden>{sin ? "–" : iniciales(nombre)}</span>
+      <span className="sr-only">{sin ? "Sin asignar" : `Responsable: ${nombre}`}</span>
     </span>
   );
 }

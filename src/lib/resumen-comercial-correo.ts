@@ -29,7 +29,7 @@ export type PendienteEntrada = {
   pago_informado: boolean;
 };
 
-export type CitaEntrada = {
+type CitaEntrada = {
   cita_id: string;
   referido_id: string;
   nombre: string | null;
@@ -60,8 +60,8 @@ export type ResumenComercial = {
   citas: number;
 };
 
-export const urlFicha = (id: string) => `${urlSitio()}/admin/comercial/ficha/${encodeURIComponent(id)}`;
-export const urlEmbudo = () => `${urlSitio()}/admin/comercial`;
+const urlFicha = (id: string) => `${urlSitio()}/admin/comercial/ficha/${encodeURIComponent(id)}`;
+const urlEmbudo = () => `${urlSitio()}/admin/comercial`;
 
 const tituloCita = (tipo: string) => (tipo === "capacitacion" ? "Capacitación" : "Presentación");
 const plural = (n: number, uno: string, varios: string) => (n === 1 ? `1 ${uno}` : `${n} ${varios}`);

@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
  * opacity. El contenedor tiene tamaño fijo (aspect-ratio): el halo, el brillo
  * y el confeti se dibujan fuera de él sin cambiar su tamaño ni recibir clics.
  */
-export const MASCOTA = { src: "/brand/mascota.webp", ancho: 965, alto: 1200 } as const;
+const MASCOTA = { src: "/brand/mascota.webp", ancho: 965, alto: 1200 } as const;
 
 /** Posición de cada pieza y pivotes, en píxeles del marco 965×1200. */
 const PIEZAS = {

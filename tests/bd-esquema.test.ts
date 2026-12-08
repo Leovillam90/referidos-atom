@@ -149,7 +149,7 @@ test("anon solo puede ejecutar funciones inofensivas (normalizar datos, sin leer
 test("funciones de super_admin y del servidor: authenticated no ejecuta las del servidor", async () => {
   const b = await crearBasePrueba();
   const soloServidor = [
-    "reglas()", "aplicar_cruce(jsonb)", "revisar_vencimientos()", "registrar_intento_referido(text, inet)",
+    "reglas()", "revisar_vencimientos()", "registrar_intento_referido(text, inet)",
     "registrar_intento(text, inet, integer)", "confirmar_referido(text)", "estado_identidad_referente(text, text, text)",
     "iniciar_cruce(text)", "terminar_cruce(bigint, boolean, jsonb, text)", "diagnostico()", "problema_telefono(text, text)",
     "identidad_ocupada(text[], uuid, boolean)", "dominio_excluido(text)", "buscar_plan_id(text)", "destinatarios_resumen_admin()",
@@ -172,5 +172,12 @@ test("funciones de super_admin y del servidor: authenticated no ejecuta las del 
     );
     assert.equal(r.puede, false, `authenticated puede ejecutar ${f}`);
   }
+  await b.cerrar();
+});
+
+test("la función del cruce con la hoja (aplicar_cruce) ya no existe", async () => {
+  const b = await crearBasePrueba();
+  const filas = await b.sql(`select 1 from pg_proc where proname = 'aplicar_cruce'`);
+  assert.deepEqual(filas, []);
   await b.cerrar();
 });

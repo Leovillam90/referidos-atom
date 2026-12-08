@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { asignarComercial, cambiarComercial, type EstadoAccion, type EstadoEdicion } from "./acciones";
+import { asignarComercial, cambiarComercial, cambiarNombreComercial, type EstadoAccion, type EstadoEdicion } from "./acciones";
 
 function Mensaje({ estado }: { estado: { ok: boolean; mensaje?: string } }) {
   if (!estado.mensaje) return null;
@@ -78,6 +78,34 @@ export function AccionComercial({
         {enviando ? "…" : texto}
       </Button>
       {!estado.ok && <Mensaje estado={estado} />}
+    </form>
+  );
+}
+
+/** Nombre visible del comercial (ej. «Consultor ATOM»). Vacío = se muestra su correo. */
+export function FormularioNombreComercial({ usuario, actual }: { usuario: string; actual: string | null }) {
+  const [estado, enviar, enviando] = useActionState<EstadoAccion, FormData>(cambiarNombreComercial, { ok: false });
+  const id = `nombre-visible-${usuario}`;
+  return (
+    <form action={enviar} className="grid gap-1.5">
+      <input type="hidden" name="usuario" value={usuario} />
+      <Label htmlFor={id} className="text-xs font-bold">
+        Nombre visible (embudo, fichas, historial y encabezado)
+      </Label>
+      <div className="flex flex-wrap gap-2">
+        <Input
+          id={id}
+          name="nombre_visible"
+          defaultValue={actual ?? ""}
+          maxLength={60}
+          placeholder="Ej. Consultor ATOM (vacío = su correo)"
+          className="h-9 max-w-xs"
+        />
+        <Button type="submit" size="sm" variant="ghost" disabled={enviando}>
+          {enviando ? "…" : "Guardar nombre"}
+        </Button>
+      </div>
+      <Mensaje estado={estado} />
     </form>
   );
 }

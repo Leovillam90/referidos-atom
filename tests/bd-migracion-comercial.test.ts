@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIVO_MIGRACION_COMERCIAL, armarMigracionComercial } from "../scripts/migracion-comercial";
 import { crearBasePrueba, crearReferente, crearReferido, leerEsquema, type BasePrueba } from "./apoyo/base-prueba";
+import { catalogo } from "./apoyo/catalogo";
 
 /** La versión de schema.sql que está en producción antes de esta migración (gestión por WhatsApp). */
 const VERSION_ANTERIOR = "b759b39";
@@ -40,35 +41,11 @@ test("la migración es exactamente lo que marca schema.sql (npm run migracion-co
     `supabase/${ARCHIVO_MIGRACION_COMERCIAL} está desactualizado: corre npm run migracion-comercial`);
 });
 
-/** Funciones, columnas, restricciones, políticas, disparadores y permisos de public. */
-async function catalogo(b: BasePrueba) {
-  const consultas = {
-    funciones: `select p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as k,
-                       pg_get_functiondef(p.oid) || coalesce(array_to_string(p.proacl, ','), '') as v
-                  from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'`,
-    columnas: `select table_name || '.' || column_name as k,
-                      data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '') as v
-                 from information_schema.columns where table_schema = 'public'`,
-    restricciones: `select conrelid::regclass::text || '.' || conname as k, pg_get_constraintdef(oid) as v
-                      from pg_constraint where connamespace = 'public'::regnamespace`,
-    politicas: `select tablename || '.' || policyname as k, coalesce(qual, '') || coalesce(with_check, '') as v
-                  from pg_policies where schemaname = 'public'`,
-    disparadores: `select tgrelid::regclass::text || '.' || tgname as k, pg_get_triggerdef(oid) as v
-                     from pg_trigger where not tgisinternal and tgrelid::regclass::text not like 'storage.%'`,
-  };
-  const r: Record<string, Record<string, string>> = {};
-  for (const [nombre, q] of Object.entries(consultas)) {
-    const filas = await b.sql<{ k: string; v: string }>(q);
-    r[nombre] = Object.fromEntries(filas.map((f) => [f.k, f.v]));
-  }
-  return r;
-}
-
 /**
  * Migraciones que se ejecutan en producción DESPUÉS de esta (cada una con su
  * propia prueba). Se aplican antes de comparar con una base nueva.
  */
-const MIGRACIONES_POSTERIORES = ["migracion-resultado-actual.sql"];
+const MIGRACIONES_POSTERIORES = ["migracion-resultado-actual.sql", "migracion-cierre-2026-12.sql"];
 
 /** La base migrada tiene lo mismo que una base nueva (y nada de más en las tablas comerciales). */
 async function igualQueNueva(b: BasePrueba) {

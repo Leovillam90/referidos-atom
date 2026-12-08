@@ -1,5 +1,6 @@
 "use client";
 
+import type { MiembroEquipo } from "@/lib/comercial/datos";
 import { useEffect, useId, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -141,7 +142,7 @@ export function Embudo({
 }: {
   filas: FilaComercial[];
   filtrosIniciales: FiltrosComercial;
-  equipo: { user_id: string; correo: string; rol: "super_admin" | "comercial" }[];
+  equipo: MiembroEquipo[];
   contexto: ContextoTarjeta;
 }) {
   const router = useRouter();
@@ -350,7 +351,7 @@ export function Embudo({
             <option value="sin">Sin asignar</option>
             {equipo.map((m) => (
               <option key={m.user_id} value={m.user_id}>
-                {m.correo}
+                {m.nombre_visible ?? m.correo}
               </option>
             ))}
           </select>

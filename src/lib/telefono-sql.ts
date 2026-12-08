@@ -13,13 +13,13 @@ import { Metadata } from "libphonenumber-js/core";
 import metadataMax from "libphonenumber-js/metadata.max.json";
 import { PAISES } from "./telefono";
 
-export const INICIO_BLOQUE = "-- >>> CELULARES POR PAÍS (generado con: npm run generar-sql-telefono; no editar a mano)";
-export const FIN_BLOQUE = "-- <<< CELULARES POR PAÍS";
+const INICIO_BLOQUE = "-- >>> CELULARES POR PAÍS (generado con: npm run generar-sql-telefono; no editar a mano)";
+const FIN_BLOQUE = "-- <<< CELULARES POR PAÍS";
 
 type Plan = { type(t: string): { pattern(): string } | undefined };
 
 /** Patrón (regex) del número nacional de un celular en ese país. */
-export function patronCelular(iso: (typeof PAISES)[number]["iso"]): string {
+function patronCelular(iso: (typeof PAISES)[number]["iso"]): string {
   const m = new (Metadata as unknown as new (json: unknown) => Metadata)(metadataMax);
   m.selectNumberingPlan(iso);
   const plan = m.numberingPlan as unknown as Plan;

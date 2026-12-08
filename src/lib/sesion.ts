@@ -39,7 +39,7 @@ export type ReferidoDelPanel = {
  * Devuelve el usuario con sesión verificada por el servidor de Supabase,
  * o manda a /ingresar si no hay sesión.
  */
-export async function exigirUsuario() {
+async function exigirUsuario() {
   const supabase = await crearClienteServidor();
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) redirect("/ingresar");

@@ -1,13 +1,12 @@
 /**
- * npm test — supabase/borrado-controlado.sql en una base de PRUEBA en
+ * npm test — el borrado controlado (bloque [borrado-controlado] de
+ * supabase/schema.sql) en una base de PRUEBA en
  * memoria: borra UN referido o UN referente (con sus referidos) sin pagos,
  * anula o desvincula sus activaciones, deja todo en la bitácora, se niega
  * si hay pagos y quita las funciones de borrado masivo.
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   celularNuevo,
   crearBasePrueba,
@@ -15,8 +14,18 @@ import {
   crearReferido,
   leerReferido,
   retroceder,
+  leerEsquema,
   type BasePrueba,
 } from "./apoyo/base-prueba";
+
+/** El bloque del borrado controlado dentro de schema.sql (se puede volver a ejecutar). */
+function bloqueBorrado() {
+  const esquema = leerEsquema();
+  const inicio = esquema.indexOf("-- [borrado-controlado] inicio");
+  const fin = esquema.indexOf("-- [borrado-controlado] fin");
+  assert.ok(inicio >= 0 && fin > inicio, "schema.sql debe tener el bloque [borrado-controlado]");
+  return esquema.slice(inicio, fin);
+}
 
 let b: BasePrueba;
 let admin: { uid: string; email: string };
@@ -60,7 +69,8 @@ before(async () => {
     create function public.reiniciar_activaciones(a text, b text, c text) returns jsonb language sql as $$ select '{}'::jsonb $$;
     create function public.borrar_referidos_prueba(a uuid[], b text, c text, d text) returns jsonb language sql as $$ select '{}'::jsonb $$;
   `);
-  await b.db.exec(readFileSync(join(__dirname, "..", "supabase", "borrado-controlado.sql"), "utf8"));
+  // Volver a ejecutar el bloque de schema.sql las quita
+  await b.db.exec(bloqueBorrado());
   const [u] = await b.sql<{ id: string }>(`insert into auth.users (email) values ('admin@empresa-prueba.co') returning id`);
   await b.sql(`insert into public.super_admins (user_id) values ($1)`, [u.id]);
   admin = { uid: u.id, email: "admin@empresa-prueba.co" };

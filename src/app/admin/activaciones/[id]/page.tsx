@@ -93,7 +93,7 @@ async function Contenido({ id }: { id: string }) {
             {a.referido ? <CeldaReferente referido={a.referido} /> : "Sin referente (no llegó por el link de nadie)"}
             {a.referido_elegido && (
               <span className="block text-xs text-muted-foreground">
-                {a.referido ? "Referido vinculado elegido por un super_admin" : "Un super_admin indicó que no tiene referente"}
+                {a.referido ? "Referente elegido por un super_admin" : "Un super_admin indicó que no tiene referente"}
               </span>
             )}
           </Dato>

@@ -530,3 +530,25 @@ export async function cambiarComercial(_a: EstadoAccion, formData: FormData): Pr
   refresh();
   return { ok: true, mensaje: "Guardado." };
 }
+
+/**
+ * Nombre con que se muestra un comercial (embudo, ficha, filtros, historial
+ * y encabezado), ej. «Consultor ATOM». Vacío = se muestra su correo.
+ */
+export async function cambiarNombreComercial(_a: EstadoAccion, formData: FormData): Promise<EstadoAccion> {
+  const { supabase, esSuperAdmin } = await verificarSuperAdmin();
+  if (!esSuperAdmin) return { ok: false, mensaje: SIN_PERMISO };
+  const usuario = z.uuid().safeParse(leer(formData, "usuario"));
+  const nombre = leer(formData, "nombre_visible").replace(/\s+/g, " ").trim();
+  if (!usuario.success) return { ok: false, mensaje: "Datos no válidos." };
+  if (nombre && (nombre.length < 2 || nombre.length > 60)) {
+    return { ok: false, mensaje: "El nombre visible debe tener entre 2 y 60 caracteres." };
+  }
+  const { error } = await supabase.rpc("cambiar_nombre_comercial", { p_usuario: usuario.data, p_nombre: nombre || null });
+  if (error) {
+    logError("[admin] nombre visible del comercial:", error.code, error.message);
+    return { ok: false, mensaje: mensajeBD(error) };
+  }
+  refresh();
+  return { ok: true, mensaje: nombre ? `Guardado: se verá como «${nombre}».` : "Guardado: se verá su correo." };
+}

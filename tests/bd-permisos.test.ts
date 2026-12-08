@@ -117,8 +117,8 @@ test("solo el super_admin edita, suspende, cambia reglas y registra pagos (las f
   }
 });
 
-test("el referente no puede ejecutar las funciones del servidor (cruce, confirmación, diagnóstico)", async () => {
-  for (const f of [`public.aplicar_cruce('[]'::jsonb)`, `public.revisar_vencimientos()`, `public.diagnostico()`,
+test("el referente no puede ejecutar las funciones del servidor (vencimientos, confirmación, diagnóstico)", async () => {
+  for (const f of [`public.revisar_vencimientos()`, `public.diagnostico()`,
     `public.confirmar_referido('x')`, `public.iniciar_cruce('admin')`]) {
     await assert.rejects(b.como(sesion(ana.id), `select ${f}`), /permission denied/, f);
   }

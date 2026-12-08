@@ -11,7 +11,13 @@ import type { Plantilla } from "./plantillas";
 // comercial_ficha solo devuelven lo que le corresponde, y RLS hace lo mismo
 // en las tablas comercial_*. El comercial nunca recibe nada del bono.
 
-export type MiembroEquipo = { user_id: string; correo: string; rol: "super_admin" | "comercial" };
+export type MiembroEquipo = {
+  user_id: string;
+  correo: string;
+  rol: "super_admin" | "comercial";
+  /** Cómo se muestra el comercial (ej. «Consultor ATOM»); null = su correo */
+  nombre_visible: string | null;
+};
 
 /** El equipo (super_admin y comerciales activos), para elegir responsable. */
 export async function traerEquipo(supabase: SupabaseClient): Promise<MiembroEquipo[]> {
@@ -21,8 +27,26 @@ export async function traerEquipo(supabase: SupabaseClient): Promise<MiembroEqui
 }
 
 /** "ana.perez@atom.co" → "ana.perez" (para mostrar el responsable corto). */
-export function nombreCorto(correo: string | null | undefined) {
+function nombreCorto(correo: string | null | undefined) {
   return correo ? correo.split("@")[0] : "—";
+}
+
+/**
+ * Nombres cortos del equipo para mostrar quién es el responsable o quién
+ * hizo algo (avatar, ficha, citas, historial): el nombre visible, o la parte
+ * del correo antes de la @. El historial guarda correos: deCorreo los traduce.
+ */
+export function nombresEquipo(equipo: MiembroEquipo[]) {
+  const porId = new Map(equipo.map((m) => [m.user_id, m]));
+  const porCorreo = new Map(equipo.map((m) => [m.correo.toLowerCase(), m]));
+  const corto = (m: MiembroEquipo | undefined, correo?: string | null) => m?.nombre_visible ?? nombreCorto(m?.correo ?? correo);
+  return {
+    /** user_id → nombre (null si no tiene responsable o ya no es del equipo) */
+    deId: (id: string | null | undefined) => (id && porId.has(id) ? corto(porId.get(id)) : null),
+    deCorreo: (correo: string | null | undefined) => corto(correo ? porCorreo.get(correo.toLowerCase()) : undefined, correo),
+    /** user_id → nombre, para pasarlo a componentes del navegador */
+    mapa: () => Object.fromEntries(equipo.map((m) => [m.user_id, corto(m)])),
+  };
 }
 
 type FilaBD = Omit<FilaComercial, "citas"> & { estado_bono: EstadoBono | null };
@@ -54,7 +78,7 @@ export async function traerFilasComerciales(supabase: SupabaseClient): Promise<F
   return fichas.map((f) => ({ ...f, citas: citasPorReferido.get(f.referido_id) ?? [] }));
 }
 
-export type FichaComercial = {
+type FichaComercial = {
   referido_id: string;
   etapa: Etapa;
   etapa_desde: string;
@@ -79,7 +103,7 @@ export type FichaComercial = {
 };
 
 /** Lo que el equipo ve del referido para contactarlo (sin nada del bono). */
-export type ReferidoComercial = {
+type ReferidoComercial = {
   id: string;
   nombre: string | null;
   correo: string;
@@ -95,7 +119,7 @@ export type ReferidoComercial = {
   bono_estimado?: number | null;
 };
 
-export type NotaComercial = {
+type NotaComercial = {
   id: string;
   tipo: TipoNota;
   resultado: ResultadoNota;
@@ -104,7 +128,7 @@ export type NotaComercial = {
   creado_en: string;
 };
 
-export type CitaComercial = {
+type CitaComercial = {
   id: string;
   tipo: TipoCita;
   inicio: string;
@@ -127,7 +151,7 @@ export type EntradaHistorialComercial = {
 };
 
 /** «El referido ya pagó»: aviso del equipo comercial, pendiente de que un super_admin registre la activación. */
-export type PagoInformado = {
+type PagoInformado = {
   id: string;
   nota: string | null;
   informado_por_correo: string | null;

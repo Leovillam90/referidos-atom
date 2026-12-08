@@ -47,7 +47,7 @@ export function modoPruebaResumen() {
 }
 
 /** Reúne las cifras del día (con la clave secreta: solo el servidor). */
-export async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen> {
+async function calcularResumenAdmin(ahora = new Date()): Promise<Resumen> {
   const supabase = crearClienteAdmin();
   const hoy = diaColombia(ahora);
   const inicioMes = `${hoy.slice(0, 7)}-01`;
