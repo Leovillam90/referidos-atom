@@ -43,7 +43,7 @@ export function FormularioEdicion({ id, planes, valores }: Props) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
-          <Label htmlFor="plan_afiliado_id">Plan afiliado</Label>
+          <Label htmlFor="plan_afiliado_id">Plan activado</Label>
           <select
             id="plan_afiliado_id"
             name="plan_afiliado_id"

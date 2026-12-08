@@ -122,7 +122,7 @@ async function Contenido({ id }: { id: string }) {
         <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
           <Dato titulo="Plan solicitado">{nombrePlan(planes, r.plan_solicitado) ?? "—"}</Dato>
           <Dato titulo="Plan detectado">{r.plan_hoja ?? "—"}</Dato>
-          <Dato titulo="Plan afiliado">{nombrePlan(planes, r.plan_afiliado_id) ?? "—"}</Dato>
+          <Dato titulo="Plan activado">{nombrePlan(planes, r.plan_afiliado_id) ?? "—"}</Dato>
           <Dato titulo="Activo en ATOM">
             <Activo valor={r.afiliado_atom} />
             {r.cruce_por && <span className="text-muted-foreground"> (por {r.cruce_por === "correo" ? "correo" : "teléfono"})</span>}
@@ -250,7 +250,7 @@ async function Contenido({ id }: { id: string }) {
 const CAMPOS: Record<string, string> = {
   afiliado_atom: "Activo en ATOM",
   plan_hoja: "Plan detectado",
-  plan_afiliado_id: "Plan afiliado",
+  plan_afiliado_id: "Plan activado",
   bono: "Bono",
   estado_bono: "Estado",
   editado_manual: "Editado a mano",

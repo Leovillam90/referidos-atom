@@ -21,7 +21,7 @@ export function TablaReferidos({
           <TableHead>Referido</TableHead>
           {mostrarReferente && <TableHead>Referente</TableHead>}
           <TableHead>Plan solicitado</TableHead>
-          <TableHead>Plan afiliado</TableHead>
+          <TableHead>Plan activado</TableHead>
           <TableHead>Activo</TableHead>
           <TableHead className="text-right">Bono</TableHead>
           <TableHead>Estado</TableHead>
@@ -57,7 +57,7 @@ export function TablaReferidos({
               </TableCell>
             )}
             <TableCell data-label="Plan solicitado">{nombrePlan(planes, r.plan_solicitado) ?? "—"}</TableCell>
-            <TableCell data-label="Plan afiliado">
+            <TableCell data-label="Plan activado">
               {nombrePlan(planes, r.plan_afiliado_id) ??
                 (r.plan_hoja ? <span className="text-destructive">{r.plan_hoja} (sin coincidencia)</span> : "—")}
             </TableCell>

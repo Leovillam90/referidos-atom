@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
       [
         "Fecha de registro", "Referente", "Correo referente", "Código referente",
         "Nombre referido", "Correo referido", "País", "Celular", "Cuenta Dropi", "Tipo",
-        "Plan solicitado", "Activo en ATOM", "Encontrado por", "Plan detectado", "Plan afiliado",
+        "Plan solicitado", "Activo en ATOM", "Encontrado por", "Plan detectado", "Plan activado",
         "Bono", "Estado del bono", "Editado a mano", "Fecha de pago", "Última revisión",
         "Autorizó datos el", "Versión política",
         "Confirmó por correo el", "Vence el", "Venció el", "Ya era cliente", "Fecha de activación",

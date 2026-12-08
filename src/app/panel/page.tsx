@@ -218,7 +218,7 @@ function TablaReferidos({ referidos, planes }: { referidos: ReferidoDelPanel[]; 
         <TableRow>
           <TableHead>Referido</TableHead>
           <TableHead>Plan solicitado</TableHead>
-          <TableHead>Plan afiliado</TableHead>
+          <TableHead>Plan activado</TableHead>
           <TableHead>Activo en ATOM</TableHead>
           <TableHead className="text-right">Bono</TableHead>
           <TableHead>Estado</TableHead>
@@ -234,7 +234,7 @@ function TablaReferidos({ referidos, planes }: { referidos: ReferidoDelPanel[]; 
               </div>
             </TableCell>
             <TableCell data-label="Plan solicitado">{nombrePlan(planes, r.plan_solicitado) ?? "—"}</TableCell>
-            <TableCell data-label="Plan afiliado">{nombrePlan(planes, r.plan_afiliado_id) ?? (r.afiliado_atom ? r.plan_hoja : null) ?? "—"}</TableCell>
+            <TableCell data-label="Plan activado">{nombrePlan(planes, r.plan_afiliado_id) ?? (r.afiliado_atom ? r.plan_hoja : null) ?? "—"}</TableCell>
             <TableCell data-label="Activo en ATOM">
               <Activo valor={r.afiliado_atom} />
             </TableCell>
