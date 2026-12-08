@@ -51,25 +51,6 @@ export function LogoEncabezado({ href = "/", etiqueta }: { href?: string; etique
   );
 }
 
-/** Valores de la marca, en una línea. */
-export const VALORES = ["Confianza", "Seguridad", "Calidad", "Rapidez", "Acompañamiento"] as const;
-
-export function LineaValores({ className }: { className?: string }) {
-  return (
-    <ul
-      aria-label="Nuestros valores"
-      className={cn("flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-medium text-muted-foreground sm:text-sm", className)}
-    >
-      {VALORES.map((v, i) => (
-        <li key={v} className="flex items-center gap-2">
-          {i > 0 && <span aria-hidden className="size-1 rounded-full bg-sea-green" />}
-          {v}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** Pie de página común. */
 export function PieMarca() {
   return (

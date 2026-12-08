@@ -3,7 +3,7 @@ import { ESTADOS_MANUALES } from "@/lib/estados";
 import { normalizarCorreo } from "@/lib/telefono";
 
 /** Correo: se guarda siempre en minúsculas y sin espacios. */
-export const campoCorreo = z
+const campoCorreo = z
   .string({ error: "Escribe tu correo" })
   .transform((v) => normalizarCorreo(v) ?? "")
   .pipe(z.email({ error: "Escribe un correo válido" }).max(254));
@@ -14,7 +14,7 @@ export const campoCorreo = z
  * depende del país elegido y de la lista de números bloqueados.
  */
 
-export const campoCuentaDropi = z
+const campoCuentaDropi = z
   .string({ error: "Escribe tu cuenta Dropi" })
   .trim()
   .min(2, { error: "Escribe tu cuenta Dropi" })

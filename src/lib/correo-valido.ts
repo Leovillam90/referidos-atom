@@ -141,7 +141,7 @@ export function casiIgual(a: string, b: string): boolean {
 }
 
 /** Dominio corregido si parece mal escrito (gmial.com → gmail.com). null si está bien. */
-export function sugerirDominio(dominio: string): string | null {
+function sugerirDominio(dominio: string): string | null {
   const R = REGLAS_CORREO;
   if (R.corregidos[dominio]) return R.corregidos[dominio];
   const partes = dominio.split(".");
@@ -170,7 +170,7 @@ export function limpiarCorreo(valor: string | null | undefined): string {
 }
 
 /** ¿El dominio está en la lista de temporales (o es un subdominio de uno)? */
-export function esDominioTemporal(dominio: string, temporales: readonly string[]): boolean {
+function esDominioTemporal(dominio: string, temporales: readonly string[]): boolean {
   return temporales.some((t) => {
     const x = t.trim().toLowerCase().replace(/^@/, "");
     return Boolean(x) && (dominio === x || dominio.endsWith(`.${x}`));

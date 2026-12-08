@@ -228,15 +228,6 @@ test("vencido: pasan los 30 días sin activarse → vencido, bono 0", async () =
   assert.equal(Number(fila.bono), 0);
 });
 
-test("posible_auto_referido: la fila de la hoja tiene el celular del referente → bono 0 y en revisión", async () => {
-  const correo = `auto${n}@correo-prueba.co`;
-  const id = await referidoListo(correo);
-  await aplicarCruce(b, [activo(id, correo, { telefono_hoja: ref.telefono })]);
-  const fila = await leerReferido(b, id);
-  assert.equal(fila.estado_bono, "posible_auto_referido");
-  assert.equal(Number(fila.bono), 0);
-});
-
 test("afiliado_duplicado: la misma fila de la hoja no genera dos bonos", async () => {
   const correoHoja = `filahoja${n}@correo-prueba.co`;
   const id1 = await referidoListo(`uno${n}@correo-prueba.co`);
@@ -362,18 +353,17 @@ async function referidoPagado(correo: string, admin: Awaited<ReturnType<typeof n
   return id;
 }
 
-test("pagado con riesgo: deja de estar ACTIVE antes de 30 días → alerta, sigue pagado y no descuenta nada", async () => {
+// La alerta la pone el módulo de activaciones (ver bd-activaciones); aquí
+// se prueba su revisión.
+const marcarRiesgo = (id: string) =>
+  b.sql(`update public.referidos set pagado_con_riesgo_en = now() where id = $1`, [id]);
+
+test("pagado con riesgo: revisar la alerta exige motivo, queda en el historial y no descuenta nada", async () => {
   const admin = await nuevoAdmin();
   const correo = `riesgo${n}@correo-prueba.co`;
   const id = await referidoPagado(correo, admin);
-
-  // Sigue activo: sin alerta
-  await aplicarCruce(b, [activo(id, correo)]);
-  assert.equal((await leerReferido(b, id)).pagado_con_riesgo_en, null);
-
-  await aplicarCruce(b, [{ ...activo(id, correo), activo: false }]);
+  await marcarRiesgo(id);
   const fila = await leerReferido(b, id);
-  assert.ok(fila.pagado_con_riesgo_en, "debe quedar la alerta");
   assert.equal(fila.estado_bono, "pagado");
   assert.equal(Number(fila.bono), 80000);
   assert.ok(fila.pago_id);
@@ -391,21 +381,11 @@ test("pagado con riesgo: deja de estar ACTIVE antes de 30 días → alerta, sigu
   await assert.rejects(b.como(admin, `select public.revisar_riesgo_pago($1, 'otra vez revisado')`, [id]), /alerta/);
 });
 
-test("pagado con riesgo: después de 30 días desde la activación ya no hay alerta", async () => {
-  const admin = await nuevoAdmin();
-  const correo = `riesgotarde${n}@correo-prueba.co`;
-  const id = await referidoPagado(correo, admin);
-  await retroceder(b, id, 20); // ya van 31 días desde la activación
-  await aplicarCruce(b, [noEsta(id)]);
-  assert.equal((await leerReferido(b, id)).pagado_con_riesgo_en, null);
-});
-
 test("pagado con riesgo: solo el super_admin revisa la alerta", async () => {
   const admin = await nuevoAdmin();
   const correo = `riesgoperm${n}@correo-prueba.co`;
   const id = await referidoPagado(correo, admin);
-  await aplicarCruce(b, [noEsta(id)]);
-  assert.ok((await leerReferido(b, id)).pagado_con_riesgo_en, "si ya no aparece en la hoja también es riesgo");
+  await marcarRiesgo(id);
   await assert.rejects(
     b.como({ rol: "authenticated", uid: ref.id }, `select public.revisar_riesgo_pago($1, 'motivo de prueba')`, [id]),
     /super_admin/,

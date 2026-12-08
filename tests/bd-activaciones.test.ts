@@ -11,7 +11,6 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  aplicarCruce,
   celularNuevo,
   crearBasePrueba,
   crearReferente,
@@ -387,14 +386,6 @@ test("anular: el referido vuelve a como estaba; el registro no se borra", async 
   // Ya se puede registrar de nuevo
   const otra = await crearActivacion({ buyer_email: correo, fecha: hace(1) });
   assert.equal(otra.resultado, "en_verificacion");
-});
-
-test("el cruce con la hoja no toca a los referidos del módulo (prima el módulo)", async () => {
-  const correo = `hoja${n}@correo-prueba.co`;
-  const id = await referidoHace(3, correo);
-  await crearActivacion({ buyer_email: correo, fecha: hace(1) });
-  await aplicarCruce(b, [{ id, en_hoja: false, activo: false, cruce_por: null, plan_hoja: null, fecha_hoja: null, correo_hoja: null, telefono_hoja: null }]);
-  assert.equal((await leerReferido(b, id)).estado_bono, "en_verificacion");
 });
 
 // ---------------------------------------------------------------------

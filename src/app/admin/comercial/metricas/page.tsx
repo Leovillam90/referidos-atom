@@ -71,7 +71,7 @@ async function Contenido({ sp }: { sp: Parametros }) {
             <option value="">Todos</option>
             {equipo.map((e) => (
               <option key={e.user_id} value={e.user_id}>
-                {e.correo}
+                {e.nombre_visible ?? e.correo}
               </option>
             ))}
           </select>

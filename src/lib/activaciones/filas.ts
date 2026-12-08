@@ -16,10 +16,10 @@ import { validarCelularLibre } from "../telefono";
 import type { Tabla, ValorCelda } from "./archivo";
 import { fechaEnPalabras, hoyColombia, leerFecha, leerHora } from "./fechas";
 
-export const MAX_FILAS = 5000;
+const MAX_FILAS = 5000;
 
 export type TipoLote = "cliente_previo" | "activacion_nueva";
-export type EstadoActivacion = "activo" | "inactivo" | "cancelado" | "reembolsado" | "anulado";
+type EstadoActivacion = "activo" | "inactivo" | "cancelado" | "reembolsado" | "anulado";
 
 export type Campo = "nombre" | "correo" | "celular" | "cuenta_dropi" | "plan" | "fecha" | "hora" | "estado" | "notas";
 
@@ -75,7 +75,7 @@ export const COLUMNAS: {
 export const COLUMNAS_PLANTILLA = COLUMNAS.filter((c) => c.enPlantilla);
 
 /** "Fecha de Activación (DD/MM/AAAA)*" → "fecha de activacion" */
-export function normalizarTitulo(t: unknown) {
+function normalizarTitulo(t: unknown) {
   return String(t ?? "")
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
@@ -90,7 +90,7 @@ const ALIAS = new Map<string, Campo>();
 for (const c of COLUMNAS) for (const a of [c.titulo, ...c.alias]) ALIAS.set(normalizarTitulo(a), c.campo);
 
 /** Igual que public.normalizar_nombre_plan: sin tildes, minúsculas, sin la palabra "plan". */
-export function normalizarNombrePlan(t: unknown): string | null {
+function normalizarNombrePlan(t: unknown): string | null {
   const v = String(t ?? "")
     .trim()
     .toLowerCase()
@@ -104,7 +104,7 @@ export function normalizarNombrePlan(t: unknown): string | null {
 export type PlanCarga = { id: string; nombre: string; alias: string[] };
 
 /** Plan de la tabla planes por id, nombre o alias. null si no existe. */
-export function buscarPlan(planes: PlanCarga[], texto: unknown): PlanCarga | null {
+function buscarPlan(planes: PlanCarga[], texto: unknown): PlanCarga | null {
   const t = normalizarNombrePlan(texto);
   if (!t) return null;
   return (
@@ -377,7 +377,7 @@ export function validarRegistro(
 }
 
 /** Dónde está una fila, para los mensajes: "fila 7" o "archivo b.csv, fila 7". */
-export function ubicacion(f: Pick<FilaLeida, "archivo" | "fila">) {
+function ubicacion(f: Pick<FilaLeida, "archivo" | "fila">) {
   return f.archivo ? `${f.archivo}, fila ${f.fila}` : `fila ${f.fila}`;
 }
 

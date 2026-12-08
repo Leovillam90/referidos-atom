@@ -9,8 +9,8 @@
  */
 import { REGLAS_CORREO, TEMPORALES_INICIALES } from "./correo-valido";
 
-export const INICIO_BLOQUE_CORREO = "-- >>> REGLAS DE CORREO (generado con: npm run generar-sql-correo; no editar a mano)";
-export const FIN_BLOQUE_CORREO = "-- <<< REGLAS DE CORREO";
+const INICIO_BLOQUE_CORREO = "-- >>> REGLAS DE CORREO (generado con: npm run generar-sql-correo; no editar a mano)";
+const FIN_BLOQUE_CORREO = "-- <<< REGLAS DE CORREO";
 
 export function bloqueSqlCorreo(): string {
   // Una línea por lista para que el bloque se pueda leer en el SQL Editor

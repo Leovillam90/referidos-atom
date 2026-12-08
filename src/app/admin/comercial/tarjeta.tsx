@@ -18,13 +18,13 @@ export type ContextoTarjeta = {
   asesor: string;
   enlaceCita: string;
   videos: string;
-  /** user_id → correo del equipo */
-  correos: Record<string, string>;
+  /** user_id → nombre del equipo (nombre visible o la parte del correo antes de la @) */
+  nombres: Record<string, string>;
 };
 
 export const rutaFicha = (id: string) => `/admin/comercial/ficha/${id}`;
 
-export function datosWhatsApp(r: FilaComercial, c: ContextoTarjeta): DatosWhatsApp {
+function datosWhatsApp(r: FilaComercial, c: ContextoTarjeta): DatosWhatsApp {
   return {
     referidoId: r.referido_id,
     etapa: r.etapa,
@@ -98,7 +98,7 @@ export function ContenidoTarjeta({
             {r.tipo === "marca" ? "Marca" : r.tipo === "proveedor" ? "Proveedor" : "—"} · {r.plan_nombre ?? "sin plan de interés"}
           </span>
         </div>
-        <Avatar correo={r.responsable_id ? (c.correos[r.responsable_id] ?? "?") : null} />
+        <Avatar nombre={r.responsable_id ? (c.nombres[r.responsable_id] ?? "?") : null} />
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-1.5 text-xs text-muted-foreground">

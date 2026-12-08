@@ -14,9 +14,9 @@ import { escapar, FUENTE, plantilla } from "./plantilla-correo";
 import { urlSitio } from "./sitio";
 
 /** Plazo para pagar un bono «por pagar» (Términos, 7.5): 30 días hábiles. */
-export const DIAS_HABILES_PLAZO_PAGO = 30;
+const DIAS_HABILES_PLAZO_PAGO = 30;
 /** Desde cuántos días hábiles en «por pagar» un bono es urgente. */
-export const DIAS_HABILES_URGENTE = 20;
+const DIAS_HABILES_URGENTE = 20;
 
 export type BonoPendiente = {
   id: string;
@@ -44,7 +44,7 @@ export type ActividadActivaciones = {
   revisionManual: number;
 };
 
-export const SIN_ACTIVIDAD: ActividadActivaciones = { cargadosAyer: 0, lotesAyer: [], pendientesAprobacion: 0, revisionManual: 0 };
+const SIN_ACTIVIDAD: ActividadActivaciones = { cargadosAyer: 0, lotesAyer: [], pendientesAprobacion: 0, revisionManual: 0 };
 
 /** El equipo comercial informó que el referido pagó: falta registrar su activación. */
 export type PagoInformadoResumen = { referidoNombre: string | null; informadoEn: string };
@@ -59,7 +59,7 @@ export type ComercialResumenEntrada = {
   porDefectoActivo: boolean;
 };
 
-export const SIN_COMERCIAL: ComercialResumenEntrada = { vencidos: [], sinAsignar: 0, porDefecto: null, porDefectoActivo: true };
+const SIN_COMERCIAL: ComercialResumenEntrada = { vencidos: [], sinAsignar: 0, porDefecto: null, porDefectoActivo: true };
 
 export type EntradaResumen = {
   activaciones?: ActividadActivaciones;
@@ -77,7 +77,7 @@ export type EntradaResumen = {
   };
 };
 
-export type FilaReferente = {
+type FilaReferente = {
   referenteId: string;
   nombre: string;
   bonos: number;
@@ -222,12 +222,12 @@ export function armarResumen(e: EntradaResumen, ahora = new Date()): Resumen {
 }
 
 /** ¿Hay algo de la gestión comercial que avisar? */
-export function hayAlertasComerciales(r: Resumen) {
+function hayAlertasComerciales(r: Resumen) {
   return r.comercial.vencidos.length > 0 || r.comercial.sinAsignar > 0 || r.comercial.citasHoy.length > 0;
 }
 
 /** ¿Hubo movimiento en el módulo de activaciones o hay algo por resolver ahí? */
-export function hayActividadActivaciones(a: ActividadActivaciones) {
+function hayActividadActivaciones(a: ActividadActivaciones) {
   return a.cargadosAyer > 0 || a.lotesAyer.length > 0 || a.pendientesAprobacion > 0 || a.revisionManual > 0;
 }
 

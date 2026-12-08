@@ -102,7 +102,7 @@ export function grupoEtapa(e: string | null | undefined): GrupoEtapa | null {
   return INFO.get(e ?? "")?.grupo ?? null;
 }
 
-export function esNoEfectivo(e: string | null | undefined): e is EstadoNoEfectivo {
+function esNoEfectivo(e: string | null | undefined): e is EstadoNoEfectivo {
   return grupoEtapa(e) === "no_efectivo";
 }
 

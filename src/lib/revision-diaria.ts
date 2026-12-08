@@ -14,7 +14,7 @@ import { logError, ocultarDatos, textoError } from "@/lib/registro";
  * nunca corren dos a la vez.
  */
 
-export type ResumenRevision = {
+type ResumenRevision = {
   revisados: number; // referidos sin activación revisados hoy
   vencidos: number; // pasaron a "vencido" en esta revisión
   enRevision: number; // en revisión del super_admin (no generan bono)

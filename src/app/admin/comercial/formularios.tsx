@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import type { MiembroEquipo } from "@/lib/comercial/datos";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cambiarResponsable, descartarPagoInformado, type EstadoComercial } from "./acciones";
@@ -21,7 +22,7 @@ function ErrorCampo({ texto }: { texto?: string }) {
   return texto ? <p className="text-xs text-destructive">{texto}</p> : null;
 }
 
-type Miembro = { user_id: string; correo: string; rol: "super_admin" | "comercial" };
+type Miembro = MiembroEquipo;
 
 /** Super_admin: cambiar el responsable (o dejarlo sin asignar), con motivo. Queda en el historial. */
 export function FormularioResponsable({ id, actual, equipo }: { id: string; actual: string | null; equipo: Miembro[] }) {
@@ -36,7 +37,7 @@ export function FormularioResponsable({ id, actual, equipo }: { id: string; actu
           <option value="">Sin asignar</option>
           {equipo.map((m) => (
             <option key={m.user_id} value={m.user_id}>
-              {m.correo}
+              {m.nombre_visible ? `${m.nombre_visible} · ${m.correo}` : m.correo}
               {m.rol === "comercial" ? " (comercial)" : ""}
             </option>
           ))}

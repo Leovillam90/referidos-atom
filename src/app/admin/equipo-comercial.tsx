@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatoFecha, formatoFechaHoraIso } from "@/lib/formato";
-import { AccionComercial, FormularioAsignarComercial } from "./formulario-comercial";
+import { AccionComercial, FormularioAsignarComercial, FormularioNombreComercial } from "./formulario-comercial";
 
 type Comercial = {
   user_id: string;
@@ -14,6 +14,8 @@ type Comercial = {
   recibe_resumen: boolean;
   recordatorio_citas: boolean;
   ultimo_resumen: UltimoResumen | null;
+  /** Cómo se muestra (ej. «Consultor ATOM»); null = su correo */
+  nombre_visible: string | null;
 };
 
 type UltimoResumen = {
@@ -81,7 +83,13 @@ export async function EquipoComercial({ supabase }: { supabase: SupabaseClient }
               >
                 <div className="grid gap-0.5">
                   <span className="font-medium">
-                    {c.correo}
+                    {c.nombre_visible ? (
+                      <>
+                        {c.nombre_visible} <span className="font-normal text-muted-foreground">· {c.correo}</span>
+                      </>
+                    ) : (
+                      c.correo
+                    )}
                     {!c.activo && <span className="ml-2 text-xs font-bold text-muted-foreground">(sin acceso)</span>}
                   </span>
                   <span className="text-xs text-muted-foreground">
@@ -110,6 +118,7 @@ export async function EquipoComercial({ supabase }: { supabase: SupabaseClient }
                 </div>
                 {c.activo && (
                   <div className="grid basis-full gap-2 border-t pt-3 text-xs">
+                    <FormularioNombreComercial usuario={c.user_id} actual={c.nombre_visible} />
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span>
                         <span className="font-bold">Correo diario (9:00 a. m.): </span>

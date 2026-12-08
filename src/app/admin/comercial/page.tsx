@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { LINK_AGENDA_CAPACITACION, LINK_VIDEOS_ACTIVACION } from "@/lib/config-programa";
-import { exigirAccesoComercial } from "@/lib/comercial/acceso";
+import { exigirAccesoComercial, nombreAsesor } from "@/lib/comercial/acceso";
 import { momentoConsulta } from "@/lib/comercial/fechas";
 import { leerFiltros } from "@/lib/comercial/filtros";
-import { nombreCorto, traerEquipo, traerFilasComerciales, traerPlantillas } from "@/lib/comercial/datos";
+import { nombresEquipo, traerEquipo, traerFilasComerciales, traerPlantillas } from "@/lib/comercial/datos";
 import { EncabezadoAdmin } from "../encabezado";
 import { Embudo } from "./embudo";
 
@@ -26,7 +26,8 @@ export default function PaginaComercial({ searchParams }: PageProps<"/admin/come
 }
 
 async function Contenido({ sp }: { sp: Parametros }) {
-  const { supabase, usuario, rol } = await exigirAccesoComercial();
+  const acceso = await exigirAccesoComercial();
+  const { supabase, rol } = acceso;
   const esAdmin = rol === "super_admin";
   // La base solo devuelve lo que le corresponde a quien consulta (el comercial: sus asignados, salvo «ve todos»)
   const [filas, equipo, plantillas] = await Promise.all([
@@ -50,10 +51,10 @@ async function Contenido({ sp }: { sp: Parametros }) {
           ahora: momentoConsulta(),
           esAdmin,
           plantillas,
-          asesor: nombreCorto(usuario.email),
+          asesor: nombreAsesor(acceso),
           enlaceCita: LINK_AGENDA_CAPACITACION,
           videos: LINK_VIDEOS_ACTIVACION,
-          correos: Object.fromEntries(equipo.map((e) => [e.user_id, e.correo])),
+          nombres: nombresEquipo(equipo).mapa(),
         }}
       />
     </>

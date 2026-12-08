@@ -1,8 +1,6 @@
 import "server-only";
-import { cacheLife } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
-import { logError } from "@/lib/registro";
 
 /**
  * Reglas del programa (tabla reglas_programa, una sola fila).
@@ -44,18 +42,3 @@ export async function leerReglas(supabase: SupabaseClient = crearClienteAdmin())
   return { ...data, valor_smmlv: Number(data.valor_smmlv) };
 }
 
-/**
- * Plazos para la página pública /terminos. En caché 1 hora: si cambias
- * las reglas, la página lo muestra a más tardar en una hora.
- */
-export async function plazosPublicos(): Promise<Pick<Reglas, "dias_vigencia_registro" | "dias_permanencia_para_pagar"> | null> {
-  "use cache";
-  cacheLife("hours");
-  try {
-    const r = await leerReglas();
-    return { dias_vigencia_registro: r.dias_vigencia_registro, dias_permanencia_para_pagar: r.dias_permanencia_para_pagar };
-  } catch (e) {
-    logError("[terminos] no se pudieron leer las reglas:", e);
-    return null;
-  }
-}

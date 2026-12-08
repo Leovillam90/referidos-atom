@@ -107,11 +107,11 @@ function sinTildes(t: string) {
 }
 
 /** ¿El plazo vence hoy (Colombia) y todavía no venció? */
-export function venceHoy(r: Pick<FilaComercial, "plazo_vence_en">, ahora = Date.now()) {
+function venceHoy(r: Pick<FilaComercial, "plazo_vence_en">, ahora = Date.now()) {
   return semaforo(r.plazo_vence_en, ahora) !== "rojo" && Boolean(r.plazo_vence_en) && diaColombia(r.plazo_vence_en!) === diaColombia(ahora);
 }
 
-export function tieneCitaHoy(r: Pick<FilaComercial, "citas">, ahora = Date.now()) {
+function tieneCitaHoy(r: Pick<FilaComercial, "citas">, ahora = Date.now()) {
   const hoy = diaColombia(ahora);
   return r.citas.some((c) => diaColombia(c.inicio) === hoy);
 }

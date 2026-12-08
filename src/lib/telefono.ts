@@ -162,7 +162,7 @@ function paisDelNumero(n: PhoneNumber): CodigoPais | null {
 // Validación del formulario (referentes y referidos)
 // ---------------------------------------------------------------------
 
-export type MotivoRechazo = "vacio" | "invalido" | "otro_pais" | "fijo" | "falso" | "bloqueado";
+type MotivoRechazo = "vacio" | "invalido" | "otro_pais" | "fijo" | "falso" | "bloqueado";
 
 export type ResultadoCelular =
   | { ok: true; telefono: string; pais: CodigoPais; nacional: string }
