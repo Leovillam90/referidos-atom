@@ -64,8 +64,17 @@ async function catalogo(b: BasePrueba) {
   return r;
 }
 
+/**
+ * Migraciones que se ejecutan en producción DESPUÉS de esta (cada una con su
+ * propia prueba). Se aplican antes de comparar con una base nueva.
+ */
+const MIGRACIONES_POSTERIORES = ["migracion-resultado-actual.sql"];
+
 /** La base migrada tiene lo mismo que una base nueva (y nada de más en las tablas comerciales). */
 async function igualQueNueva(b: BasePrueba) {
+  for (const archivo of MIGRACIONES_POSTERIORES) {
+    await b.db.exec(readFileSync(join(__dirname, "..", "supabase", archivo), "utf8").replace(/\r\n/g, "\n"));
+  }
   const nueva = await crearBasePrueba();
   const [cMigrada, cNueva] = [await catalogo(b), await catalogo(nueva)];
   assert.ok(Object.keys(cNueva.funciones).length > 100 && Object.keys(cNueva.politicas).length > 20, "catálogo vacío");

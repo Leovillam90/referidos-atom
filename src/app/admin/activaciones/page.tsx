@@ -17,11 +17,11 @@ import {
   traerLotes,
   type FiltroActivaciones,
 } from "@/lib/activaciones/servidor";
-import { ESTADOS_ACTIVACION, RESULTADOS, TIPOS_ACTIVACION } from "@/lib/activaciones/textos";
+import { ESTADOS_ACTIVACION, FILTROS_RESULTADO, RESULTADOS, TIPOS_ACTIVACION } from "@/lib/activaciones/textos";
 import { traerPlanes } from "@/lib/planes";
 import { nombrePlan } from "@/lib/estados";
 import { EncabezadoAdmin } from "../encabezado";
-import { Aviso, EtiquetaLote, EtiquetaResultado, pildora } from "./componentes";
+import { Aviso, EtiquetaLote, pildora, ResultadoActual } from "./componentes";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 
 export const metadata: Metadata = { title: "Activaciones · Administración · Referidos ATOM" };
@@ -35,7 +35,7 @@ export default function PaginaActivaciones({ searchParams }: PageProps<"/admin/a
           const filtro: FiltroActivaciones = {
             tipo: uno(sp.tipo) && uno(sp.tipo)! in TIPOS_ACTIVACION ? uno(sp.tipo) : undefined,
             estado: uno(sp.estado) && uno(sp.estado)! in ESTADOS_ACTIVACION ? uno(sp.estado) : undefined,
-            resultado: uno(sp.resultado) && uno(sp.resultado)! in RESULTADOS ? uno(sp.resultado) : undefined,
+            resultado: (FILTROS_RESULTADO as readonly string[]).includes(uno(sp.resultado) ?? "") ? uno(sp.resultado) : undefined,
             q: uno(sp.q)?.slice(0, 80),
             pagina: Math.max(1, Number(uno(sp.pagina)) || 1),
           };
@@ -146,7 +146,7 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
           </nav>
           <nav aria-label="Filtrar por resultado" className="flex flex-wrap gap-1">
             <Link href={enlace(filtro, { resultado: undefined })} className={pildora(!filtro.resultado)}>Todos los resultados</Link>
-            {["en_verificacion", "por_pagar", "ya_cliente", "cliente_previo", "revision_manual", "posible_auto_referido", "vencido", "sin_referido"].map((id) => (
+            {FILTROS_RESULTADO.map((id) => (
               <Link key={id} href={enlace(filtro, { resultado: id })} className={pildora(filtro.resultado === id)}>
                 {RESULTADOS[id].titulo}
               </Link>
@@ -185,7 +185,9 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
                       {a.fecha_activacion ? fechaEnPalabras(a.fecha_activacion, a.hora_activacion?.slice(0, 5)) : "Sin fecha"}
                     </TableCell>
                     <TableCell data-label="Estado">{ESTADOS_ACTIVACION[a.estado]}</TableCell>
-                    <TableCell data-label="Resultado"><EtiquetaResultado resultado={a.resultado} /></TableCell>
+                    <TableCell data-label="Resultado">
+                      <ResultadoActual actual={a.resultado_actual} alCargar={a.resultado} referido={a.referido} />
+                    </TableCell>
                     <TableCell data-label="Referido">
                       {a.referido ? (
                         <Link href={`/admin/referidos/${a.referido.id}`} className="grid hover:underline">

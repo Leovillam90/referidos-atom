@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { ESTADOS_LOTE, RESULTADOS, tituloResultado } from "@/lib/activaciones/textos";
+import type { VariantProps } from "class-variance-authority";
+import { badgeVariants } from "@/components/ui/badge";
+import { detalleResultadoActual, ESTADOS_LOTE, RESULTADOS, tituloResultado } from "@/lib/activaciones/textos";
 
 /** Clases de los filtros tipo "píldora" (igual que en /admin). */
 export function pildora(activa: boolean) {
@@ -10,18 +12,73 @@ export function pildora(activa: boolean) {
   );
 }
 
-const TONO_RESULTADO = {
-  bono: "border-steel-pink bg-steel-pink/10 text-[#f0a8f7]",
-  neutro: "border-[#7a8899] bg-transparent text-muted-foreground",
-  alerta: "border-destructive bg-destructive/10 text-destructive",
-} as const;
+// Los estados del bono usan los mismos colores que en la ficha del referido
+// (components/ui/badge.tsx); el resto, el color más cercano.
+type Variante = NonNullable<VariantProps<typeof badgeVariants>["variant"]>;
+const VARIANTE_BADGE = new Set<string>([
+  "estimado", "en_verificacion", "por_pagar", "pagado", "no_aplica", "pendiente_confirmacion", "vencido", "ya_cliente",
+  "posible_auto_referido", "afiliado_duplicado", "revision_manual",
+] satisfies Variante[]);
+const OTRAS_VARIANTES: Record<string, Variante> = {
+  cliente_previo: "ya_cliente",
+  sin_referido: "no_aplica",
+  referido_pagado: "no_aplica",
+  excepcion_manual: "no_aplica",
+};
+const APAGADO = "border-[#7a8899] bg-muted/60 text-muted-foreground";
 
-/** Etiqueta del resultado de las reglas (bono, ya cliente, revisión…). */
-export function EtiquetaResultado({ resultado }: { resultado: string | null | undefined }) {
-  const tono = (resultado && RESULTADOS[resultado]?.tono) || "neutro";
+/** Etiqueta del resultado (estado del bono, sin referido, anulada…), con un detalle pequeño opcional. */
+export function EtiquetaResultado({ resultado, detalle }: { resultado: string | null | undefined; detalle?: string | null }) {
+  const r = resultado ?? "";
+  const clase =
+    RESULTADOS[r]?.tono === "apagado"
+      ? cn(badgeVariants({ variant: "outline" }), APAGADO)
+      : badgeVariants({ variant: VARIANTE_BADGE.has(r) ? (r as Variante) : (OTRAS_VARIANTES[r] ?? "no_aplica") });
+  const etiqueta = <span className={clase}>{tituloResultado(resultado)}</span>;
+  if (!detalle) return etiqueta;
   return (
-    <span className={cn("inline-flex h-6 w-fit items-center rounded-full border px-2.5 text-xs font-bold whitespace-nowrap", TONO_RESULTADO[tono])}>
-      {tituloResultado(resultado)}
+    <span className="grid justify-items-start gap-0.5">
+      {etiqueta}
+      <span className="text-xs text-muted-foreground">{detalle}</span>
+    </span>
+  );
+}
+
+/** Referido embebido con lo necesario para el resultado actual. */
+type ReferidoResultado = {
+  estado_bono?: string | null;
+  fecha_por_pagar?: string | null;
+  pago?: { fecha_pago: string } | null;
+} | null;
+
+/**
+ * Resultado ACTUAL (public.resultado_actual) con su fecha, y debajo, en
+ * pequeño, el «Estado al cargar» cuando es distinto (o siempre, con `siempreAlCargar`).
+ */
+export function ResultadoActual({
+  actual,
+  alCargar,
+  referido,
+  siempreAlCargar = false,
+}: {
+  actual: string | null | undefined;
+  alCargar?: string | null;
+  referido?: ReferidoResultado;
+  siempreAlCargar?: boolean;
+}) {
+  const detalle = detalleResultadoActual({
+    resultado: actual,
+    fechaPorPagar: referido?.fecha_por_pagar,
+    fechaPago: referido?.pago?.fecha_pago,
+    estadoBono: referido?.estado_bono,
+  });
+  const mostrarAlCargar = !!alCargar && (siempreAlCargar || alCargar !== actual);
+  return (
+    <span className="grid justify-items-start gap-0.5">
+      <EtiquetaResultado resultado={actual} detalle={detalle} />
+      {mostrarAlCargar && (
+        <span className="text-[11px] text-muted-foreground/80">Estado al cargar: {tituloResultado(alCargar)}</span>
+      )}
     </span>
   );
 }
