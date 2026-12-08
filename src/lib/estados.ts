@@ -35,7 +35,7 @@ export const ESTADOS_BONO: {
   },
   {
     id: "afiliado_duplicado",
-    titulo: "Afiliado ya bonificado",
+    titulo: "Cliente ya bonificado",
     detalle: "Ese mismo cliente de ATOM ya generó bono con otro referido. Revísalo",
     tituloReferente: "En revisión",
   },

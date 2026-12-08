@@ -101,7 +101,7 @@ async function Contenido({ id }: { id: string }) {
           )}
           {r.revision === "afiliado_duplicado" && (
             <p>
-              <span className="font-bold">Afiliado ya bonificado:</span> ese mismo cliente de ATOM ya generó bono con otro
+              <span className="font-bold">Cliente ya bonificado:</span> ese mismo cliente de ATOM ya generó bono con otro
               referido. No genera un segundo bono salvo excepción manual.
             </p>
           )}
