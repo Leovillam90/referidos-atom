@@ -9,10 +9,10 @@ import { formatoFecha, formatoFechaHoraIso, formatoPesos } from "@/lib/formato";
 import { formatoTelefono } from "@/lib/telefono";
 import { traerPlanes } from "@/lib/planes";
 import { fechaEnPalabras } from "@/lib/activaciones/fechas";
-import { traerActivacion, traerBitacora, traerNotasAjuste } from "@/lib/activaciones/servidor";
+import { referentesDeReferidos, traerActivacion, traerBitacora, traerNotasAjuste } from "@/lib/activaciones/servidor";
 import { ESTADOS_ACTIVACION, explicarResultado, TIPOS_ACTIVACION } from "@/lib/activaciones/textos";
 import { EncabezadoAdmin } from "../../encabezado";
-import { Aviso, ResultadoActual, Volver } from "../componentes";
+import { Aviso, CeldaReferente, ResultadoActual, Volver } from "../componentes";
 import { HistorialBitacora } from "../bitacora/historial";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { FormularioEdicionActivacion } from "./formulario-edicion";
@@ -42,6 +42,7 @@ async function Contenido({ id }: { id: string }) {
     traerNotasAjuste(datos, { activacionId: id }),
   ]);
   if (!a) return <NoEncontrado />;
+  const referentes = await referentesDeReferidos(datos, historial.map((e) => e.referido_id));
   const candidatos = a.detalle?.candidatos ?? [];
   const hora = a.hora_activacion?.slice(0, 5) ?? null;
 
@@ -71,7 +72,7 @@ async function Contenido({ id }: { id: string }) {
         <Aviso>
           <p>
             <span className="font-bold">Registro anulado.</span> No se borra: queda para la historia. Lo que había cambiado
-            en los referidos volvió a como estaba. Si la persona sí es cliente, crea un registro nuevo.
+            en el registro del referido vinculado volvió a como estaba. Si la persona sí es cliente, crea un registro nuevo.
           </p>
         </Aviso>
       )}
@@ -88,28 +89,22 @@ async function Contenido({ id }: { id: string }) {
             {ESTADOS_ACTIVACION[a.estado]}
             {a.reactivado_en && <> (reactivado el {formatoFecha(a.reactivado_en)})</>}
           </Dato>
-          <Dato titulo="Referido asociado">
-            {a.referido ? (
-              <Link href={`/admin/referidos/${a.referido.id}`} className="underline">
-                {a.referido.nombre ?? a.referido.correo}
-              </Link>
-            ) : (
-              "Ninguno"
+          <Dato titulo="Referente">
+            {a.referido ? <CeldaReferente referido={a.referido} /> : "Sin referente (no llegó por el link de nadie)"}
+            {a.referido_elegido && (
+              <span className="block text-xs text-muted-foreground">
+                {a.referido ? "Referido vinculado elegido por un super_admin" : "Un super_admin indicó que no tiene referente"}
+              </span>
             )}
-            {a.referido_elegido && " (elegido por un super_admin)"}
           </Dato>
           {a.referido && (
             <>
-              <Dato titulo="Referente">
-                {a.referido.referente ? (
-                  <Link href={`/admin/referentes/${a.referido.referente.id}`} className="underline">
-                    {a.referido.referente.nombre}
-                  </Link>
-                ) : (
-                  "—"
-                )}
+              <Dato titulo="Referido vinculado (registro del bono)">
+                <Link href={`/admin/referidos/${a.referido.id}`} className="underline">
+                  {a.referido.nombre ?? a.referido.correo}
+                </Link>
               </Dato>
-              <Dato titulo="Bono del referido">{formatoPesos(a.referido.bono)}</Dato>
+              <Dato titulo="Bono para el referente">{formatoPesos(a.referido.bono)}</Dato>
             </>
           )}
           {a.tipo === "cliente_previo" && (
@@ -131,7 +126,7 @@ async function Contenido({ id }: { id: string }) {
                 <li key={c.id} className="rounded-2xl border bg-dark-gunmetal/40 p-3">
                   <Link href={`/admin/referidos/${c.id}`} className="font-medium underline">{c.nombre ?? "Sin nombre"}</Link>{" "}
                   <span className="text-muted-foreground">
-                    · de {c.referente ?? "—"} · registrado el {formatoFechaHoraIso(c.registrado)} · estado {c.estado_bono}
+                    · referente {c.referente ?? "—"} · registrado el {formatoFechaHoraIso(c.registrado)} · estado {c.estado_bono}
                   </span>
                 </li>
               ))}
@@ -157,7 +152,8 @@ async function Contenido({ id }: { id: string }) {
           <CardHeader>
             <CardTitle>Editar</CardTitle>
             <CardDescription>
-              Puedes cambiar el plan, la fecha, la hora, el estado y el referido asociado. La justificación es
+              Puedes cambiar el plan, la fecha, la hora, el estado y el referente (eligiendo el registro de referido
+              vinculado). La justificación es
               obligatoria y antes de guardar verás cómo cambia el bono. Un bono ya pagado no se modifica: queda una nota de
               ajuste. Para reactivar a un cliente inactivo o cancelado, cambia el estado a «Activo» (nunca genera un bono
               nuevo). Si lo marcas como reembolsado o cancelado dentro de los 30 días desde su activación y el bono no se ha
@@ -177,8 +173,12 @@ async function Contenido({ id }: { id: string }) {
                 estado: a.estado,
                 referido: a.referido_elegido ? (a.referido_id ?? "ninguno") : "auto",
               }}
-              candidatos={candidatos.map((c) => ({ id: c.id, titulo: `${c.nombre ?? "Sin nombre"} (de ${c.referente ?? "—"})` }))}
-              referidoActual={a.referido ? { id: a.referido.id, titulo: a.referido.nombre ?? a.referido.correo } : null}
+              candidatos={candidatos.map((c) => ({ id: c.id, titulo: `referente ${c.referente ?? "—"} (referido ${c.nombre ?? "sin nombre"})` }))}
+              referidoActual={
+                a.referido
+                  ? { id: a.referido.id, titulo: `referente ${a.referido.referente?.nombre ?? "—"} (referido ${a.referido.nombre ?? a.referido.correo})` }
+                  : null
+              }
             />
           </CardContent>
         </Card>
@@ -190,7 +190,7 @@ async function Contenido({ id }: { id: string }) {
           <CardDescription>Todo lo que ha pasado con este registro (bitácora: nadie la puede editar ni borrar).</CardDescription>
         </CardHeader>
         <CardContent>
-          <HistorialBitacora entradas={historial} planes={planes} />
+          <HistorialBitacora entradas={historial} planes={planes} referentes={referentes} />
         </CardContent>
       </Card>
     </>

@@ -14,7 +14,7 @@ import { traerPlanes } from "@/lib/planes";
 import { correosUsuarios, resultadosActualesLote, traerFilasLote, traerLote, type FilaLote } from "@/lib/activaciones/servidor";
 import { explicarResultado, nombreCorto } from "@/lib/activaciones/textos";
 import { EncabezadoAdmin } from "../../../encabezado";
-import { Aviso, EtiquetaLote, EtiquetaResultado, pildora, ResultadoActual, Volver } from "../../componentes";
+import { Aviso, CeldaReferente, EtiquetaLote, EtiquetaResultado, pildora, ResultadoActual, Volver } from "../../componentes";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { AccionesLote } from "./acciones-lote";
 
@@ -145,7 +145,7 @@ async function Contenido({ id, vista: vistaPedida, repetido }: { id: string; vis
           <TarjetaResumen titulo="Generarán bono" valor={String(r.bonos ?? 0)} detalle={formatoPesos(r.valor_bonos ?? 0)} />
           <TarjetaResumen titulo="Ya clientes" valor={String(r.ya_cliente ?? 0)} detalle="Bono $0" />
           <TarjetaResumen titulo="Revisión manual" valor={String(r.revision_manual ?? 0)} detalle="Incluye posibles auto-referidos" />
-          <TarjetaResumen titulo="Sin referido" valor={String(r.sin_referido ?? 0)} detalle="No vinieron por el programa" />
+          <TarjetaResumen titulo="Sin referente" valor={String(r.sin_referido ?? 0)} detalle="No llegaron por el link de nadie" />
           <TarjetaResumen titulo="Vencidos" valor={String(r.vencidos ?? 0)} detalle="Se activaron fuera de plazo" />
           {["completo", "parcial", "fallido", "procesando", "revertido"].includes(lote.estado) && (
             <TarjetaResumen titulo="Guardadas" valor={String(lote.filas_guardadas)} detalle={`${lote.filas_fallidas} fallaron al guardar`} />
@@ -206,7 +206,7 @@ async function Contenido({ id, vista: vistaPedida, repetido }: { id: string; vis
                     <TableHead>Cliente</TableHead>
                     <TableHead>Plan</TableHead>
                     <TableHead>Fecha interpretada</TableHead>
-                    <TableHead>Referido y referente</TableHead>
+                    <TableHead>Referente</TableHead>
                     <TableHead>Resultado</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -225,12 +225,15 @@ async function Contenido({ id, vista: vistaPedida, repetido }: { id: string; vis
                       </TableCell>
                       <TableCell data-label="Plan">{f.datos?.plan_id ? nombrePlan(planes, f.datos.plan_id) : (f.original?.plan ?? "—")}</TableCell>
                       <TableCell data-label="Fecha interpretada">{f.datos?.fecha_texto ?? f.original?.fecha ?? "—"}</TableCell>
-                      <TableCell data-label="Referido y referente">
-                        {f.previsto?.referido_nombre ? (
+                      <TableCell data-label="Referente">
+                        {f.estado === "guardada" && f.activacion_id && actuales.has(f.activacion_id) ? (
+                          // Ya guardada: el referente de HOY (con su ficha y el referido vinculado)
+                          <CeldaReferente referido={actuales.get(f.activacion_id)!.referido} />
+                        ) : f.previsto?.referente_nombre ? (
                           <span className="grid">
-                            <span>{f.previsto.referido_nombre}</span>
+                            <span>{f.previsto.referente_nombre}</span>
                             <span className="text-xs text-muted-foreground">
-                              referente {nombreCorto(f.previsto.referente_nombre)}
+                              referido {nombreCorto(f.previsto.referido_nombre)}
                               {f.previsto.bono !== undefined && f.previsto.bono !== null && <> · bono {formatoPesos(f.previsto.bono)}</>}
                             </span>
                           </span>

@@ -45,7 +45,7 @@ async function Contenido() {
             <span className="block">1. <strong>Subir:</strong> el archivo va directo a un almacenamiento privado.</span>
             <span className="block">
               2. <strong>Validar y previsualizar:</strong> se revisa cada fila y verás un resumen (válidas, con error,
-              duplicadas, bonos, ya clientes, revisión manual, sin referido) y el detalle por fila.
+              duplicadas, bonos, ya clientes, revisión manual, sin referente) y el detalle por fila.
             </span>
             <span className="block">
               3. <strong>Confirmar:</strong> se guardan las filas. Es de <strong>todo o nada</strong>: si una sola fila

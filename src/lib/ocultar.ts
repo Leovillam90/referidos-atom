@@ -38,6 +38,20 @@ export function ocultarValorRechazado(valor: string | null | undefined): string 
   return "•••";
 }
 
+/**
+ * Correo enmascarado para mostrar en pantalla (ej. el referente en
+ * /admin/activaciones): las 3 primeras letras del usuario y el dominio.
+ *   "laura.gomez@gmail.com" → "lau…@gmail.com"
+ *   "ana@x.co"              → "an…@x.co"
+ */
+export function correoEnmascarado(correo: string | null | undefined): string {
+  const t = String(correo ?? "").trim().toLowerCase();
+  const arroba = t.lastIndexOf("@");
+  if (arroba < 1) return t ? "…" : "";
+  const usuario = t.slice(0, arroba);
+  return `${usuario.slice(0, Math.min(3, Math.max(1, usuario.length - 1)))}…@${t.slice(arroba + 1)}`;
+}
+
 export function textoError(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === "object" && e && "message" in e) return String((e as { message: unknown }).message);

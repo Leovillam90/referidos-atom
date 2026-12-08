@@ -51,7 +51,8 @@ export const RESULTADOS: Record<string, { titulo: string; tono: TonoResultado }>
   no_aplica: { titulo: "No aplica", tono: "neutro" },
   ya_cliente: { titulo: "Ya cliente", tono: "neutro" },
   cliente_previo: { titulo: "Cliente previo", tono: "neutro" },
-  sin_referido: { titulo: "Sin referido", tono: "neutro" },
+  // Valor de la base: sin_referido (no se renombra). En pantalla: el cliente no llegó por el link de nadie.
+  sin_referido: { titulo: "Sin referente", tono: "neutro" },
   pendiente_confirmacion: { titulo: "Referido sin confirmar", tono: "alerta" },
   revision_manual: { titulo: "Revisión manual", tono: "alerta" },
   posible_auto_referido: { titulo: "Posible auto-referido", tono: "alerta" },
@@ -64,10 +65,13 @@ export const RESULTADOS: Record<string, { titulo: string; tono: TonoResultado }>
   excepcion_manual: { titulo: "Referido con excepción manual", tono: "neutro" },
 };
 
-/** Orden de los filtros por resultado en /admin/activaciones. */
+/**
+ * Orden de los filtros por resultado en /admin/activaciones. «Sin referente»
+ * no va aquí: tiene su propio filtro (Con referente / Sin referente).
+ */
 export const FILTROS_RESULTADO = [
   "estimado", "en_verificacion", "por_pagar", "pagado", "vencido", "no_aplica", "ya_cliente", "cliente_previo",
-  "revision_manual", "posible_auto_referido", "sin_referido", "reembolsado", "cancelado", "anulado",
+  "revision_manual", "posible_auto_referido", "reembolsado", "cancelado", "anulado",
 ] as const;
 
 export function tituloResultado(r: string | null | undefined) {
@@ -120,7 +124,7 @@ export const ACCIONES_BITACORA: Record<string, string> = {
   lote_descartado: "Lote: descartado",
   intento_rechazado: "Intento rechazado (datos inválidos)",
   cambio_automatico: "Cambio automático (reglas)",
-  cambio_en_referido: "Cambio en el referido",
+  cambio_en_referido: "Cambio en el registro del referido",
   nota_ajuste_resuelta: "Nota de ajuste resuelta",
   archivos_borrados: "Archivos borrados (90 días)",
   pago_informado: "Pago informado (equipo comercial)",
@@ -186,7 +190,7 @@ export function explicarResultado(p: Previsto, opciones: { futuro?: boolean } = 
     case "no_aplica":
       return `El referente de ${quien.toLowerCase().replace("el referido ", "")} está suspendido: no aplica bono.`;
     case "sin_referido":
-      return "No se encontró ningún referido: queda como activación sin referido (el cliente no vino por el programa).";
+      return "Sin referente: ningún registro de referido coincide con este cliente (no llegó por el link de nadie).";
     case "pagado":
       return `${quien} ya tiene el bono pagado: ${pesosCOP(bono ?? 0)} para ${ref}.`;
     case "reembolsado":
@@ -199,7 +203,7 @@ export function explicarResultado(p: Previsto, opciones: { futuro?: boolean } = 
     case "cliente_previo": {
       const n = p.marcados ?? 0;
       return n === 0
-        ? "Cliente previo. Ningún referido coincide por ahora; si alguien lo refiere después, quedará como «ya era cliente»."
+        ? "Cliente previo, sin referente. Ningún referido coincide por ahora; si alguien lo refiere después, quedará como «ya era cliente»."
         : `Cliente previo: ${n === 1 ? "1 referido que coincide quedará" : `${n} referidos que coinciden quedarán`} como «ya era cliente» (bono $0).`;
     }
     case "anulado":

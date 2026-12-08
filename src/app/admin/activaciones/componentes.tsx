@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import type { VariantProps } from "class-variance-authority";
 import { badgeVariants } from "@/components/ui/badge";
 import { detalleResultadoActual, ESTADOS_LOTE, RESULTADOS, tituloResultado } from "@/lib/activaciones/textos";
+import { correoEnmascarado } from "@/lib/ocultar";
 
 /** Clases de los filtros tipo "píldora" (igual que en /admin). */
 export function pildora(activa: boolean) {
@@ -27,7 +28,7 @@ const OTRAS_VARIANTES: Record<string, Variante> = {
 };
 const APAGADO = "border-[#7a8899] bg-muted/60 text-muted-foreground";
 
-/** Etiqueta del resultado (estado del bono, sin referido, anulada…), con un detalle pequeño opcional. */
+/** Etiqueta del resultado (estado del bono, sin referente, anulada…), con un detalle pequeño opcional. */
 export function EtiquetaResultado({ resultado, detalle }: { resultado: string | null | undefined; detalle?: string | null }) {
   const r = resultado ?? "";
   const clase =
@@ -79,6 +80,31 @@ export function ResultadoActual({
       {mostrarAlCargar && (
         <span className="text-[11px] text-muted-foreground/80">Estado al cargar: {tituloResultado(alCargar)}</span>
       )}
+    </span>
+  );
+}
+
+/**
+ * Referente del cliente: nombre (enlace a su ficha), correo enmascarado
+ * (lau…@gmail.com) y código; debajo, «ver referido» lleva al registro del
+ * referido vinculado (donde está el bono). Sin referente: «—».
+ */
+export function CeldaReferente({
+  referido,
+}: {
+  referido: { id: string; referente: { id: string; nombre: string; correo: string; codigo: string } | null } | null | undefined;
+}) {
+  const f = referido?.referente;
+  if (!referido || !f) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="grid gap-0.5">
+      <Link href={`/admin/referentes/${f.id}`} className="font-medium hover:underline">{f.nombre}</Link>
+      <span className="text-xs text-muted-foreground">
+        {correoEnmascarado(f.correo)} · <span className="font-mono">{f.codigo}</span>
+      </span>
+      <Link href={`/admin/referidos/${referido.id}`} className="text-xs text-muted-foreground underline hover:text-foreground">
+        ver referido
+      </Link>
     </span>
   );
 }

@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { exigirSuperAdmin } from "@/lib/datos-admin";
 import { traerPlanes } from "@/lib/planes";
-import { traerBitacora, type FiltroBitacora } from "@/lib/activaciones/servidor";
+import { referentesDeReferidos, traerBitacora, type FiltroBitacora } from "@/lib/activaciones/servidor";
 import { ACCIONES_BITACORA } from "@/lib/activaciones/textos";
 import { EncabezadoAdmin } from "../../encabezado";
 import { Volver } from "../componentes";
@@ -42,6 +42,7 @@ export default function PaginaBitacora({ searchParams }: PageProps<"/admin/activ
 async function Contenido({ filtro }: { filtro: FiltroBitacora }) {
   const { supabase, datos } = await exigirSuperAdmin();
   const [entradas, planes] = await Promise.all([traerBitacora(datos, filtro, 300), traerPlanes(supabase)]);
+  const referentes = await referentesDeReferidos(datos, entradas.map((e) => e.referido_id));
   const parametros = new URLSearchParams(Object.entries(filtro).filter(([, v]) => v) as [string, string][]).toString();
 
   return (
@@ -103,7 +104,7 @@ async function Contenido({ filtro }: { filtro: FiltroBitacora }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <HistorialBitacora entradas={entradas} planes={planes} conEnlaces />
+          <HistorialBitacora entradas={entradas} planes={planes} conEnlaces referentes={referentes} />
         </CardContent>
       </Card>
     </>

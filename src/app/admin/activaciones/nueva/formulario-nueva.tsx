@@ -206,7 +206,7 @@ export function FormularioNueva({ planes, hoy, pendientes, temporales, inicial }
         {referido ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sea-green/60 bg-sea-green/10 p-3 text-sm">
             <span>
-              Asociar a <strong>{referido.nombre ?? referido.correo}</strong> (de {referido.referente ?? "—"}, registrado el{" "}
+              Asociar a <strong>{referido.nombre ?? referido.correo}</strong> (referente {referido.referente ?? "—"}, registrado el{" "}
               {formatoFecha(referido.registrado)}). Se usará este referido aunque el correo del cliente sea otro.
             </span>
             <Button type="button" variant="ghost" size="sm" onClick={() => setReferido(null)}>
@@ -238,7 +238,7 @@ export function FormularioNueva({ planes, hoy, pendientes, temporales, inicial }
                     >
                       <span className="font-medium">{r.nombre ?? r.correo}</span>
                       <span className="text-xs text-muted-foreground">
-                        {r.correo} · {formatoTelefono(r.telefono)} · Dropi: {r.cuenta_dropi} · de {r.referente ?? "—"} · registrado el{" "}
+                        {r.correo} · {formatoTelefono(r.telefono)} · Dropi: {r.cuenta_dropi} · referente {r.referente ?? "—"} · registrado el{" "}
                         {formatoFecha(r.registrado)}
                       </span>
                     </button>
@@ -309,11 +309,21 @@ export function FormularioNueva({ planes, hoy, pendientes, temporales, inicial }
         >
           <p className="font-bold">Vista previa (todavía no se ha guardado)</p>
           <p>{explicarResultado(vistaVigente)}</p>
+          {!vistaVigente.error && vistaVigente.resultado !== "cliente_previo" && (
+            <p className="text-xs text-muted-foreground">
+              Referente:{" "}
+              {vistaVigente.referente_nombre ? (
+                <strong className="text-foreground">{vistaVigente.referente_nombre}</strong>
+              ) : (
+                "sin referente (no llegó por el link de nadie)"
+              )}
+            </p>
+          )}
           {vistaVigente.candidatos && vistaVigente.candidatos.length > 1 && (
             <ul className="list-disc pl-5 text-xs text-muted-foreground">
               {vistaVigente.candidatos.map((c) => (
                 <li key={c.id}>
-                  {c.nombre ?? "Sin nombre"} · de {c.referente ?? "—"} · registrado el {formatoFecha(c.registrado)}
+                  {c.nombre ?? "Sin nombre"} · referente {c.referente ?? "—"} · registrado el {formatoFecha(c.registrado)}
                 </li>
               ))}
             </ul>
