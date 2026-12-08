@@ -88,7 +88,7 @@ ${plazo}`,
       `Hola ${primerNombre(d.referenteNombre)},
 
 ` +
-      `${d.referidoNombre} se registró con tu link de referido.
+      `${d.referidoNombre} se registró con tu link.
 ` +
       `${lineas.texto}
 Ver tu panel: ${panel}`,
@@ -96,7 +96,7 @@ Ver tu panel: ${panel}`,
       "¡Tienes un nuevo referido!",
       [
         `Hola ${escapar(primerNombre(d.referenteNombre))},`,
-        `<strong>${escapar(d.referidoNombre)}</strong> se registró con tu link de referido.`,
+        `<strong>${escapar(d.referidoNombre)}</strong> se registró con tu link.`,
         ...lineas.html,
       ],
       { texto: "Ver mi panel", url: panel },

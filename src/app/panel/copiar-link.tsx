@@ -30,7 +30,7 @@ export function CopiarLink({ url }: { url: string }) {
     try {
       await navigator.share({
         title: "Únete a ATOM",
-        text: "Regístrate en ATOM con mi link de referido:",
+        text: "Regístrate en ATOM con mi link:",
         url,
       });
     } catch {

@@ -152,7 +152,7 @@ async function ContenidoPanel() {
         </div>
 
         <div className="col-span-2 flex min-w-0 flex-col gap-2 md:col-span-1">
-          <h2 className="text-base font-bold">Tu link de referido</h2>
+          <h2 className="text-base font-bold">Tu link</h2>
           <p className="text-sm text-muted-foreground">
             Compártelo con proveedores y marcas. Cuando se registren con él, aparecerán abajo.
           </p>
