@@ -2,7 +2,6 @@ import { NextResponse, type NextRequest } from "next/server";
 import { verificarSuperAdmin } from "@/lib/datos-admin";
 import { tituloEstado } from "@/lib/estados";
 import { formatoFechaHoraIso } from "@/lib/formato";
-import { formatoTelefono } from "@/lib/telefono";
 import { libroExcel, respuestaExcel } from "@/lib/activaciones/excel";
 import { semaforo, tituloEtapa, tituloMotivo } from "@/lib/comercial/etapas";
 import { aplicarFiltros, leerFiltros, ordenarParaTrabajar } from "@/lib/comercial/filtros";
@@ -33,7 +32,7 @@ export async function GET(request: NextRequest) {
       const s = semaforo(r.plazo_vence_en, ahora);
       return [
         r.nombre ?? "",
-        formatoTelefono(r.telefono),
+        r.telefono, // formato estándar sin "+" (573104827756), igual que el reporte de activaciones
         r.correo,
         r.referente_nombre ?? "",
         r.plan_nombre ?? "",
