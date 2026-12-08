@@ -75,7 +75,7 @@ export function AccionesLote({ loteId, estado, esQuienSubio, requiereAprobacion,
     iniciar(async () => terminar(await descartarCarga(loteId)));
   };
   const revertir = () => {
-    if (!window.confirm("¿Revertir TODO el lote? Cada registro quedará anulado y los referidos volverán a como estaban.")) return;
+    if (!window.confirm("¿Revertir TODO el lote? Cada registro quedará anulado y los registros de referido vinculados volverán a como estaban.")) return;
     iniciar(async () => terminar(await revertirCarga(loteId, justificacion)));
   };
 
@@ -139,7 +139,7 @@ export function AccionesLote({ loteId, estado, esQuienSubio, requiereAprobacion,
         <div className="grid gap-2 rounded-2xl border bg-dark-gunmetal/40 p-4">
           <p className="text-sm font-medium">Revertir el lote completo</p>
           <p className="text-xs text-muted-foreground">
-            Anula todos los registros que creó este lote y deja los referidos como estaban. No se puede si algún bono que
+            Anula todos los registros que creó este lote y deja los registros de referido vinculados como estaban. No se puede si algún bono que
             generó ya se pagó.
           </p>
           <Label htmlFor="justificacion">Justificación (obligatoria, mínimo 15 caracteres)</Label>

@@ -171,6 +171,6 @@ test("textos: «por pagar desde», «pagado el» y el bono junto a reembolsada/c
   assert.equal(detalleResultadoActual({ resultado: "reembolsado", estadoBono: "no_aplica" }), "bono: no aplica");
   for (const [id, titulo] of [
     ["estimado", "Estimado"], ["en_verificacion", "En verificación"], ["vencido", "Vencido"], ["no_aplica", "No aplica"],
-    ["ya_cliente", "Ya cliente"], ["sin_referido", "Sin referido"], ["anulado", "Activación anulada"],
+    ["ya_cliente", "Ya cliente"], ["sin_referido", "Sin referente"], ["anulado", "Activación anulada"],
   ]) assert.equal(tituloResultado(id), titulo);
 });

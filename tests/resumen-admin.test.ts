@@ -162,6 +162,7 @@ test("activaciones: registros de ayer, lotes con su estado, por aprobar y revisi
     entrada({
       activaciones: {
         cargadosAyer: 12,
+        conReferenteAyer: 5,
         lotesAyer: [{ archivo: "noviembre.xlsx", estado: "parcial", filas: 40, guardadas: 38 }],
         pendientesAprobacion: 1,
         revisionManual: 3,
@@ -172,7 +173,7 @@ test("activaciones: registros de ayer, lotes con su estado, por aprobar y revisi
   assert.equal(hayPendientes(r), true, "se envía aunque no haya pagos");
   const { html, texto } = correoResumenAdmin(r);
   assert.match(html, /Activaciones/);
-  assert.match(texto, /12 registros cargados ayer/);
+  assert.match(texto, /12 registros cargados ayer: 5 con referente y 7 sin referente/);
   assert.match(texto, /Lote «noviembre\.xlsx»: parcial · 40 filas, 38 guardadas/);
   assert.match(texto, /1 lote espera la aprobación de un segundo super_admin/);
   assert.match(texto, /3 casos en revisión manual/);

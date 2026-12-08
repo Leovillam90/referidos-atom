@@ -3,7 +3,7 @@ import { verificarSuperAdmin } from "@/lib/datos-admin";
 import { formatoFechaHoraIso } from "@/lib/formato";
 import { traerPlanes } from "@/lib/planes";
 import { libroExcel, respuestaExcel } from "@/lib/activaciones/excel";
-import { traerBitacora } from "@/lib/activaciones/servidor";
+import { referentesDeReferidos, traerBitacora } from "@/lib/activaciones/servidor";
 import { tituloAccion } from "@/lib/activaciones/textos";
 import { cambiosBitacora } from "../historial";
 
@@ -21,9 +21,10 @@ export async function GET(request: NextRequest) {
     activacion: sp.get("activacion") ?? undefined,
   };
   const [entradas, planes] = await Promise.all([traerBitacora(datos, filtro, null), traerPlanes(supabase)]);
+  const referentes = await referentesDeReferidos(datos, entradas.map((e) => e.referido_id));
   const bytes = await libroExcel(
     "Bitácora",
-    ["Fecha y hora (Colombia)", "Usuario", "Acción", "Cambios", "Justificación", "Id registro", "Id lote", "Id referido",
+    ["Fecha y hora (Colombia)", "Usuario", "Acción", "Cambios", "Justificación", "Id registro", "Id lote", "Referente nombre", "Referente correo", "Referente código", "Id referido",
       "IP", "Navegador", "Antes (completo)", "Después (completo)"],
     entradas.map((e) => [
       formatoFechaHoraIso(e.creado_en),
@@ -33,13 +34,16 @@ export async function GET(request: NextRequest) {
       e.justificacion ?? "",
       e.activacion_id ?? "",
       e.lote_id ?? "",
+      referentes.get(e.referido_id ?? "")?.nombre ?? "",
+      referentes.get(e.referido_id ?? "")?.correo ?? "",
+      referentes.get(e.referido_id ?? "")?.codigo ?? "",
       e.referido_id ?? "",
       e.ip ?? "",
       e.navegador ?? "",
       e.antes ? JSON.stringify(e.antes).slice(0, 32000) : "",
       e.despues ? JSON.stringify(e.despues).slice(0, 32000) : "",
     ]),
-    [18, 28, 26, 60, 50, 38, 38, 38, 16, 30, 40, 40],
+    [18, 28, 26, 60, 50, 38, 38, 26, 30, 14, 38, 16, 30, 40, 40],
   );
   return respuestaExcel(bytes, `bitacora-activaciones-${formatoFechaHoraIso(new Date().toISOString()).slice(0, 10)}`);
 }

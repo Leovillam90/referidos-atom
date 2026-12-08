@@ -83,30 +83,86 @@ export type Activacion = {
     bono: number | string | null;
     fecha_por_pagar: string | null;
     pago: { fecha_pago: string } | null;
-    referente: { id: string; nombre: string } | null;
+    referente: ReferenteActivacion | null;
   } | null;
 };
+
+/** Referente del cliente: quien compartió el link por el que se registró su referido. */
+export type ReferenteActivacion = { id: string; nombre: string; correo: string; codigo: string };
 
 const COLUMNAS_ACTIVACION =
   "id, tipo, nombre, buyer_email, celular, cuenta_dropi, plan_id, fecha_activacion, hora_activacion, estado, origen, " +
   "lote_id, referido_id, referido_elegido, resultado, resultado_actual, detalle, reactivado_en, notas, creado_por, creado_en, actualizado_en, " +
   "referido:referidos!activaciones_referido_id_fkey(id, nombre, correo, estado_bono, bono, fecha_por_pagar, " +
-  "pago:pagos!referidos_pago_id_fkey(fecha_pago), referente:referentes(id, nombre))";
+  "pago:pagos!referidos_pago_id_fkey(fecha_pago), referente:referentes(id, nombre, correo, codigo))";
 
-export type FiltroActivaciones = { tipo?: string; estado?: string; resultado?: string; q?: string; pagina?: number };
+/**
+ * Filtros de /admin/activaciones (y de su exportación):
+ *   referente = "con" → el cliente tiene referente (hay un referido vinculado)
+ *               "sin" → no llegó por el link de nadie (sin referido vinculado y sin revisión pendiente)
+ *   ref       = buscar el referente por nombre, correo o código
+ */
+export type FiltroActivaciones = {
+  tipo?: string;
+  estado?: string;
+  resultado?: string;
+  referente?: "con" | "sin";
+  ref?: string;
+  q?: string;
+  pagina?: number;
+};
 export const POR_PAGINA = 50;
 
-/** Lista con filtros (búsqueda por nombre, correo o celular) y paginación. */
-export async function traerActivaciones(datos: ClienteSuperAdmin, f: FiltroActivaciones) {
+/** Resultados en revisión: sin referido vinculado todavía, pero tampoco «sin referente». */
+const EN_REVISION = "(revision_manual,posible_auto_referido,afiliado_duplicado)";
+
+/** Texto seguro para los filtros or() / ilike de PostgREST. */
+const limpiar = (t?: string) => t?.trim().replace(/[%,()*\\]/g, " ").trim() ?? "";
+
+/** Ids de los referentes cuyo nombre, correo o código contiene el texto (máximo 200). */
+async function idsReferentes(datos: ClienteSuperAdmin, texto: string) {
+  const { data, error } = await datos
+    .from("referentes")
+    .select("id")
+    .or([`nombre.ilike.%${texto}%`, `correo.ilike.%${texto.toLowerCase()}%`, `codigo.ilike.%${texto.toUpperCase()}%`].join(","))
+    .limit(200)
+    .returns<{ id: string }[]>();
+  if (error) throw new Error(`No se pudieron buscar los referentes: ${error.message}`);
+  return (data ?? []).map((r) => r.id);
+}
+
+/** Referentes buscados con ?ref= (null = no se filtra por referente). */
+async function referentesDelFiltro(datos: ClienteSuperAdmin, f: FiltroActivaciones) {
+  const ref = limpiar(f.ref);
+  return ref ? idsReferentes(datos, ref) : null;
+}
+
+/**
+ * Consulta de activaciones con los filtros aplicados. NO es async: el
+ * constructor de Supabase se ejecuta al esperarlo (await), y aquí todavía
+ * falta ponerle el rango.
+ */
+function consultaActivaciones(datos: ClienteSuperAdmin, f: FiltroActivaciones, referentes: string[] | null) {
+  // Con el filtro por referente, la unión con el referido es obligatoria (!inner)
+  const columnas = referentes
+    ? COLUMNAS_ACTIVACION.replace(
+        "referido:referidos!activaciones_referido_id_fkey(id,",
+        "referido:referidos!activaciones_referido_id_fkey!inner(id, referente_id,",
+      )
+    : COLUMNAS_ACTIVACION;
   let consulta = datos
     .from("activaciones")
-    .select(COLUMNAS_ACTIVACION, { count: "exact" })
-    .order("creado_en", { ascending: false });
+    .select(columnas, { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .order("id", { ascending: true });
+  if (referentes) consulta = consulta.in("referido.referente_id", referentes);
+  if (f.referente === "con") consulta = consulta.not("referido_id", "is", null);
+  if (f.referente === "sin") consulta = consulta.is("referido_id", null).not("resultado_actual", "in", EN_REVISION);
   if (f.tipo) consulta = consulta.eq("tipo", f.tipo);
   if (f.estado) consulta = consulta.eq("estado", f.estado);
   // Se filtra por el resultado de HOY (columna calculada), no por la copia guardada
   if (f.resultado) consulta = consulta.eq("resultado_actual", f.resultado);
-  const q = f.q?.trim().replace(/[%,()*\\]/g, " ").trim();
+  const q = limpiar(f.q);
   if (q) {
     const digitos = q.replace(/\D/g, "");
     consulta = consulta.or(
@@ -115,10 +171,33 @@ export async function traerActivaciones(datos: ClienteSuperAdmin, f: FiltroActiv
         .join(","),
     );
   }
+  return consulta;
+}
+
+/** Lista con filtros (búsqueda por nombre, correo o celular; referente) y paginación. */
+export async function traerActivaciones(datos: ClienteSuperAdmin, f: FiltroActivaciones) {
+  const referentes = await referentesDelFiltro(datos, f);
+  if (referentes?.length === 0) return { activaciones: [] as Activacion[], total: 0 };
   const desde = Math.max(0, (f.pagina ?? 1) - 1) * POR_PAGINA;
-  const { data, error, count } = await consulta.range(desde, desde + POR_PAGINA - 1).returns<Activacion[]>();
+  const { data, error, count } = await consultaActivaciones(datos, f, referentes)
+    .range(desde, desde + POR_PAGINA - 1)
+    .returns<Activacion[]>();
   if (error) throw new Error(`No se pudieron leer las activaciones: ${error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
   return { activaciones: data ?? [], total: count ?? 0 };
+}
+
+/** TODAS las activaciones con los filtros (para exportar), de a 1000. */
+export async function traerTodasActivaciones(datos: ClienteSuperAdmin, f: FiltroActivaciones) {
+  const filas: Activacion[] = [];
+  const referentes = await referentesDelFiltro(datos, f);
+  if (referentes?.length === 0) return filas;
+  for (let desde = 0; desde < 100_000; desde += 1000) {
+    const { data, error } = await consultaActivaciones(datos, f, referentes).range(desde, desde + 999).returns<Activacion[]>();
+    if (error) throw new Error(`No se pudieron leer las activaciones: ${error.message}`);
+    filas.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return filas;
 }
 
 export async function traerActivacion(datos: ClienteSuperAdmin, id: string) {
@@ -130,16 +209,17 @@ export async function traerActivacion(datos: ClienteSuperAdmin, id: string) {
 /** Cifras para el encabezado de /admin/activaciones. */
 export async function contarActivaciones(datos: ClienteSuperAdmin) {
   const contar = { count: "exact" as const, head: true };
-  const [total, previos, nuevas, revision, sinReferido, notas, porAprobar] = await Promise.all([
+  const [total, previos, nuevas, revision, sinReferente, notas, porAprobar] = await Promise.all([
     datos.from("activaciones").select("id", contar).neq("estado", "anulado"),
     datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("tipo", "cliente_previo"),
     datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("tipo", "activacion_nueva"),
     datos.from("activaciones").select("id", contar).neq("estado", "anulado").in("resultado_actual", ["revision_manual", "posible_auto_referido", "afiliado_duplicado"]),
-    datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("resultado_actual", "sin_referido"),
+    // Igual que el filtro «Sin referente»
+    datos.from("activaciones").select("id", contar).neq("estado", "anulado").is("referido_id", null).not("resultado_actual", "in", EN_REVISION),
     datos.from("notas_ajuste_pago").select("id", contar).is("resuelta_en", null),
     datos.from("lotes_activaciones").select("id", contar).eq("estado", "pendiente_aprobacion"),
   ]);
-  for (const r of [total, previos, nuevas, revision, sinReferido, notas, porAprobar]) {
+  for (const r of [total, previos, nuevas, revision, sinReferente, notas, porAprobar]) {
     if (r.error) throw new Error(`No se pudo leer el módulo de activaciones: ${r.error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
   }
   return {
@@ -147,7 +227,7 @@ export async function contarActivaciones(datos: ClienteSuperAdmin) {
     previos: previos.count ?? 0,
     nuevas: nuevas.count ?? 0,
     revision: revision.count ?? 0,
-    sinReferido: sinReferido.count ?? 0,
+    sinReferente: sinReferente.count ?? 0,
     notasPendientes: notas.count ?? 0,
     lotesPorAprobar: porAprobar.count ?? 0,
   };
@@ -235,7 +315,7 @@ export async function traerFilasLote(datos: ClienteSuperAdmin, loteId: string, e
 }
 
 export type ResultadoActualActivacion = Pick<Activacion, "id" | "resultado" | "resultado_actual"> & {
-  referido: Pick<NonNullable<Activacion["referido"]>, "estado_bono" | "fecha_por_pagar" | "pago"> | null;
+  referido: Pick<NonNullable<Activacion["referido"]>, "id" | "nombre" | "correo" | "bono" | "estado_bono" | "fecha_por_pagar" | "pago" | "referente"> | null;
 };
 
 /** Resultado de HOY de las activaciones que guardó un lote (por id de activación). */
@@ -246,7 +326,8 @@ export async function resultadosActualesLote(datos: ClienteSuperAdmin, loteId: s
       .from("activaciones")
       .select(
         "id, resultado, resultado_actual, " +
-          "referido:referidos!activaciones_referido_id_fkey(estado_bono, fecha_por_pagar, pago:pagos!referidos_pago_id_fkey(fecha_pago))",
+          "referido:referidos!activaciones_referido_id_fkey(id, nombre, correo, bono, estado_bono, fecha_por_pagar, " +
+          "pago:pagos!referidos_pago_id_fkey(fecha_pago), referente:referentes(id, nombre, correo, codigo))",
       )
       .eq("lote_id", loteId)
       .order("id")
@@ -256,6 +337,22 @@ export async function resultadosActualesLote(datos: ClienteSuperAdmin, loteId: s
     for (const a of data ?? []) mapa.set(a.id, a);
     if (!data || data.length < 1000) return mapa;
   }
+}
+
+/** Referente de cada referido (para la bitácora: «Ver referente» y la exportación). */
+export async function referentesDeReferidos(datos: ClienteSuperAdmin, ids: (string | null)[]) {
+  const unicos = [...new Set(ids.filter((x): x is string => Boolean(x)))];
+  const mapa = new Map<string, ReferenteActivacion>();
+  for (let i = 0; i < unicos.length; i += 200) {
+    const { data, error } = await datos
+      .from("referidos")
+      .select("id, referente:referentes(id, nombre, correo, codigo)")
+      .in("id", unicos.slice(i, i + 200))
+      .returns<{ id: string; referente: ReferenteActivacion | null }[]>();
+    if (error) throw new Error(`No se pudieron leer los referentes: ${error.message}`);
+    for (const r of data ?? []) if (r.referente) mapa.set(r.id, r.referente);
+  }
+  return mapa;
 }
 
 export type EntradaBitacora = {

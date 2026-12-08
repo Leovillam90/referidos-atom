@@ -103,10 +103,10 @@ export function FormularioEdicionActivacion({ id, tipo, planes, valores, candida
         </div>
         {v.fecha && <p className="text-xs text-muted-foreground sm:col-span-2">Se entiende como: {fechaEnPalabras(v.fecha, v.hora || null)}.</p>}
         <div className="grid gap-1.5 sm:col-span-2">
-          <Label htmlFor="referido">Referido asociado</Label>
+          <Label htmlFor="referido">Referente (por el registro de referido vinculado)</Label>
           <select id="referido" value={v.referido} onChange={(e) => cambiar("referido", e.target.value)} className={selectClase}>
             <option value="auto">Buscarlo automáticamente (correo, celular o cuenta Dropi)</option>
-            <option value="ninguno">Ninguno: el cliente no vino por el programa</option>
+            <option value="ninguno">Sin referente: el cliente no llegó por el link de nadie</option>
             {opcionesReferido.map((c) => (
               <option key={c.id} value={c.id}>
                 Este: {c.titulo}
@@ -133,16 +133,16 @@ export function FormularioEdicionActivacion({ id, tipo, planes, valores, candida
         <div role="status" className="grid gap-2 rounded-3xl border bg-dark-gunmetal/40 p-4 text-sm">
           <p className="font-bold">Cómo cambia el bono (todavía no se ha guardado)</p>
           {vistaVigente.antes.length === 0 && vistaVigente.despues.length === 0 ? (
-            <p>No hay referidos asociados: no cambia ningún bono.</p>
+            <p>Sin referente (no hay un referido vinculado): no cambia ningún bono.</p>
           ) : (
             <div className="grid gap-1 sm:grid-cols-2">
               <div>
                 <p className="text-xs text-muted-foreground">Antes</p>
-                {vistaVigente.antes.length ? vistaVigente.antes.map((r) => <p key={`a${r.id}`}>{linea(r)}</p>) : <p>Sin referido</p>}
+                {vistaVigente.antes.length ? vistaVigente.antes.map((r) => <p key={`a${r.id}`}>{linea(r)}</p>) : <p>Sin referente</p>}
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Después</p>
-                {vistaVigente.despues.length ? vistaVigente.despues.map((r) => <p key={`d${r.id}`}>{linea(r)}</p>) : <p>Sin referido</p>}
+                {vistaVigente.despues.length ? vistaVigente.despues.map((r) => <p key={`d${r.id}`}>{linea(r)}</p>) : <p>Sin referente</p>}
               </div>
             </div>
           )}

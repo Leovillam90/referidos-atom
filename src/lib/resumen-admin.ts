@@ -182,8 +182,10 @@ async function actividadActivaciones(ahora: Date): Promise<ActividadActivaciones
   const desde = `${ayer}T00:00:00-05:00`;
   const hasta = `${ayer}T23:59:59.999-05:00`;
   const contar = { count: "exact" as const, head: true };
-  const [cargados, lotes, pendientes, revision] = await Promise.all([
+  const [cargados, conReferente, lotes, pendientes, revision] = await Promise.all([
     supabase.from("activaciones").select("id", contar).gte("creado_en", desde).lte("creado_en", hasta),
+    // Clientes que llegaron por un referente (tienen un referido vinculado)
+    supabase.from("activaciones").select("id", contar).gte("creado_en", desde).lte("creado_en", hasta).not("referido_id", "is", null),
     supabase
       .from("lotes_activaciones")
       .select("archivo_nombre, estado, resumen, filas_guardadas")
@@ -199,11 +201,12 @@ async function actividadActivaciones(ahora: Date): Promise<ActividadActivaciones
       .neq("estado", "anulado")
       .in("resultado_actual", ["revision_manual", "posible_auto_referido"]),
   ]);
-  for (const [nombre, r] of [["activaciones", cargados], ["lotes", lotes], ["lotes por aprobar", pendientes], ["revisión manual", revision]] as const) {
+  for (const [nombre, r] of [["activaciones", cargados], ["activaciones con referente", conReferente], ["lotes", lotes], ["lotes por aprobar", pendientes], ["revisión manual", revision]] as const) {
     if (r.error) throw new Error(`No se pudo leer ${nombre}: ${r.error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);
   }
   return {
     cargadosAyer: cargados.count ?? 0,
+    conReferenteAyer: conReferente.count ?? 0,
     lotesAyer: (lotes.data ?? []).map((l) => ({
       archivo: l.archivo_nombre,
       estado: l.estado,

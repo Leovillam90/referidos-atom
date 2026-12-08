@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { PlanBasico } from "@/lib/estados";
 import { tituloEstado } from "@/lib/estados";
 import { formatoFechaHoraIso, formatoPesos } from "@/lib/formato";
-import type { EntradaBitacora } from "@/lib/activaciones/servidor";
+import type { EntradaBitacora, ReferenteActivacion } from "@/lib/activaciones/servidor";
+import { correoEnmascarado } from "@/lib/ocultar";
 import { ESTADOS_ACTIVACION, tituloAccion, tituloResultado } from "@/lib/activaciones/textos";
 
 /** Campos que se muestran en "antes → después" (con su nombre en español). */
@@ -11,7 +12,7 @@ const CAMPOS: Record<string, string> = {
   fecha_activacion: "Fecha",
   hora_activacion: "Hora",
   estado: "Estado",
-  referido_id: "Referido",
+  referido_id: "Referido vinculado",
   resultado: "Resultado en ese momento",
   estado_bono: "Estado del bono",
   bono: "Bono",
@@ -66,13 +67,25 @@ export function cambiosBitacora(e: Pick<EntradaBitacora, "antes" | "despues">, p
 }
 
 /** Historial de la bitácora (detalle de un registro o vista general). */
-export function HistorialBitacora({ entradas, planes, conEnlaces = false }: { entradas: EntradaBitacora[]; planes: PlanBasico[]; conEnlaces?: boolean }) {
+export function HistorialBitacora({
+  entradas,
+  planes,
+  conEnlaces = false,
+  referentes,
+}: {
+  entradas: EntradaBitacora[];
+  planes: PlanBasico[];
+  conEnlaces?: boolean;
+  /** Referente de cada referido (referido_id → referente), para mostrar de quién es el cliente. */
+  referentes?: Map<string, ReferenteActivacion>;
+}) {
   if (entradas.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">No hay movimientos.</p>;
   return (
     <ol className="grid gap-2 text-sm">
       {entradas.map((e) => {
         const cambios = [...cambiosBitacora(e, planes), ...detalleRechazo(e)];
         const resumen = e.despues && typeof e.despues === "object" && "resumen" in e.despues ? (e.despues.resumen as Record<string, number>) : null;
+        const referente = e.referido_id ? referentes?.get(e.referido_id) : undefined;
         return (
           <li key={e.id} className="grid gap-1 rounded-2xl border bg-dark-gunmetal/40 p-3">
             <p className="flex flex-wrap items-center gap-x-2">
@@ -93,11 +106,17 @@ export function HistorialBitacora({ entradas, planes, conEnlaces = false }: { en
                 {resumen.bonos} bonos ({formatoPesos(resumen.valor_bonos)})
               </p>
             )}
+            {referente && (
+              <p className="text-xs text-muted-foreground">
+                Referente: {referente.nombre} · {correoEnmascarado(referente.correo)} · {referente.codigo}
+              </p>
+            )}
             {e.justificacion && <p className="text-xs">Justificación: {e.justificacion}</p>}
             {conEnlaces && (e.activacion_id || e.lote_id || e.referido_id) && (
               <p className="flex flex-wrap gap-x-3 text-xs">
                 {e.activacion_id && <Link href={`/admin/activaciones/${e.activacion_id}`} className="underline">Ver registro</Link>}
                 {e.lote_id && <Link href={`/admin/activaciones/lotes/${e.lote_id}`} className="underline">Ver lote</Link>}
+                {referente && <Link href={`/admin/referentes/${referente.id}`} className="underline">Ver referente</Link>}
                 {e.referido_id && <Link href={`/admin/referidos/${e.referido_id}`} className="underline">Ver referido</Link>}
               </p>
             )}

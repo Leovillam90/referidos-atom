@@ -34,6 +34,8 @@ export type BonoPendiente = {
 export type ActividadActivaciones = {
   /** Registros creados ayer (manual o masivo) */
   cargadosAyer: number;
+  /** De los cargados ayer, cuántos clientes llegaron por un referente (tienen un referido vinculado) */
+  conReferenteAyer?: number;
   /** Lotes subidos ayer, con su estado */
   lotesAyer: { archivo: string; estado: string; filas: number; guardadas: number }[];
   /** Lotes esperando la aprobación de un segundo super_admin */
@@ -441,7 +443,10 @@ export function correoResumenAdmin(r: Resumen, opciones: { prueba?: boolean } = 
     con_errores: "con errores (no se puede confirmar)",
   };
   const lineasActivaciones = [
-    `<li><strong>${plural(act.cargadosAyer, "registro cargado", "registros cargados")}</strong> ayer.</li>`,
+    `<li><strong>${plural(act.cargadosAyer, "registro cargado", "registros cargados")}</strong> ayer` +
+      (act.cargadosAyer > 0
+        ? `: ${act.conReferenteAyer ?? 0} con referente y ${act.cargadosAyer - (act.conReferenteAyer ?? 0)} sin referente.</li>`
+        : ".</li>"),
     ...act.lotesAyer.map(
       (l) =>
         `<li>Lote «${escapar(l.archivo)}»: ${ESTADO_LOTE[l.estado] ?? escapar(l.estado)} · ${plural(l.filas, "fila", "filas")}` +

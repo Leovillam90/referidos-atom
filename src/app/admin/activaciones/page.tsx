@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { FilePlus2, History, Upload } from "lucide-react";
+import { Download, FilePlus2, History, Upload } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,8 @@ import { ESTADOS_ACTIVACION, FILTROS_RESULTADO, RESULTADOS, TIPOS_ACTIVACION } f
 import { traerPlanes } from "@/lib/planes";
 import { nombrePlan } from "@/lib/estados";
 import { EncabezadoAdmin } from "../encabezado";
-import { Aviso, EtiquetaLote, pildora, ResultadoActual } from "./componentes";
+import { Aviso, CeldaReferente, EtiquetaLote, pildora, ResultadoActual } from "./componentes";
+import { filtroDesdeParametros, parametrosFiltro } from "./filtro";
 import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 
 export const metadata: Metadata = { title: "Activaciones · Administración · Referidos ATOM" };
@@ -32,13 +33,7 @@ export default function PaginaActivaciones({ searchParams }: PageProps<"/admin/a
       <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-muted" aria-busy="true" />}>
         {searchParams.then((sp) => {
           const uno = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
-          const filtro: FiltroActivaciones = {
-            tipo: uno(sp.tipo) && uno(sp.tipo)! in TIPOS_ACTIVACION ? uno(sp.tipo) : undefined,
-            estado: uno(sp.estado) && uno(sp.estado)! in ESTADOS_ACTIVACION ? uno(sp.estado) : undefined,
-            resultado: (FILTROS_RESULTADO as readonly string[]).includes(uno(sp.resultado) ?? "") ? uno(sp.resultado) : undefined,
-            q: uno(sp.q)?.slice(0, 80),
-            pagina: Math.max(1, Number(uno(sp.pagina)) || 1),
-          };
+          const filtro = filtroDesdeParametros((k) => uno(sp[k]));
           return <Contenido filtro={filtro} />;
         })}
       </Suspense>
@@ -47,10 +42,7 @@ export default function PaginaActivaciones({ searchParams }: PageProps<"/admin/a
 }
 
 function enlace(f: FiltroActivaciones, cambio: Partial<FiltroActivaciones>) {
-  const p = new URLSearchParams();
-  const todo = { ...f, pagina: undefined, ...cambio };
-  for (const [k, v] of Object.entries(todo)) if (v !== undefined && v !== "" && !(k === "pagina" && v === 1)) p.set(k, String(v));
-  const q = p.toString();
+  const q = parametrosFiltro({ ...f, pagina: undefined, ...cambio }).toString();
   return `/admin/activaciones${q ? `?${q}` : ""}`;
 }
 
@@ -71,8 +63,9 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
         <div className="grid gap-1">
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Activaciones</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            La fuente de los clientes de ATOM y de cuándo se activó cada uno. Al guardar, el sistema busca el referido
-            (por correo, celular o cuenta Dropi) y aplica las reglas del bono. Todo queda en la bitácora.
+            Cada fila es un cliente de ATOM y cuándo se activó. Al guardar, el sistema revisa si llegó por un referente
+            (busca su registro de referido por correo, celular o cuenta Dropi) y aplica las reglas del bono. Todo queda en
+            la bitácora.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -118,7 +111,7 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
         <TarjetaResumen titulo="Clientes previos" valor={String(cifras.previos)} />
         <TarjetaResumen titulo="Activaciones nuevas" valor={String(cifras.nuevas)} />
         <TarjetaResumen titulo="En revisión" valor={String(cifras.revision)} detalle="Revisión manual o auto-referido" />
-        <TarjetaResumen titulo="Sin referido" valor={String(cifras.sinReferido)} detalle="No vinieron por el programa" />
+        <TarjetaResumen titulo="Sin referente" valor={String(cifras.sinReferente)} detalle="No llegaron por el link de nadie" />
       </div>
 
       <Card>
@@ -128,10 +121,23 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
             {filtro.tipo && <input type="hidden" name="tipo" value={filtro.tipo} />}
             {filtro.estado && <input type="hidden" name="estado" value={filtro.estado} />}
             {filtro.resultado && <input type="hidden" name="resultado" value={filtro.resultado} />}
-            <label htmlFor="q" className="sr-only">Buscar</label>
-            <Input id="q" name="q" defaultValue={filtro.q} placeholder="Buscar por nombre, correo o celular" className="max-w-sm" />
+            {filtro.referente && <input type="hidden" name="referente" value={filtro.referente} />}
+            <label htmlFor="q" className="sr-only">Buscar cliente</label>
+            <Input id="q" name="q" defaultValue={filtro.q} placeholder="Cliente: nombre, correo o celular" className="max-w-xs" />
+            <label htmlFor="ref" className="sr-only">Buscar referente</label>
+            <Input id="ref" name="ref" defaultValue={filtro.ref} placeholder="Referente: nombre, correo o código" className="max-w-xs" />
             <button type="submit" className={buttonVariants({ variant: "outline", size: "sm" })}>Buscar</button>
+            {(filtro.q || filtro.ref) && (
+              <Link href={enlace(filtro, { q: undefined, ref: undefined })} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+                Limpiar búsqueda
+              </Link>
+            )}
           </form>
+          <nav aria-label="Filtrar por referente" className="flex flex-wrap gap-1">
+            <Link href={enlace(filtro, { referente: undefined })} className={pildora(!filtro.referente)}>Con y sin referente</Link>
+            <Link href={enlace(filtro, { referente: "con" })} className={pildora(filtro.referente === "con")}>Con referente</Link>
+            <Link href={enlace(filtro, { referente: "sin" })} className={pildora(filtro.referente === "sin")}>Sin referente</Link>
+          </nav>
           <nav aria-label="Filtrar por tipo" className="flex flex-wrap gap-1">
             <Link href={enlace(filtro, { tipo: undefined })} className={pildora(!filtro.tipo)}>Todos los tipos</Link>
             {Object.entries(TIPOS_ACTIVACION).map(([id, t]) => (
@@ -152,7 +158,14 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
               </Link>
             ))}
           </nav>
-          <CardDescription>{total === 1 ? "1 registro" : `${total} registros`} con este filtro.</CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardDescription>{total === 1 ? "1 registro" : `${total} registros`} con este filtro.</CardDescription>
+            {total > 0 && (
+              <a href={`/admin/activaciones/exportar?${parametrosFiltro({ ...filtro, pagina: undefined }).toString()}`} className={buttonVariants({ variant: "outline", size: "sm" })} download>
+                <Download aria-hidden /> Exportar (Excel)
+              </a>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {activaciones.length === 0 ? (
@@ -167,7 +180,7 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
                   <TableHead>Activación</TableHead>
                   <TableHead>Estado</TableHead>
                   <TableHead>Resultado</TableHead>
-                  <TableHead>Referido</TableHead>
+                  <TableHead>Referente</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -188,17 +201,8 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
                     <TableCell data-label="Resultado">
                       <ResultadoActual actual={a.resultado_actual} alCargar={a.resultado} referido={a.referido} />
                     </TableCell>
-                    <TableCell data-label="Referido">
-                      {a.referido ? (
-                        <Link href={`/admin/referidos/${a.referido.id}`} className="grid hover:underline">
-                          <span>{a.referido.nombre ?? a.referido.correo}</span>
-                          <span className="text-xs text-muted-foreground">
-                            de {a.referido.referente?.nombre ?? "—"} · {formatoPesos(a.referido.bono)}
-                          </span>
-                        </Link>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
+                    <TableCell data-label="Referente">
+                      <CeldaReferente referido={a.referido} />
                     </TableCell>
                   </TableRow>
                 ))}
