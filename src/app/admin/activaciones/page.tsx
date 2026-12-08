@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { Download, FilePlus2, History, Upload } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { TarjetaResumen } from "@/components/tarjeta-resumen";
 import { exigirSuperAdmin } from "@/lib/datos-admin";
 import { formatoFecha, formatoPesos } from "@/lib/formato";
-import { fechaEnPalabras } from "@/lib/activaciones/fechas";
+import { fechaCorta, fechaEnPalabras } from "@/lib/activaciones/fechas";
 import {
   contarActivaciones,
   POR_PAGINA,
@@ -171,7 +171,7 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
           {activaciones.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No hay registros con este filtro.</p>
           ) : (
-            <Table>
+            <Table className="tabla-activaciones">
               <TableHeader>
                 <TableRow>
                   <TableHead>Cliente</TableHead>
@@ -184,28 +184,43 @@ async function Contenido({ filtro }: { filtro: FiltroActivaciones }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {activaciones.map((a) => (
-                  <TableRow key={a.id} className={a.estado === "anulado" ? "opacity-60" : undefined}>
-                    <TableCell data-label="Cliente">
-                      <Link href={`/admin/activaciones/${a.id}`} className="grid hover:underline">
-                        <span className="font-medium">{a.nombre}</span>
-                        <span className="text-xs text-muted-foreground">{a.buyer_email}</span>
-                      </Link>
-                    </TableCell>
-                    <TableCell data-label="Tipo">{TIPOS_ACTIVACION[a.tipo]}</TableCell>
-                    <TableCell data-label="Plan">{nombrePlan(planes, a.plan_id)}</TableCell>
-                    <TableCell data-label="Activación">
-                      {a.fecha_activacion ? fechaEnPalabras(a.fecha_activacion, a.hora_activacion?.slice(0, 5)) : "Sin fecha"}
-                    </TableCell>
-                    <TableCell data-label="Estado">{ESTADOS_ACTIVACION[a.estado]}</TableCell>
-                    <TableCell data-label="Resultado">
-                      <ResultadoActual actual={a.resultado_actual} alCargar={a.resultado} referido={a.referido} />
-                    </TableCell>
-                    <TableCell data-label="Referente">
-                      <CeldaReferente referido={a.referido} />
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {activaciones.map((a) => {
+                  const hora = a.hora_activacion?.slice(0, 5);
+                  return (
+                    <TableRow key={a.id} className={a.estado === "anulado" ? "opacity-60" : undefined}>
+                      <TableCell data-label="Cliente">
+                        <Link href={`/admin/activaciones/${a.id}`} className="grid min-w-0 hover:underline">
+                          <span className="line-clamp-2 font-medium break-words" title={a.nombre}>{a.nombre}</span>
+                          <span className="truncate text-xs text-muted-foreground" title={a.buyer_email}>{a.buyer_email}</span>
+                        </Link>
+                      </TableCell>
+                      <TableCell data-label="Tipo">{TIPOS_ACTIVACION[a.tipo]}</TableCell>
+                      <TableCell data-label="Plan">{nombrePlan(planes, a.plan_id)}</TableCell>
+                      <TableCell data-label="Activación">
+                        {a.fecha_activacion ? (
+                          <time dateTime={a.fecha_activacion} title={fechaEnPalabras(a.fecha_activacion, hora)}>
+                            {/* Si no cabe en una línea, se parte solo en el «·» */}
+                            {fechaCorta(a.fecha_activacion, hora).split(" · ").map((parte, i, todas) => (
+                              <Fragment key={i}>
+                                <span className="whitespace-nowrap">{parte}{i < todas.length - 1 && " ·"}</span>
+                                {i < todas.length - 1 && " "}
+                              </Fragment>
+                            ))}
+                          </time>
+                        ) : (
+                          <span className="text-muted-foreground">Sin fecha</span>
+                        )}
+                      </TableCell>
+                      <TableCell data-label="Estado">{ESTADOS_ACTIVACION[a.estado]}</TableCell>
+                      <TableCell data-label="Resultado">
+                        <ResultadoActual actual={a.resultado_actual} alCargar={a.resultado} referido={a.referido} />
+                      </TableCell>
+                      <TableCell data-label="Referente">
+                        <CeldaReferente referido={a.referido} />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}

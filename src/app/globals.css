@@ -490,6 +490,39 @@
     padding-top: 0.15rem;
   }
   .tabla-tarjetas td:first-child { padding-top: 0.75rem; }
+  /* Activaciones: la etiqueta de Resultado y su detalle, ambos a la derecha */
+  .tabla-activaciones td .grid { justify-items: end; }
+}
+
+/* Tabla de /admin/activaciones: mismos anchos con cualquier filtro (no
+   dependen del contenido). Por debajo de ~1280 px de pantalla no cabe en
+   72rem y se desplaza DENTRO de su recuadro, con la columna Cliente fija.
+   En el celular sigue siendo tarjetas (bloque de arriba). */
+@media (min-width: 768px) {
+  .tabla-activaciones { table-layout: fixed; min-width: 72rem; }
+  .tabla-activaciones th:nth-child(1) { width: 22%; }
+  .tabla-activaciones th:nth-child(2) { width: 11%; }
+  .tabla-activaciones th:nth-child(3) { width: 10%; }
+  .tabla-activaciones th:nth-child(4) { width: 14%; }
+  .tabla-activaciones th:nth-child(5) { width: 8%; }
+  .tabla-activaciones th:nth-child(6) { width: 13%; }
+  .tabla-activaciones th:nth-child(7) { width: 22%; }
+  .tabla-activaciones td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+  .tabla-activaciones td > * { min-width: 0; }
+  /* Al menos 16 px entre la etiqueta de Resultado y el Referente */
+  .tabla-activaciones td:nth-child(6) { padding-right: 1rem; }
+  .tabla-activaciones th:nth-child(7),
+  .tabla-activaciones td:nth-child(7) { padding-left: 1rem; }
+  /* Cliente fija a la izquierda al desplazar (fondo sólido de la tarjeta) */
+  .tabla-activaciones th:first-child,
+  .tabla-activaciones td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--card);
+    box-shadow: 1px 0 0 rgb(255 255 255 / 0.08);
+  }
+  .tabla-activaciones tr:hover td:first-child { background: color-mix(in srgb, var(--card), white 4%); }
 }
 
 /* Sin animaciones para quien las desactive en su sistema */
