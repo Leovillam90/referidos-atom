@@ -65,20 +65,33 @@ export type Activacion = {
   lote_id: string | null;
   referido_id: string | null;
   referido_elegido: boolean;
+  /** Estado al cargar: resultado de las reglas la última vez que se aplicaron (copia, no cambia sola). */
   resultado: string | null;
+  /** Resultado de HOY: public.resultado_actual() con el estado actual del bono del referido. */
+  resultado_actual: string | null;
   detalle: (Previsto & { motivo?: string | null; marcados?: number }) | null;
   reactivado_en: string | null;
   notas: string | null;
   creado_por: string | null;
   creado_en: string;
   actualizado_en: string;
-  referido: { id: string; nombre: string | null; correo: string; estado_bono: string; bono: number | string | null; referente: { id: string; nombre: string } | null } | null;
+  referido: {
+    id: string;
+    nombre: string | null;
+    correo: string;
+    estado_bono: string;
+    bono: number | string | null;
+    fecha_por_pagar: string | null;
+    pago: { fecha_pago: string } | null;
+    referente: { id: string; nombre: string } | null;
+  } | null;
 };
 
 const COLUMNAS_ACTIVACION =
   "id, tipo, nombre, buyer_email, celular, cuenta_dropi, plan_id, fecha_activacion, hora_activacion, estado, origen, " +
-  "lote_id, referido_id, referido_elegido, resultado, detalle, reactivado_en, notas, creado_por, creado_en, actualizado_en, " +
-  "referido:referidos!activaciones_referido_id_fkey(id, nombre, correo, estado_bono, bono, referente:referentes(id, nombre))";
+  "lote_id, referido_id, referido_elegido, resultado, resultado_actual, detalle, reactivado_en, notas, creado_por, creado_en, actualizado_en, " +
+  "referido:referidos!activaciones_referido_id_fkey(id, nombre, correo, estado_bono, bono, fecha_por_pagar, " +
+  "pago:pagos!referidos_pago_id_fkey(fecha_pago), referente:referentes(id, nombre))";
 
 export type FiltroActivaciones = { tipo?: string; estado?: string; resultado?: string; q?: string; pagina?: number };
 export const POR_PAGINA = 50;
@@ -91,7 +104,8 @@ export async function traerActivaciones(datos: ClienteSuperAdmin, f: FiltroActiv
     .order("creado_en", { ascending: false });
   if (f.tipo) consulta = consulta.eq("tipo", f.tipo);
   if (f.estado) consulta = consulta.eq("estado", f.estado);
-  if (f.resultado) consulta = consulta.eq("resultado", f.resultado);
+  // Se filtra por el resultado de HOY (columna calculada), no por la copia guardada
+  if (f.resultado) consulta = consulta.eq("resultado_actual", f.resultado);
   const q = f.q?.trim().replace(/[%,()*\\]/g, " ").trim();
   if (q) {
     const digitos = q.replace(/\D/g, "");
@@ -120,8 +134,8 @@ export async function contarActivaciones(datos: ClienteSuperAdmin) {
     datos.from("activaciones").select("id", contar).neq("estado", "anulado"),
     datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("tipo", "cliente_previo"),
     datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("tipo", "activacion_nueva"),
-    datos.from("activaciones").select("id", contar).neq("estado", "anulado").in("resultado", ["revision_manual", "posible_auto_referido", "afiliado_duplicado"]),
-    datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("resultado", "sin_referido"),
+    datos.from("activaciones").select("id", contar).neq("estado", "anulado").in("resultado_actual", ["revision_manual", "posible_auto_referido", "afiliado_duplicado"]),
+    datos.from("activaciones").select("id", contar).neq("estado", "anulado").eq("resultado_actual", "sin_referido"),
     datos.from("notas_ajuste_pago").select("id", contar).is("resuelta_en", null),
     datos.from("lotes_activaciones").select("id", contar).eq("estado", "pendiente_aprobacion"),
   ]);
@@ -217,6 +231,30 @@ export async function traerFilasLote(datos: ClienteSuperAdmin, loteId: string, e
     if (error) throw new Error(`No se pudieron leer las filas del lote: ${error.message}`);
     filas.push(...(data ?? []));
     if (!data || data.length < 1000) return filas;
+  }
+}
+
+export type ResultadoActualActivacion = Pick<Activacion, "id" | "resultado" | "resultado_actual"> & {
+  referido: Pick<NonNullable<Activacion["referido"]>, "estado_bono" | "fecha_por_pagar" | "pago"> | null;
+};
+
+/** Resultado de HOY de las activaciones que guardó un lote (por id de activación). */
+export async function resultadosActualesLote(datos: ClienteSuperAdmin, loteId: string) {
+  const mapa = new Map<string, ResultadoActualActivacion>();
+  for (let desde = 0; ; desde += 1000) {
+    const { data, error } = await datos
+      .from("activaciones")
+      .select(
+        "id, resultado, resultado_actual, " +
+          "referido:referidos!activaciones_referido_id_fkey(estado_bono, fecha_por_pagar, pago:pagos!referidos_pago_id_fkey(fecha_pago))",
+      )
+      .eq("lote_id", loteId)
+      .order("id")
+      .range(desde, desde + 999)
+      .returns<ResultadoActualActivacion[]>();
+    if (error) throw new Error(`No se pudo leer el resultado actual del lote: ${error.message}. ¿Ejecutaste supabase/migracion-resultado-actual.sql?`);
+    for (const a of data ?? []) mapa.set(a.id, a);
+    if (!data || data.length < 1000) return mapa;
   }
 }
 

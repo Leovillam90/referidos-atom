@@ -302,7 +302,7 @@ export function FormularioNueva({ planes, hoy, pendientes, temporales, inicial }
           className={
             tono === "alerta"
               ? "grid gap-2 rounded-3xl border border-destructive/60 bg-destructive/10 p-4 text-sm"
-              : tono === "bono"
+              : tono === "verificacion" || tono === "por_pagar"
                 ? "grid gap-2 rounded-3xl border border-steel-pink/60 bg-steel-pink/10 p-4 text-sm"
                 : "grid gap-2 rounded-3xl border bg-dark-gunmetal/40 p-4 text-sm"
           }

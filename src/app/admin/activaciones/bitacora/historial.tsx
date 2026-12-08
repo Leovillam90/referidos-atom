@@ -12,7 +12,7 @@ const CAMPOS: Record<string, string> = {
   hora_activacion: "Hora",
   estado: "Estado",
   referido_id: "Referido",
-  resultado: "Resultado",
+  resultado: "Resultado en ese momento",
   estado_bono: "Estado del bono",
   bono: "Bono",
   notas: "Notas",

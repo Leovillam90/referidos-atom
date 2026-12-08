@@ -318,6 +318,7 @@ El módulo de **Activaciones** es donde se registra quién es cliente de ATOM y 
 | Los datos del cliente coinciden con los del **referente** | Alerta de **posible auto-referido**, bono $0 hasta revisarlo |
 | El bono de ese referido **ya estaba pagado** | Se asocia, pero no se toca |
 
+- **Resultado = estado de HOY**: la columna «Resultado» (lista, detalle, detalle del lote, filtros y contadores) se calcula en el momento con el estado actual del bono del referido vinculado (`public.resultado_actual`): estimado, en verificación, **por pagar** (con la fecha desde la que se puede pagar), **pagado** (con la fecha de pago), vencido, no aplica, ya cliente, sin referido, o **activación anulada / reembolsada / cancelada**. Cambia sola, sin recargar, cuando el bono cambia (por ejemplo, al registrar un pago). Lo que se guardó al cargar se muestra aparte en pequeño como «Estado al cargar». La bitácora sigue mostrando lo que había en cada momento. Migración: `supabase/migracion-resultado-actual.sql` (se puede ejecutar varias veces; ejecútala **antes** de publicar).
 - **Correos**: cargar una activación **nunca** envía correos. El referente recibe un correo solo cuando su bono pasa a **por pagar** (lo envía el cron diario, una vez por bono).
 - **Estados del cliente**: activo, inactivo, cancelado, reembolsado y anulado. Si un cliente queda *inactivo* antes de cumplir la permanencia, el bono vuelve a *estimado*.
 - **Reembolso o cancelación** (Términos 7.1 d), contando desde la fecha de activación:

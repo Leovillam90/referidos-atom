@@ -11,10 +11,11 @@ import { exigirSuperAdmin } from "@/lib/datos-admin";
 import { formatoFecha, formatoFechaHoraIso, formatoPesos } from "@/lib/formato";
 import { nombrePlan } from "@/lib/estados";
 import { traerPlanes } from "@/lib/planes";
-import { correosUsuarios, traerFilasLote, traerLote, type FilaLote } from "@/lib/activaciones/servidor";
+import { correosUsuarios, resultadosActualesLote, traerFilasLote, traerLote, type FilaLote } from "@/lib/activaciones/servidor";
 import { explicarResultado, nombreCorto } from "@/lib/activaciones/textos";
 import { EncabezadoAdmin } from "../../../encabezado";
-import { Aviso, EtiquetaLote, EtiquetaResultado, pildora, Volver } from "../../componentes";
+import { Aviso, EtiquetaLote, EtiquetaResultado, pildora, ResultadoActual, Volver } from "../../componentes";
+import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { AccionesLote } from "./acciones-lote";
 
 export const metadata: Metadata = { title: "Lote · Activaciones · Referidos ATOM" };
@@ -52,15 +53,17 @@ async function Contenido({ id, vista: vistaPedida, repetido }: { id: string; vis
   if (!lote) return <NoEncontrado />;
   // Un lote con errores abre mostrando las filas con error
   const vista: Vista = vistaPedida ?? (lote.estado === "con_errores" ? "errores" : "todas");
-  const [filas, correos] = await Promise.all([
+  const [filas, correos, actuales] = await Promise.all([
     traerFilasLote(datos, id, VISTAS[vista].estados ? [...VISTAS[vista].estados!] : undefined),
     correosUsuarios(datos, [lote.creado_por, lote.aprobado_por]),
+    resultadosActualesLote(datos, id),
   ]);
   const r = lote.resumen ?? {};
   const pendientesVista = lote.estado === "validando";
 
   return (
     <>
+      {actuales.size > 0 && <ActualizadorTiempoReal canal="admin-lote" tablas={["activaciones", "referidos"]} />}
       <div className="grid gap-1">
         <Volver href="/admin/activaciones">Activaciones</Volver>
         <div className="flex flex-wrap items-center gap-3">
@@ -244,6 +247,17 @@ async function Contenido({ id, vista: vistaPedida, repetido }: { id: string; vis
                             <ul className="list-disc pl-4 text-xs">
                               {f.errores.map((e) => <li key={e}>{e}</li>)}
                             </ul>
+                          </span>
+                        ) : f.estado === "guardada" && f.activacion_id && actuales.has(f.activacion_id) ? (
+                          // Ya guardada: el resultado de HOY; la vista previa queda como «Estado al cargar»
+                          <span className="grid gap-1">
+                            <ResultadoActual
+                              actual={actuales.get(f.activacion_id)!.resultado_actual}
+                              alCargar={f.previsto?.resultado}
+                              referido={actuales.get(f.activacion_id)!.referido}
+                              siempreAlCargar
+                            />
+                            <Link href={`/admin/activaciones/${f.activacion_id}`} className="text-xs underline">ver activación</Link>
                           </span>
                         ) : f.previsto ? (
                           <span className="grid gap-1">

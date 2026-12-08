@@ -4,6 +4,7 @@
  * Sin imports del servidor: se usa también en el navegador.
  */
 import { pesosCOP } from "../formato";
+import { fechaEnPalabras } from "./fechas";
 
 export const TIPOS_ACTIVACION = {
   cliente_previo: "Cliente previo",
@@ -34,27 +35,74 @@ export const ESTADOS_LOTE: Record<string, { titulo: string; tono: "neutro" | "ok
   revertido: { titulo: "Revertido", tono: "neutro" },
 };
 
-/** Resultado de las reglas para una activación. */
-export const RESULTADOS: Record<string, { titulo: string; tono: "bono" | "neutro" | "alerta" }> = {
-  en_verificacion: { titulo: "Bono en verificación", tono: "bono" },
-  por_pagar: { titulo: "Bono por pagar", tono: "bono" },
-  estimado: { titulo: "Asociado, sin bono por ahora", tono: "neutro" },
-  pendiente_confirmacion: { titulo: "Referido sin confirmar", tono: "alerta" },
-  ya_cliente: { titulo: "Ya era cliente", tono: "neutro" },
+export type TonoResultado = "estimado" | "verificacion" | "por_pagar" | "pagado" | "neutro" | "alerta" | "apagado";
+
+/**
+ * Resultado de una activación. El actual sale de public.resultado_actual()
+ * (estado de HOY del bono del referido); los demás valores solo aparecen en
+ * el «Estado al cargar», la vista previa de los lotes y la bitácora.
+ */
+export const RESULTADOS: Record<string, { titulo: string; tono: TonoResultado }> = {
+  estimado: { titulo: "Estimado", tono: "estimado" },
+  en_verificacion: { titulo: "En verificación", tono: "verificacion" },
+  por_pagar: { titulo: "Por pagar", tono: "por_pagar" },
+  pagado: { titulo: "Pagado", tono: "pagado" },
+  vencido: { titulo: "Vencido", tono: "neutro" },
+  no_aplica: { titulo: "No aplica", tono: "neutro" },
+  ya_cliente: { titulo: "Ya cliente", tono: "neutro" },
   cliente_previo: { titulo: "Cliente previo", tono: "neutro" },
-  vencido: { titulo: "Registro vencido", tono: "neutro" },
+  sin_referido: { titulo: "Sin referido", tono: "neutro" },
+  pendiente_confirmacion: { titulo: "Referido sin confirmar", tono: "alerta" },
   revision_manual: { titulo: "Revisión manual", tono: "alerta" },
   posible_auto_referido: { titulo: "Posible auto-referido", tono: "alerta" },
   afiliado_duplicado: { titulo: "Cliente ya bonificado", tono: "alerta" },
-  no_aplica: { titulo: "No aplica (referente suspendido)", tono: "neutro" },
-  sin_referido: { titulo: "Activación sin referido", tono: "neutro" },
+  anulado: { titulo: "Activación anulada", tono: "apagado" },
+  reembolsado: { titulo: "Reembolsada", tono: "apagado" },
+  cancelado: { titulo: "Cancelada", tono: "apagado" },
+  // Solo en registros viejos («Estado al cargar» y bitácora)
   referido_pagado: { titulo: "Referido ya pagado", tono: "neutro" },
   excepcion_manual: { titulo: "Referido con excepción manual", tono: "neutro" },
-  anulado: { titulo: "Anulado", tono: "neutro" },
 };
+
+/** Orden de los filtros por resultado en /admin/activaciones. */
+export const FILTROS_RESULTADO = [
+  "estimado", "en_verificacion", "por_pagar", "pagado", "vencido", "no_aplica", "ya_cliente", "cliente_previo",
+  "revision_manual", "posible_auto_referido", "sin_referido", "reembolsado", "cancelado", "anulado",
+] as const;
 
 export function tituloResultado(r: string | null | undefined) {
   return (r && RESULTADOS[r]?.titulo) || "—";
+}
+
+/** Timestamp (o "AAAA-MM-DD") → "AAAA-MM-DD" en Colombia. */
+function diaColombia(v: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : new Date(v).toLocaleDateString("sv-SE", { timeZone: "America/Bogota" });
+}
+
+/** Lo que hace falta para mostrar el resultado actual de una activación. */
+export type DatosResultadoActual = {
+  resultado: string | null | undefined;
+  /** referidos.fecha_por_pagar (desde cuándo se puede pagar). */
+  fechaPorPagar?: string | null;
+  /** pagos.fecha_pago del pago que cubrió al referido. */
+  fechaPago?: string | null;
+  /** estado_bono del referido: se muestra junto a «Reembolsada» / «Cancelada». */
+  estadoBono?: string | null;
+};
+
+/**
+ * Texto pequeño que acompaña la etiqueta del resultado actual:
+ *   por pagar → "desde el 5 de enero de 2027"
+ *   pagado    → "el 7 de diciembre de 2026"
+ *   reembolsada / cancelada con referido → "bono: pagado"
+ */
+export function detalleResultadoActual(d: DatosResultadoActual): string | null {
+  if (d.resultado === "por_pagar" && d.fechaPorPagar) return `desde el ${fechaEnPalabras(diaColombia(d.fechaPorPagar))}`;
+  if (d.resultado === "pagado" && d.fechaPago) return `el ${fechaEnPalabras(diaColombia(d.fechaPago))}`;
+  if ((d.resultado === "reembolsado" || d.resultado === "cancelado") && d.estadoBono) {
+    return `bono: ${tituloResultado(d.estadoBono).toLowerCase()}`;
+  }
+  return null;
 }
 
 export const ACCIONES_BITACORA: Record<string, string> = {
@@ -139,6 +187,11 @@ export function explicarResultado(p: Previsto, opciones: { futuro?: boolean } = 
       return `El referente de ${quien.toLowerCase().replace("el referido ", "")} está suspendido: no aplica bono.`;
     case "sin_referido":
       return "No se encontró ningún referido: queda como activación sin referido (el cliente no vino por el programa).";
+    case "pagado":
+      return `${quien} ya tiene el bono pagado: ${pesosCOP(bono ?? 0)} para ${ref}.`;
+    case "reembolsado":
+    case "cancelado":
+      return `El cliente ${p.resultado === "reembolsado" ? "se reembolsó" : "canceló su plan"}. Si fue dentro de los 30 días desde su activación y el bono no se había pagado, el bono quedó en «no aplica» (Términos 7.1 d); si no, no cambia.`;
     case "referido_pagado":
       return `${quien} ya tiene el bono pagado: se asocia pero no se modifica.`;
     case "excepcion_manual":
@@ -150,7 +203,7 @@ export function explicarResultado(p: Previsto, opciones: { futuro?: boolean } = 
         : `Cliente previo: ${n === 1 ? "1 referido que coincide quedará" : `${n} referidos que coinciden quedarán`} como «ya era cliente» (bono $0).`;
     }
     case "anulado":
-      return "Registro anulado: lo que había cambiado volvió a como estaba.";
+      return "Activación anulada: lo que había cambiado volvió a como estaba.";
     default:
       return p.resultado ? `Resultado: ${tituloResultado(p.resultado)}` : "—";
   }

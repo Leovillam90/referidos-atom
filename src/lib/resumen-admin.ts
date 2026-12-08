@@ -197,7 +197,7 @@ async function actividadActivaciones(ahora: Date): Promise<ActividadActivaciones
       .from("activaciones")
       .select("id", contar)
       .neq("estado", "anulado")
-      .in("resultado", ["revision_manual", "posible_auto_referido"]),
+      .in("resultado_actual", ["revision_manual", "posible_auto_referido"]),
   ]);
   for (const [nombre, r] of [["activaciones", cargados], ["lotes", lotes], ["lotes por aprobar", pendientes], ["revisión manual", revision]] as const) {
     if (r.error) throw new Error(`No se pudo leer ${nombre}: ${r.error.message}. ¿Ejecutaste de nuevo supabase/schema.sql?`);

@@ -12,8 +12,9 @@ import { fechaEnPalabras } from "@/lib/activaciones/fechas";
 import { traerActivacion, traerBitacora, traerNotasAjuste } from "@/lib/activaciones/servidor";
 import { ESTADOS_ACTIVACION, explicarResultado, TIPOS_ACTIVACION } from "@/lib/activaciones/textos";
 import { EncabezadoAdmin } from "../../encabezado";
-import { Aviso, EtiquetaResultado, Volver } from "../componentes";
+import { Aviso, ResultadoActual, Volver } from "../componentes";
 import { HistorialBitacora } from "../bitacora/historial";
+import { ActualizadorTiempoReal } from "@/components/actualizador-tiempo-real";
 import { FormularioEdicionActivacion } from "./formulario-edicion";
 import { NotasAjuste } from "./notas-ajuste";
 
@@ -46,11 +47,12 @@ async function Contenido({ id }: { id: string }) {
 
   return (
     <>
+      <ActualizadorTiempoReal canal="admin-activacion" tablas={["activaciones", "referidos"]} />
       <div className="grid gap-1">
         <Volver href="/admin/activaciones">Activaciones</Volver>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-start gap-3">
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">{a.nombre}</h1>
-          <EtiquetaResultado resultado={a.resultado} />
+          <ResultadoActual actual={a.resultado_actual} alCargar={a.resultado} referido={a.referido} siempreAlCargar />
         </div>
         <p className="text-sm text-muted-foreground">
           {a.buyer_email}
@@ -77,7 +79,7 @@ async function Contenido({ id }: { id: string }) {
       <Card>
         <CardHeader>
           <CardTitle>Resultado</CardTitle>
-          <CardDescription>{explicarResultado({ ...(a.detalle ?? {}), resultado: a.resultado, referido_nombre: a.referido?.nombre ?? a.referido?.correo, referente_nombre: a.referido?.referente?.nombre, bono: a.referido?.bono }, { futuro: false })}</CardDescription>
+          <CardDescription>{explicarResultado({ ...(a.detalle ?? {}), resultado: a.resultado_actual, referido_nombre: a.referido?.nombre ?? a.referido?.correo, referente_nombre: a.referido?.referente?.nombre, bono: a.referido?.bono }, { futuro: false })}</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
           <Dato titulo="Plan">{nombrePlan(planes, a.plan_id)}</Dato>
@@ -117,7 +119,7 @@ async function Contenido({ id }: { id: string }) {
         </CardContent>
       </Card>
 
-      {candidatos.length > 0 && (a.resultado === "revision_manual" || !a.referido) && (
+      {candidatos.length > 0 && (a.resultado_actual === "revision_manual" || !a.referido) && (
         <Card>
           <CardHeader>
             <CardTitle>Referidos que podrían ser esta persona</CardTitle>
