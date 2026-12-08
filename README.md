@@ -562,6 +562,23 @@ Muestran una lista con ✅ (bien), ⚠️ (aviso) o ❌ (por corregir) y **qué 
 - **Activaciones**: solo el super_admin las ve (servidor, RLS y Storage); los referentes no ven nada. Los archivos de carga van a un bucket **privado** (`activaciones-cargas`, máx. 10 MB) y se borran a los 90 días. Se revisa el tipo **real** de cada archivo, se rechazan las macros, los `.zip` con carpetas o rutas raras y los "zip bomb" (más de 50 MB descomprimido). Al exportar a Excel, los textos que parecen fórmulas (`=`, `+`, `-`, `@`) se guardan como texto.
 - **Bitácora de activaciones** de solo inserción: ni el super_admin ni el servidor (clave secreta) pueden editarla, borrarla ni vaciarla (permisos + disparadores en la base de datos).
 
+### Riesgo aceptado: avisos de `npm audit` en exceljs
+
+`exceljs` (4.4.0) lee los archivos de Activaciones y genera los reportes en Excel. No publica versiones desde 2023 y `npm audit` muestra **7 avisos (2 altos, 5 moderados)**, todos de paquetes que exceljs trae dentro:
+
+| Paquete | Aviso | Por qué no aplica a la app |
+|---|---|---|
+| `unzipper` 0.10.14 (y `exceljs`, que lo contiene) | [GHSA-2756-j7rr-9464](https://github.com/advisories/GHSA-2756-j7rr-9464), alta: «Zip Slip», un .zip preparado puede escribir archivos fuera de la carpeta al descomprimirse **en disco** | exceljs solo usa unzipper en su lector por partes (`WorkbookReader`), que la app no usa. La app lee los Excel con `xlsx.load` y los `.zip` con `fflate`, todo **en memoria**: nunca escribe en disco lo que trae un archivo. Además, solo un super_admin puede subir archivos. |
+| `glob` 7.2.3 → `archiver`, `archiver-utils`, `zip-stream`, `rimraf` | [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g), moderada: un patrón para ignorar archivos puede fallar si la ruta tiene llaves `{}` | Solo sirve para buscar archivos en disco al armar un zip con el escritor por partes de exceljs (`WorkbookWriter`), que la app no usa. Los reportes se generan en memoria con `xlsx.writeBuffer`. |
+
+**Lo que se intentó (diciembre de 2026) y por qué se descartó:**
+- `npm audit fix --force` cambia exceljs por la 1.7.0, una versión muy vieja que rompería la carga de archivos y los reportes.
+- Forzar las versiones seguras más bajas solo dentro de exceljs (`overrides`: `unzipper` 0.12.4 y `glob` 14.0.6) dejaba `npm audit` en 0. Las 280 pruebas pasaban, y los archivos reales hechos con Excel (.xlsx, .csv y .zip) se leían igual. Los reportes se abrían bien en Excel. Pero **`next build` falla**: unzipper 0.12 tiene un `require('@aws-sdk/client-s3')` que Turbopack no puede resolver. Se descartó y no se unió a main.
+
+**Cada mes** (primer lunes): revisar si salió una versión nueva de exceljs (`npm view exceljs version` y `npm view exceljs time.modified`) y correr `npm audit`. Si exceljs se actualiza, probar la versión nueva en una rama con `npm test`, `npm run build`, una carga (.xlsx, .csv y .zip) y la descarga de los reportes.
+
+**A futuro (diagnóstico M8):** evaluar reemplazar la *lectura* de Excel por una librería mantenida (por ejemplo `read-excel-file`) y dejar exceljs solo para escribir reportes, o reemplazarla también. La lectura está aislada en `src/lib/activaciones/archivo.ts`, y sus pruebas en `tests/activaciones-archivo.test.ts` (tipos, macros, zip bomb, fechas, CSV) sirven para validar el cambio. Otra opción, si se quiere volver a intentar los overrides: declarar `exceljs` en `serverExternalPackages` de `next.config` para que Turbopack no lo empaquete (habría que probarlo en Vercel).
+
 ---
 
 ## Hoja de ruta
