@@ -110,6 +110,19 @@ export function leerHora(v: ValorFecha): HoraLeida {
 }
 
 /** "2026-11-05" → "5 de noviembre de 2026"; con hora: "… a las 2:30 p. m." */
+const MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/** Versión corta para tablas: "7 dic 2026 · 4:22 p. m." (sin hora: "7 dic 2026"). */
+export function fechaCorta(fecha: string | null | undefined, hora?: string | null) {
+  if (!fecha) return "Sin fecha";
+  const [a, m, d] = fecha.split("-").map(Number);
+  const base = `${d} ${MESES_CORTOS[m - 1]} ${a}`;
+  if (!hora) return base;
+  const [h, min] = hora.split(":").map(Number);
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${base} · ${h12}:${dos(min)} ${h < 12 ? "a. m." : "p. m."}`;
+}
+
 export function fechaEnPalabras(fecha: string | null | undefined, hora?: string | null) {
   if (!fecha) return "Sin fecha";
   const [a, m, d] = fecha.split("-").map(Number);
